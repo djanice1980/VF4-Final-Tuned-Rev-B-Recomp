@@ -67,6 +67,14 @@ enum { LATENCY_AUTO, LATENCY_ON, LATENCY_OFF, LATENCIES };
  * a screen at 60 Hz or a multiple of it; Off: the newest frame at each
  * refresh, as before 0.5.12 */
 enum { PACING_GAME, PACING_SCREEN, PACING_OFF, PACINGS };
+/* Frame limiter (docs/design.md section 112): how many pictures a second
+ * the game hands to the screen. Off: one at every refresh of the screen, as
+ * ever (each frame twice at 120 Hz); 60: one for each frame of the game;
+ * Auto (the default): Off, and 60 while VRR is in use */
+enum { LIMITER_AUTO, LIMITER_OFF, LIMITER_ON, LIMITERS };
+/* how far under a screen's rate the limit stays: the game's 60 frames need a
+ * screen of 63 Hz or more for the limiter or VRR to be used */
+#define SETTINGS_LIMIT_UNDER 3.0f
 /* Lighting (docs/design.md section 67): where the GPU renderer's lights are
  * worked out: by the GPU's vertex shader, which takes that work off the
  * processor (the default since section 79), or by the processor as before.
@@ -135,6 +143,8 @@ typedef struct settings {
     int region;             /* REGION_*: the board's region, Japan by default (the game reads it as it starts) */
     int latency;            /* LATENCY_*: Auto by default; this PC's own choice in a two-PC game */
     int pacing;             /* PACING_*: Game clock by default */
+    int limiter;            /* LIMITER_*: Auto by default */
+    int vrr;                /* 1: the screen's variable refresh is on in the system (the game cannot ask): off by default */
     int lighting;           /* LIGHTING_*: the GPU's by default */
     int skip;               /* SKIP_*: off by default */
     int stats;              /* STATS_*: the frame rate display, off by default */
@@ -276,6 +286,17 @@ void settings_profile_apply(settings *s, int p);
  * whose they are, else CUSTOM */
 void settings_profile_settle(settings *s);
 extern const char *const settings_pacing_name[PACINGS];       /* "game", "screen", "off" (settings.txt's) */
+extern const char *const settings_limiter_name[LIMITERS];     /* "auto", "off", "60" (settings.txt's) */
+
+/* The frame limiter and VRR as the game goes by them (docs/design.md section
+ * 112): 0 a picture at every refresh of the screen; 1 one for each frame of
+ * the game; 2 the same, with the screen taken to follow (VRR). limiter, vrr:
+ * the two settings; fullscreen: the window is (VRR is a fullscreen window's);
+ * hz: the rate the system reports for the screen, which is its top rate
+ * where it is a VRR screen (0: not known). A screen whose rate less
+ * SETTINGS_LIMIT_UNDER is under the game's 60 has no room under its top
+ * rate: it paces the pictures itself, as with both off (0) */
+int settings_limit(int limiter, int vrr, int fullscreen, float hz);
 
 /* the Picture setting's name in settings.txt ("4:3", "16:10", "16:9",
  * "21:9", "stretch"), and the width the game's screen is drawn at for it,

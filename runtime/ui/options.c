@@ -115,6 +115,18 @@ const option_info options[OPT_COUNT] = {
                      "now and then. Screen refresh: the game follows a screen at 60 Hz or a multiple of it, "
                      "with no frame passed over, a touch fast or slow. Off: as before 0.5.12. A two-PC game "
                      "uses the host's choice.", 0 },
+    [OPT_LIMITER] = { "Frame limiter",
+                      "How many pictures a second the game hands to the screen. Off: one at every refresh of "
+                      "the screen (each frame twice at 120 Hz). 60: one for each frame of the game, which is "
+                      "less work and the evener way where pictures reach the screen slowly (an external "
+                      "graphics card). Where the PC keeps up with the screen, Off is the evenest. Auto: Off, "
+                      "and 60 while VRR is in use. Not used on a screen under 63 Hz.", 0 },
+    [OPT_VRR] = { "VRR",
+                  "Turn this on when the screen's variable refresh rate (G-Sync, FreeSync, HDMI VRR) is on in "
+                  "the system for fullscreen windows: the game cannot ask. Each frame is then handed over "
+                  "once, at the game's own 60 a second, and the screen follows: no frame is passed over or "
+                  "shown again. Fullscreen only. A screen whose top rate is under 63 Hz has no room for it: "
+                  "Frame pacing is used there.", 0 },
     [OPT_SKIP] = { "Frame skip",
                    "Off: every picture is drawn, 60 a second. Every other frame: the game keeps its full speed "
                    "and its timing, and every second picture is drawn, 30 a second. Try it if the game runs in "
@@ -367,6 +379,12 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
         SDL_strlcpy(buf, pt[s->pacing], n);
         break;
     }
+    case OPT_LIMITER: {
+        static const char *const lm[LIMITERS] = { "Auto", "Off", "60" };
+        SDL_strlcpy(buf, lm[s->limiter], n);
+        break;
+    }
+    case OPT_VRR: row->kind = UI_ROW_TOGGLE; row->on = s->vrr; break;
     case OPT_LIGHTING: {
         static const char *const lt[LIGHTINGS] = { "CPU", "GPU" };
         SDL_strlcpy(buf, lt[s->lighting], n);
@@ -581,6 +599,8 @@ void option_change(settings *s, int o, int d)
     case OPT_REGION: s->region = wrap(s->region, d, REGIONS); break;
     case OPT_LATENCY: s->latency = wrap(s->latency, d, LATENCIES); break;
     case OPT_PACING: s->pacing = wrap(s->pacing, d, PACINGS); break;
+    case OPT_LIMITER: s->limiter = wrap(s->limiter, d, LIMITERS); break;
+    case OPT_VRR: s->vrr = !s->vrr; break;
     case OPT_LIGHTING: s->lighting = wrap(s->lighting, d, LIGHTINGS); break;
     case OPT_SKIP: s->skip = wrap(s->skip, d, SKIPS); break;
     case OPT_STATS: s->stats = wrap(s->stats, d, STATS); break;

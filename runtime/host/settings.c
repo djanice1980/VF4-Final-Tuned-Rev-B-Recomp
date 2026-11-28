@@ -28,6 +28,7 @@ const char *const settings_card_default[2] = { "p1", "p2" };
 const char *const settings_region_text[REGIONS] = { "Japan", "USA", "Export", "Korea", "Australia" };
 const char *const settings_latency_name[LATENCIES] = { "auto", "on", "off" };
 const char *const settings_pacing_name[PACINGS] = { "game", "screen", "off" };
+const char *const settings_limiter_name[LIMITERS] = { "auto", "off", "60" };
 const char *const settings_lighting_name[LIGHTINGS] = { "cpu", "gpu" };
 const char *const settings_skip_name[SKIPS] = { "off", "half" };
 const char *const settings_stats_name[STATS] = { "off", "numbers", "graph" };
@@ -254,6 +255,16 @@ int settings_wine(void)
     return known;
 }
 
+int settings_limit(int limiter, int vrr, int fullscreen, float hz)
+{
+    int follows = vrr && fullscreen;
+    if (limiter == LIMITER_OFF || (limiter == LIMITER_AUTO && !follows))
+        return 0;
+    if (hz > 0 && hz - SETTINGS_LIMIT_UNDER < 60.0f)
+        return 0;
+    return follows ? 2 : 1;
+}
+
 int settings_refresh_sure(float sys, int wine, int gamescope)
 {
     if (!(sys > 0) || gamescope)
@@ -323,6 +334,8 @@ void settings_defaults(settings *s)
     s->region = REGION_JAPAN;
     s->latency = LATENCY_AUTO;
     s->pacing = PACING_GAME;
+    s->limiter = LIMITER_AUTO;
+    s->vrr = 0;
     s->lighting = LIGHTING_GPU;
     s->skip = SKIP_OFF;
     s->occlusion = OCCLUSION_OFF;
@@ -713,6 +726,12 @@ int settings_load(settings *s, const char *path, void (*say)(const char *msg))
             } else if (!strcmp(name, "pacing")) {
                 if ((ok = choice(v, settings_pacing_name, PACINGS, &x)))
                     s->pacing = x;
+            } else if (!strcmp(name, "limiter")) {
+                if ((ok = choice(v, settings_limiter_name, LIMITERS, &x)))
+                    s->limiter = x;
+            } else if (!strcmp(name, "vrr")) {
+                if ((ok = choice(v, onoff_names, 2, &x)))
+                    s->vrr = x;
             } else if (!strcmp(name, "pace")) {
                 /* 0.5.12's: timer was a choice made (off now); screen was only its default */
                 ok = 1;
@@ -844,6 +863,16 @@ int settings_save(const settings *s, const char *path)
         "                       # multiple of it (not in a two-PC game); off: the newest frame at each\n"
         "                       # refresh, as before 0.5.12\n",
         settings_pacing_name[s->pacing]);
+    PUT("limiter = %s          # auto | off | 60: the frame limiter: how many pictures a second the game hands\n"
+        "                       # to the screen. off: one at every refresh of the screen (each frame twice at\n"
+        "                       # 120 Hz); 60: one for each frame of the game; auto: off, and 60 while vrr is\n"
+        "                       # in use. Not used on a screen under 63 Hz, which paces the pictures itself\n",
+        settings_limiter_name[s->limiter]);
+    PUT("vrr = %s               # off | on: on when the screen's variable refresh (G-Sync, FreeSync, HDMI VRR)\n"
+        "                       # is turned on in the system for fullscreen windows; the game cannot ask. Each\n"
+        "                       # frame is then handed over once, at the game's own 60 a second, and the\n"
+        "                       # screen follows. Fullscreen only, and not on a screen under 63 Hz\n",
+        onoff_names[s->vrr]);
     PUT("lighting = %s          # gpu | cpu: where the GPU renderer's lights are worked out. gpu: by the\n"
         "                       # graphics chip, which takes that work off the processor; cpu: by the\n"
         "                       # processor (the software renderer's are always the processor's)\n",

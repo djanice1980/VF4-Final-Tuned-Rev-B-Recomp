@@ -49,6 +49,7 @@ static struct {
     double anchor;              /* the latest refresh's take, smoothed (ns) */
     double td;                  /* one refresh, smoothed (ns); 0: not known yet */
     Uint64 index;               /* refreshes counted, at the latest take */
+    unsigned step;              /* how many of them the latest take counted on (section 111) */
     Uint64 steady_since;        /* the first take of the run that has fitted since (0: none) */
     int misfits, bad, multi;    /* takes in a row that did not fit; those weighed (VS_BAD); takes in a row
                                  * that fitted more than a refresh on */
@@ -248,6 +249,7 @@ int vsync_take(Uint64 now, Uint64 held)
 {
     int take = 1;
     SDL_LockSpinlock(&vs.lock);
+    Uint64 index0 = vs.index;
     if (held) {
         sample(held);
     } else {
@@ -274,6 +276,7 @@ int vsync_take(Uint64 now, Uint64 held)
         }
     }
     vs.shown = now;
+    vs.step = vs.index > index0 && vs.index - index0 <= VS_MISS ? (unsigned)(vs.index - index0) : 1;
     if (vs.following && vs.k > 1) {     /* several refreshes to a frame: the first of them takes it */
         Uint64 slot = vs.index / (Uint64)vs.k;
         take = slot != vs.slot;
@@ -426,13 +429,17 @@ static struct {
     double hz;
 } sch;
 
-unsigned vsync_pick(const unsigned *frame, const Uint64 *pts, int n)
+unsigned vsync_pick(const unsigned *frame, const Uint64 *pts, int n, int ahead)
 {
     unsigned limit = n > 0 ? frame[n - 1] : 0;      /* no steady refresh: the newest, as it comes */
     SDL_LockSpinlock(&vs.lock);
     int on = steady() && !vs.unheld;
     if (on) {
         double h = vs.td / 5 < VS_EDGE_NS ? vs.td / 5 : VS_EDGE_NS;
+        /* ahead: the pick is for the take to come, which is taken to count on as many refreshes
+         * as the latest one did (a guess that is wrong where the takes come unevenly: the frame
+         * is then shown a refresh off its own, once) */
+        Uint64 index = vs.index + (ahead ? vs.step : 0);
         limit = 0;
         for (int i = 0; i < n; i++) {
             Uint64 r = 0;
@@ -476,7 +483,7 @@ unsigned vsync_pick(const unsigned *frame, const Uint64 *pts, int n)
                 sch.q[sch.nq % 4].r = r;
                 sch.nq++;
             }
-            if (r <= vs.index)
+            if (r <= index)
                 limit = frame[i];
         }
         sch.hz = 1e9 / vs.td;

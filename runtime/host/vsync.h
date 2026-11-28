@@ -96,8 +96,12 @@ void vsync_describe(char *buf, size_t n, double screen_hz);
  * blanks, and when each is to be shown by the game's clock, ns): returns
  * the vertical blank of the newest one to show at this present (the ones
  * before it are passed over), or 0 for none of them (the picture before
- * stays). Without a steady refresh it is the newest waiting, as it comes */
-unsigned vsync_pick(const unsigned *frame, const Uint64 *pts, int n);
+ * stays). Without a steady refresh it is the newest waiting, as it comes.
+ * ahead: 1 when the pick comes before its present's vsync_take and not
+ * after it (the frame is drawn before the wait for the screen's buffer:
+ * docs/design.md section 111): the refresh that take will be on is taken
+ * to be as far on from the latest as the latest was from the one before */
+unsigned vsync_pick(const unsigned *frame, const Uint64 *pts, int n, int ahead);
 
 /* for the log: 1 when vsync_pick goes by the screen's refresh (hz), and how
  * many frames it has moved one refresh sooner and one later to keep in step */

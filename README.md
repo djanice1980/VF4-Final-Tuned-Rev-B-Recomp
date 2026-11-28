@@ -382,13 +382,51 @@ link carries). The pace still goes by the presents then, since those are
 the moments a picture is taken. The log says that their rate is not the
 screen's, and the refresh note goes by the rate the system reports.
 
+Where the wait for the screen's next buffer and a frame's draw add up to
+more than a frame of the game (ray tracing on such a PC: 40 pictures a
+second were measured for the game's 60), the game tries drawing the frame
+before that wait, and goes on doing so only where pictures then come a
+good deal sooner. The log says what it found. On the PC it was made for
+it found no gain: there the trace takes longer beside the picture's way
+to the screen.
+
 A two-PC game uses the host's choice on both PCs, and Game clock where
 the host chose Screen refresh, since both PCs must keep one time. How it
 works: design.md sections
 [58](docs/design.md#58-the-games-pace-from-the-screens-refresh-2026-11-17),
 [59](docs/design.md#59-frame-pacing-the-game-by-its-own-clock-2026-11-17),
-[109](docs/design.md#109-the-screens-refresh-from-the-presents-the-screen-holds-not-from-every-present-2026-11-28) and
-[110](docs/design.md#110-a-steady-rate-of-presents-that-is-not-the-screens-2026-11-28).
+[109](docs/design.md#109-the-screens-refresh-from-the-presents-the-screen-holds-not-from-every-present-2026-11-28),
+[110](docs/design.md#110-a-steady-rate-of-presents-that-is-not-the-screens-2026-11-28) and
+[111](docs/design.md#111-a-frame-drawn-before-the-wait-for-the-screens-buffer-where-the-two-add-up-2026-11-28).
+
+**Frame limiter** and **VRR** (Settings, Picture; the game's menu, Picture
+tab) are for a screen with a variable refresh rate (G-Sync, FreeSync, HDMI
+VRR), and for a PC whose pictures reach the screen slowly.
+
+- **Frame limiter**: how many pictures a second the game hands to the
+  screen. Off: one at every refresh, the same one again where the game has
+  no new frame (each frame twice at 120 Hz). 60: one for each frame of the
+  game, at that frame's own time. Auto (the default): Off, and 60 while
+  VRR is in use. Where the PC keeps up with a screen at a fixed rate, Off
+  is the evenest. 60 is less work for the graphics chip, and the evener
+  way where the PC does not keep up (an external graphics card with the
+  screen on another chip: at 3840 x 2160 every frame was up for the same
+  time with it, a third to two thirds of them without; ray tracing at
+  that size it does not help).
+- **VRR**: turn it on when the screen's variable refresh rate is on in
+  the system for fullscreen windows. The game cannot ask the system, so
+  it is yours to say. Each frame is then handed over once, at the game's
+  own 60 a second, and the screen follows: no frame is passed over or
+  shown again, Frame pacing has nothing left to do, and no refresh note
+  comes. Fullscreen only. A screen with VRR refreshes when it is handed a
+  picture, so without this setting the game drives it at its top rate,
+  and VRR does nothing for it.
+
+Both stay 3 pictures a second under the screen's top rate, as limiters do
+with VRR, so the game's 60 need a screen of 63 Hz or more. On a screen
+under that (a 60 Hz one) neither is used: the screen paces the pictures
+itself, and Frame pacing: Screen refresh follows it exactly
+([design.md s112](docs/design.md#112-the-frame-limiter-and-vrr-as-a-setting-2026-11-28)).
 
 On the Deck's controls the game's defaults are the PlayStation 2 versions'
 layout: X guard, Y and A punch, B kick, L1 throw (P+G), R1 P+K, L2 P+K+G,
@@ -749,7 +787,9 @@ with only a gamepad, the menu's Operator test menu does the same.
   japan: the board's region, as the cabinet's BIOS gives it), `latency`
   (auto | on | off: a two-PC game's latency optimization; default auto),
   `pacing` (game | screen | off: Frame pacing, above; default game.
-  0.5.12's `pace = timer` is read as off),
+  0.5.12's `pace = timer` is read as off), `limiter` (auto | off | 60: the
+  Frame limiter, above; default auto) and `vrr` (off | on: VRR, above;
+  default off),
   `lighting` (gpu | cpu: which chip works out the lights with the GPU
   renderer; gpu takes that work off the processor; default gpu since
   0.5.24, and a file from before that says cpu, the default then, is read

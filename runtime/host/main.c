@@ -71,11 +71,16 @@
  *   --sync-log FILE   for tests: when each frame the game drew was handed to the window's thread
  *                     ("M frame ns") and which frame each present showed ("P frame ns"), into FILE;
  *                     and each turn of the window's thread ("T start chip queue wait acquire draw
- *                     submit buffer new held": when it began, ns; how long it waited for the
+ *                     submit buffer new held before": when it began, ns; how long it waited for the
  *                     graphics chip to finish the frame before, for the graphics queue to be free
  *                     of that frame's present, for SDL's own wait and for the screen's next buffer,
  *                     drew, and handed the frame over, ns each; 1 with a buffer to draw into, with
- *                     a new picture, and where the screen held the present: section 109)
+ *                     a new picture, and where the screen held the present: section 109; and how
+ *                     long the frame's draw took where it went before "start": section 111)
+ *   --draw-first N    for tests: the frame is drawn before the wait for the screen's next buffer
+ *                     in every turn (1) or in none (0); without it the game finds out (section 111)
+ *   --link-ms MS      for tests: the screen's next buffer comes no sooner than MS ms after a
+ *                     present, as on a PC whose pictures take that long to reach the screen's chip
  *   --hash-every N    for tests: logs the machine's fingerprint (main RAM and the registers) every N
  *                     vertical blanks, to compare two runs (docs/design.md section 45)
  *   --snapshot-at N FILE  for tests: the whole machine at the end of vertical blank N into FILE
@@ -235,6 +240,9 @@ static double sure_hz(void)
 {
     return SDL_GetAtomicInt(&sure_mhz) / 1000.0;
 }
+static SDL_AtomicInt limit_now;                 /* settings_limit: 0 a picture at every refresh, 1 one for each frame
+                                                 * (the frame limiter), 2 the same and the screen follows (VRR):
+                                                 * what the window's thread goes by now (section 112) */
 static SDL_AtomicInt pacing_now;                /* PACING_*: what the window's thread goes by now (in a two-PC
                                                  * game Game clock for Screen refresh) */
 
@@ -1284,6 +1292,12 @@ static void late_host(unsigned frame)
 static int pace_text(char *by, size_t n)
 {
     double screen = sure_hz();
+    int limit = SDL_GetAtomicInt(&limit_now);
+    if (limit) {            /* section 112 */
+        SDL_snprintf(by, n, "the game's own clock, each frame handed to the screen once (%s)",
+                     limit == 2 ? "VRR: the screen is taken to follow" : "the frame limiter");
+        return 0;
+    }
     if (SDL_GetAtomicInt(&pacing_now) != PACING_GAME) {
         vsync_describe(by, n, screen);
         return 0;
@@ -1616,9 +1630,11 @@ static void on_frame(unsigned frame, const unsigned char *rgb, int w, int bootin
             fresh = 1;
         }
         Uint64 by_screen = 0;
-        int pacing = SDL_GetAtomicInt(&pacing_now);
+        int pacing = SDL_GetAtomicInt(&pacing_now), limit = SDL_GetAtomicInt(&limit_now);
         if (in_session)
             vsync_free("a two-PC game");
+        else if (limit)         /* section 112: one present to a frame: no refreshes to follow */
+            vsync_free(limit == 2 ? "VRR: the screen follows the game" : "the frame limiter");
         else if (pacing == PACING_SCREEN)
             by_screen = vsync_next(now, due, frame_ns, (lead_lo + lead_hi) / 2, fresh);
         else
@@ -1633,6 +1649,8 @@ static void on_frame(unsigned frame, const unsigned char *rgb, int w, int bootin
         int on = vsync_pick_stats(&hz, &sooner, &later);
         int state = pacing * 8 + vsync_unheld() * 4 + (by_screen != 0) * 2 + (pacing == PACING_GAME && on) +
                     (on && sure_hz() > 0 ? 32 * (1 + vsync_part(sure_hz(), hz)) : 0);   /* whose rate: s110 */
+        if (limit)
+            state = 1024 + limit;       /* s112: nothing else of it matters then */
         if (state != said && (said < 0 || now - said_at > 2000000000ull)) {
             char by[280];
             pace_text(by, sizeof by);
@@ -2171,6 +2189,14 @@ static int perf_show_now;           /* compose draws the panel (not under the me
 /* ---- the menu (menu.c) ---- */
 
 static SDL_Window *main_win;
+static int full_asked;          /* the game asked for fullscreen last (and was not told that it ended) */
+
+/* 1 when the window is fullscreen: by its own flag, or because the game asked for it. Under
+ * gamescope a window is the whole screen without ever being told so */
+static int window_full(void)
+{
+    return main_win && ((SDL_GetWindowFlags(main_win) & SDL_WINDOW_FULLSCREEN) || full_asked);
+}
 static char settings_path[4300];
 static int menu_on, bar_on, ov_dirty;   /* bar_on: the operator bar's buttons (A Test, X Service, by label) */
 static Uint64 bar_until;                /* the bar is drawn until then (ms); its buttons work until it closes */
@@ -2314,6 +2340,139 @@ static SDL_GPUDevice *gpu;              /* the window's device */
 static SDL_GPUFence *turn_fence;        /* the fence of the frame handed over in the turn before */
 static SDL_GPUDevice *turn_fence_dev;   /* and the device it is of */
 static Uint64 held_at;                  /* 0: no hold since the last take */
+
+/* ---- a frame drawn before the wait for the screen's buffer (docs/design.md section 111) ----
+ * A turn of the window's loop waits for the screen's next buffer and then draws the frame it shows:
+ * the newest there is at that moment, which is the least delay. But the wait and the draw then follow
+ * one another, and where both are long they add up to more than a frame of the game. Measured: with
+ * ray tracing (9 ms a frame) at 3840 x 2160 on a PC whose driver gives the next buffer two refreshes
+ * of a 120 Hz screen after a present, a picture took three refreshes: 40 a second for the game's 60.
+ * Drawn before the wait, the frame is ready when the buffer comes: two refreshes. The frame is then
+ * chosen a turn sooner, and on a screen that gives a buffer every refresh it is the worse way (at 60
+ * Hz: 55 new pictures a second for 60), so it is done only where it pays. While new pictures come
+ * slower than the game's frames and the draw is long enough to matter, DF_TURNS pictures are drawn
+ * first as a trial. Where they come at the game's rate so, or in 85% of the time, DF_TURNS more are
+ * drawn after the wait again: slow again, the frame is drawn first from then on. A trial that gains
+ * nothing is not made again for DF_BACKOFF_NS (twice as long each time). It ends when the draw is
+ * half as long as it was. */
+#define DF_TURNS 24
+#define DF_GAP_MAX_NS 250000000ull      /* a longer time between two pictures is a pause, not a pace */
+#define DF_DRAW_MIN_NS 2000000ull       /* a draw shorter than this is not worth going before the wait */
+#define DF_BACKOFF_NS 30000000000ull
+#define DF_BACKOFF_MAX_NS 480000000000ull
+#define DF_GAIN 0.85                    /* "pays": a picture's time is this of the other way's, or less */
+enum { DF_AFTER, DF_TRY, DF_CHECK, DF_FIRST };
+static int draw_first_test = -1;        /* --draw-first */
+static Uint64 link_ns_test;             /* --link-ms: the next buffer no sooner than this after a present */
+static Uint64 present_end;              /* when the latest present was handed over (0: none yet) */
+static int idle_turn;                   /* section 112: the turn before made no present (the frame limiter) */
+static int ov_shown;                    /* the menu, the bar or a note was on the picture in the latest present */
+static struct {
+    int mode, said;
+    SDL_GPUDevice *dev;
+    Uint64 last_new;                    /* when the latest new picture was handed to the screen */
+    Uint64 gap[DF_TURNS], draw[DF_TURNS];       /* the latest pictures in this mode: the time since the one before, the draw */
+    unsigned n;
+    double after_ms, first_ms, draw_ms; /* a picture's time drawn after the wait, and in the trial; the draw's */
+    Uint64 not_before, backoff;
+} df;
+
+static int draw_first(void)
+{
+    return draw_first_test >= 0 ? draw_first_test : df.mode == DF_TRY || df.mode == DF_FIRST;
+}
+
+/* window thread, after each turn of the GPU renderer's: new_picture when the turn showed a frame for the
+ * first time; draw_ns: what drawing it took */
+static void df_turn(Uint64 now, int new_picture, Uint64 draw_ns)
+{
+    if (df.dev != gpu) {                /* another device: from the start */
+        SDL_zero(df);
+        df.dev = gpu;
+    }
+    if (draw_first_test >= 0 || !new_picture)
+        return;
+    Uint64 gap = df.last_new ? now - df.last_new : 0;
+    df.last_new = now;
+    if (!gap || gap > DF_GAP_MAX_NS)
+        return;
+    df.gap[df.n % DF_TURNS] = gap;
+    df.draw[df.n % DF_TURNS] = draw_ns;
+    if (++df.n < DF_TURNS)
+        return;
+    /* a picture's time: the mean, without the longest (a stall is no pace). The mean and not the
+     * middle one: on a screen at 90 Hz the game's frames are shown one and two refreshes long in
+     * turn, and nothing is lost. The draw's: the middle one */
+    Uint64 sum = 0, most = 0, d[DF_TURNS];
+    for (int i = 0; i < DF_TURNS; i++) {
+        sum += df.gap[i];
+        if (df.gap[i] > most)
+            most = df.gap[i];
+        Uint64 v = df.draw[i];
+        int j = i;
+        while (j > 0 && d[j - 1] > v) {
+            d[j] = d[j - 1];
+            j--;
+        }
+        d[j] = v;
+    }
+    double gap_ms = (double)(sum - most) / (DF_TURNS - 1) / 1e6, draw_ms = (double)d[DF_TURNS / 2] / 1e6;
+    double frame_ms = (double)frame_ns / 1e6;
+    switch (df.mode) {
+    case DF_AFTER:
+        if (gap_ms > 1.03 * frame_ms && d[DF_TURNS / 2] >= DF_DRAW_MIN_NS && now >= df.not_before) {
+            df.mode = DF_TRY;
+            df.after_ms = gap_ms;
+            df.draw_ms = draw_ms;
+            df.n = 0;
+        }
+        break;
+    case DF_TRY:
+        if (gap_ms <= 1.012 * frame_ms || gap_ms <= DF_GAIN * df.after_ms) {
+            df.mode = DF_CHECK;         /* better: but was it the order, or did the load change meanwhile? */
+            df.first_ms = gap_ms;
+        } else {
+            df.mode = DF_AFTER;
+            df.backoff = df.backoff ? df.backoff * 2 : DF_BACKOFF_NS;
+            if (df.backoff > DF_BACKOFF_MAX_NS)
+                df.backoff = DF_BACKOFF_MAX_NS;
+            df.not_before = now + df.backoff;
+            if (!df.said)
+                logf_("window: a frame drawn before the wait for the screen's next buffer gains nothing here (a new "
+                      "picture every %.1f ms so, every %.1f ms with it drawn after): tried again now and then, said "
+                      "once", gap_ms, df.after_ms);
+            df.said = 1;
+        }
+        df.n = 0;
+        break;
+    case DF_CHECK:
+        /* drawn after the wait once more: slow again, and the trial was better than this too: it is the
+         * order. (Ray tracing's first second takes longer by itself: a trial begun in it looked like a
+         * gain, on a screen at 60 Hz, where a frame drawn first is the worse way) */
+        if (gap_ms > 1.03 * frame_ms && (df.first_ms <= 1.012 * frame_ms || df.first_ms <= DF_GAIN * gap_ms)) {
+            df.mode = DF_FIRST;
+            df.backoff = 0;
+            df.draw_ms = draw_ms;
+            logf_("window: a frame is now drawn before the wait for the screen's next buffer: a new picture every "
+                  "%.1f ms so, every %.1f ms with it drawn after the wait (the draw takes %.1f ms)", df.first_ms,
+                  gap_ms, draw_ms);
+        } else {
+            df.mode = DF_AFTER;
+            df.not_before = now + 2000000000ull;
+        }
+        df.n = 0;
+        break;
+    default:
+        if (draw_ms < 0.5 * df.draw_ms || d[DF_TURNS / 2] < DF_DRAW_MIN_NS) {
+            df.mode = DF_AFTER;
+            df.not_before = 0;
+            df.n = 0;
+            logf_("window: a frame is drawn after the wait for the screen's next buffer again (the draw takes "
+                  "%.1f ms now, %.1f ms when it went before)", draw_ms, df.draw_ms);
+        }
+        break;
+    }
+}
 
 /* A present can hold the screen's wait where none of SDL's calls shows it: Direct3D 12 through vkd3d
  * (Proton) on a desktop gives the present to the graphics queue and comes back at once, and the queue
@@ -2823,6 +2982,7 @@ static void fullscreen_to(SDL_Window *w, bool on)
     else
         mode_ask_due = 0;       /* a window: no mode to ask about (section 87) */
     SDL_SetWindowFullscreen(w, on);
+    full_asked = on;
 }
 
 /* Fullscreen's kind (docs/design.md section 86), given to SDL before the window goes fullscreen or
@@ -3134,6 +3294,101 @@ static void pacing_note(char *buf, size_t n)
         SDL_snprintf(buf, n, "A two-PC game uses the host's choice: yours, on both PCs.");
 }
 
+/* ---- the frame limiter and VRR (docs/design.md section 112) ----
+ * Without them the window's thread hands the screen a picture at every refresh, the same one again
+ * where the game has no new frame (each frame twice at 120 Hz). The limiter hands over one picture
+ * for each frame of the game, at that frame's own time by the game's clock (its pts), and makes no
+ * turn in between. That is what a screen with a variable refresh rate needs to follow the game (it
+ * refreshes when it is handed a picture: handed 120 a second it runs at 120), and it is half the
+ * pictures for a PC whose pictures reach the screen slowly. The game cannot ask the system whether
+ * VRR is on (SDL has no call for it, Wayland no protocol), so VRR is a setting the player turns on.
+ *
+ * settings_limit says what is in use; LIMIT_LOOK_NS apart, and at once after a change of the
+ * settings (limit_look). The log says each change, and why VRR is not in use where it is not */
+#define LIMIT_LOOK_NS 100000000ull
+#define LIMIT_WAIT_NS 1000000ull        /* a turn that has nothing to show waits this long and looks again */
+#define LIMIT_BEAT_NS 100000000ull      /* and with nothing new for this long, the picture is shown again all
+                                         * the same (a window uncovered or resized gets it) */
+static Uint64 limit_looked;
+static int limit_is, limit_said = -1;
+
+static void limit_look(void)
+{
+    limit_looked = 0;
+}
+
+static int limit_in_use(void)
+{
+    Uint64 now = SDL_GetTicksNS();
+    if (limit_looked && now - limit_looked < LIMIT_LOOK_NS)
+        return limit_is;
+    limit_looked = now;
+    int full = window_full();
+    float hz = system_refresh(main_win);
+    limit_is = settings_limit(cfg_.limiter, cfg_.vrr, full, hz);
+    int tight = hz > 0 && hz - SETTINGS_LIMIT_UNDER < 60.0f;
+    /* what is said: one line for each state the three can be in */
+    int say = limit_is + 4 * cfg_.limiter + 16 * (cfg_.vrr != 0) + 32 * full + 64 * tight;
+    if (say != limit_said) {
+        limit_said = say;
+        if (limit_is == 2)
+            logf_("screen: VRR: each frame is handed to the screen once, at the game's own 60 a second, and the "
+                  "screen is taken to follow (its top rate: %.2f Hz)", (double)hz);
+        else if (limit_is == 1)
+            logf_("screen: the frame limiter: one picture for each frame of the game (the screen: %.2f Hz)",
+                  (double)hz);
+        else if (cfg_.vrr && cfg_.limiter == LIMITER_OFF)
+            logf_("screen: VRR is on and Frame limiter is Off: a picture at every refresh, as without VRR");
+        else if (cfg_.vrr && !full)
+            logf_("screen: VRR is not in use in a window (fullscreen only)");
+        else if ((cfg_.vrr || cfg_.limiter == LIMITER_ON) && tight)
+            logf_("screen: %s not in use: the screen's rate, %.2f Hz, less 3 is under the game's 60 frames; it "
+                  "paces the pictures itself (Frame pacing)", cfg_.vrr ? "VRR is" : "the frame limiter is",
+                  (double)hz);
+    }
+    return limit_is;
+}
+
+/* the menu's note on Frame limiter (vrr 0) and on VRR (vrr 1): in use or not, and why not */
+static void limit_note(int vrr, char *buf, size_t n)
+{
+    int full = window_full();
+    float hz = system_refresh(main_win);
+    int in_use = settings_limit(cfg_.limiter, cfg_.vrr, full, hz);
+    int tight = hz > 0 && hz - SETTINGS_LIMIT_UNDER < 60.0f;
+    buf[0] = 0;
+    if (vrr) {
+        if (!cfg_.vrr)
+            return;
+        if (cfg_.limiter == LIMITER_OFF)
+            SDL_snprintf(buf, n, "Not in use: Frame limiter is Off, so a picture goes out at every refresh.");
+        else if (!full)
+            SDL_snprintf(buf, n, "Not in use in a window: fullscreen only.");
+        else if (tight)
+            SDL_snprintf(buf, n, "Not in use: this screen's top rate (%.0f Hz) leaves the game's 60 frames no room. "
+                         "Frame pacing is used.", (double)hz);
+        else
+            SDL_snprintf(buf, n, "In use: each frame goes out once, and the screen is taken to follow.");
+    } else if (cfg_.limiter == LIMITER_AUTO) {
+        SDL_snprintf(buf, n, in_use ? "Auto: 60 a second now (VRR is in use)." : "Auto: Off now.");
+    } else if (cfg_.limiter == LIMITER_ON && tight) {
+        SDL_snprintf(buf, n, "Not in use: this screen (%.0f Hz) shows one picture a frame by itself.", (double)hz);
+    }
+}
+
+/* the menu's note on Frame pacing: a two-PC game's (pacing_note), or that the limiter or VRR is in
+ * use, which keep the game's own clock whatever is chosen there */
+static void pacing_note_now(char *buf, size_t n)
+{
+    int limit = limit_in_use();
+    buf[0] = 0;
+    if (limit)
+        SDL_snprintf(buf, n, "%s in use: the game keeps its own time, whatever is chosen here.",
+                     limit == 2 ? "VRR is" : "The frame limiter is");
+    else if (in_session)
+        pacing_note(buf, n);
+}
+
 /* the menu's note on Latency optimization in a two-PC game: what it does
  * now, and the round trip measured (session.h) */
 static void latency_now(char *buf, size_t n)
@@ -3183,7 +3438,8 @@ static void menu_show_as(int notice)
     r.join_code = in_session && session_role() == SESSION_HOST ? session_code : NULL;    /* the same values */
     r.join_code_new = session_code_new;
     r.latency_now = in_session ? latency_now : NULL;
-    r.pacing_now = in_session ? pacing_note : NULL;
+    r.pacing_now = pacing_note_now;
+    r.limit_note = limit_note;
     session_paused(1);              /* the other PC waits, and says why */
     if (notice)
         menu_open_notice(&cfg_, &r, notice);
@@ -3339,6 +3595,13 @@ static void refresh_turn(int have_picture, Uint64 now_ms)
         }
         if (now_ms < refresh_after)
             return;
+    }
+    if (SDL_GetAtomicInt(&limit_now) == 2) {
+        /* section 112: with VRR the screen refreshes when the game hands it a frame: it has no rate
+         * of its own for the game's 60 to be uneven on */
+        refresh_due = 0;
+        logf_("screen: no refresh notice: VRR is in use, and the screen is taken to follow the game's frames");
+        return;
     }
     float hz = screen_rate(&sys, &seen, &settled, NULL);
     /* the presents' rate has not stood long enough yet (an OLED Deck's notice does not go by it) */
@@ -3503,6 +3766,7 @@ static int menu_do(int a)
 {
     switch (a) {
     case MENU_LIVE:
+        limit_look();           /* Frame limiter or VRR may have changed (section 112) */
         game_machine_wide(settings_picture_width(cfg_.picture));
         game_machine_cull(cull_width());
         game_machine_lighting(cfg_.lighting == LIGHTING_GPU);
@@ -3998,6 +4262,8 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--screen-hz") && v) screen_hz_test = (float)SDL_atof(argv[++i]);
         else if (!strcmp(a, "--system-hz") && v) system_hz_test = (float)SDL_atof(argv[++i]);
         else if (!strcmp(a, "--system-sure") && v) system_sure_test = atoi(argv[++i]) != 0;
+        else if (!strcmp(a, "--draw-first") && v) draw_first_test = atoi(argv[++i]) != 0;
+        else if (!strcmp(a, "--link-ms") && v) link_ns_test = (Uint64)(SDL_atof(argv[++i]) * 1e6);
         else if (!strcmp(a, "--refresh-first") && v) vsync_test_first(SDL_atof(argv[++i]));
         else if (!strcmp(a, "--pace-ppm") && v)
             frame_ns = (Uint64)((double)FRAME_NS / (1.0 + SDL_atof(argv[++i]) / 1e6));
@@ -4379,6 +4645,7 @@ int main(int argc, char **argv)
         SDL_DestroyProperties(wp);
         if (!win) { logf_("SDL_CreateWindow failed: %s", SDL_GetError()); return 1; }
         main_win = win;
+        full_asked = fullscreen;
         SDL_SetWindowMinimumSize(win, MENU_MIN_W, MENU_MIN_H);  /* the menu always fits */
         if (fullscreen)
             fullscreen_kind(win);   /* Exclusive's display mode (section 86); borderless: nothing to do */
@@ -4463,7 +4730,8 @@ int main(int argc, char **argv)
     while (running) {
         const char *window_shot = NULL;
         win_at(WIN_LOOP);
-        SDL_AddAtomicInt(&win_turn, 1);
+        if (!idle_turn)             /* a turn is one that presents (section 112: the others only look) */
+            SDL_AddAtomicInt(&win_turn, 1);
         SDL_SetAtomicInt(&win_flags_now, (int)(Uint32)SDL_GetWindowFlags(win));
         if (gu_poll() && menu_on)
             ov_dirty = 1;           /* the Updates row's check answered */
@@ -4497,11 +4765,15 @@ int main(int argc, char **argv)
                 break;
             case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
                 logf_("window: fullscreen off");
+                full_asked = 0;
+                limit_look();                   /* VRR is a fullscreen window's (section 112) */
                 if (window_later)
                     window_to_setting(win, 1);  /* Window size, changed while it was fullscreen */
                 break;
             case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
                 logf_("window: fullscreen");    /* its screen: "now on" when it moved (Wayland: after this) */
+                full_asked = 1;
+                limit_look();
                 break;
             case SDL_EVENT_WINDOW_MAXIMIZED:
             case SDL_EVENT_WINDOW_RESTORED: {
@@ -4800,9 +5072,10 @@ int main(int argc, char **argv)
         mode_ask_turn();        /* "Keep this screen mode?" (section 87) */
 
         /* --keys */
-        vpad_turn();
-        if (key_at < key_items && !vpad_turns[0] && !vpad_turns[1] && SDL_GetAtomicInt(&frame_now) >= key_wait &&
-            ++key_turns >= 8) {
+        if (!idle_turn)
+            vpad_turn();
+        if (!idle_turn && key_at < key_items && !vpad_turns[0] && !vpad_turns[1] &&
+            SDL_GetAtomicInt(&frame_now) >= key_wait && ++key_turns >= 8) {
             const char *it = key_item[key_at++];
             key_turns = 0;
             if (it[0] == '@')
@@ -4866,6 +5139,36 @@ int main(int argc, char **argv)
             shared.pic_n = 0;
             SDL_UnlockMutex(shared.lock);
         }
+        /* Section 112: the frame limiter (and VRR, which is the limiter with a screen that follows).
+         * A turn that would only show the picture before again is not made: the thread waits a
+         * millisecond and looks again, the controls read each time. A turn is made for a frame of
+         * the game that waits, while there is no picture yet, while the menu, the bar or a note is
+         * up or to be drawn, for a shot, and LIMIT_BEAT_NS after the last present */
+        int limit = limit_in_use();
+        SDL_SetAtomicInt(&limit_now, limit);
+        idle_turn = 0;
+        if (limit) {
+            unsigned lf[2];
+            Uint64 lp[2];
+            int there = 0;
+            if (use_gpu) {
+                there = gpu_render_waiting(lf, lp);
+            } else {
+                SDL_LockMutex(shared.lock);
+                there = shared.pic_n;
+                SDL_UnlockMutex(shared.lock);
+            }
+            if (!there && have_picture && !menu_on && !ov_dirty && !ov_shown && !(bar_on && now_ms < bar_until) &&
+                !window_shot && !SDL_GetAtomicInt(&shot_pause) && present_end &&
+                SDL_GetTicksNS() - present_end < LIMIT_BEAT_NS) {
+                SDL_DelayPrecise(LIMIT_WAIT_NS);
+                idle_turn = 1;
+                if (st >= 2 && (st != 4 || frames_max))
+                    running = 0;
+                continue;
+            }
+        }
+        Uint64 show_pts = 0;        /* the limiter's: when the frame this turn shows is to be shown */
         unsigned frame;
         /* Frame pacing (docs/design.md sections 58 and 59). This present takes a frame: the
          * software picture here, the GPU renderer's after the swapchain's wait. Game clock: the
@@ -4892,8 +5195,10 @@ int main(int argc, char **argv)
             wait_pts[i] = shared.pic_pts[i];
         }
         SDL_UnlockMutex(shared.lock);
-        if (!use_gpu && last_sc && pacing == PACING_GAME)
-            upto = vsync_pick(wait_frame, wait_pts, waiting);
+        if (limit)
+            upto = ~0u;             /* section 112: the newest, at its own time */
+        else if (!use_gpu && last_sc && pacing == PACING_GAME)
+            upto = vsync_pick(wait_frame, wait_pts, waiting, 0);
         SDL_LockMutex(shared.lock);
         int got = -1;
         for (int i = 0; i < shared.pic_n; i++)
@@ -4902,6 +5207,7 @@ int main(int argc, char **argv)
         frame = shown_frame;
         if (got >= 0) {
             new_picture = 1;
+            show_pts = shared.pic_pts[got];
             pics_lost += (unsigned)got;             /* the one before it is passed over */
             frame = shared.pic_frame[got];
             rgb_w = shared.pic_w[got];
@@ -4986,6 +5292,7 @@ int main(int argc, char **argv)
         /* the menu (1), the operator bar (2) or the two-PC game's note (3), drawn again when it
          * changed; the menu's first turn shows the picture alone and takes it (grab) */
         int ov = menu_on ? 1 : bar_on && now_ms < bar_until ? 2 : note[0] ? 3 : 0, grab = 0;
+        ov_shown = ov;
         if (ov) {
             int ww = 0, wh = 0;
             SDL_GetWindowSizeInPixels(win, &ww, &wh);
@@ -5118,6 +5425,46 @@ int main(int argc, char **argv)
         win_at(WIN_EARLIER);
         if (stall && win_stall_part == 1)
             SDL_Delay((Uint32)win_stall_ms);    /* --stall-window T:MS:1 */
+        /* section 111: where it pays (draw_first), the frame is chosen and drawn here, before the
+         * waits: its draw (the wait for its traced light most of all) goes beside the wait for the
+         * buffer and not after it. The pick is then for a take that has not come yet (vsync_pick's
+         * ahead) */
+        Uint64 pre_ns = 0;
+        int first = use_gpu && (limit || draw_first());     /* the limiter's turn always goes so */
+        SDL_GPUTexture *pre_tex = NULL;
+        unsigned pre_frame = 0;
+        Uint32 pre_w = 0, pre_h = 0;
+        if (first) {
+            Uint64 t0 = SDL_GetTicksNS();
+            win_at(WIN_DRAW);
+            upto = ~0u;
+            waiting = gpu_render_waiting(wait_frame, wait_pts);
+            if (limit)
+                show_pts = waiting ? wait_pts[waiting - 1] : 0;     /* the newest, at its own time */
+            else if (last_sc && pacing == PACING_GAME)
+                upto = vsync_pick(wait_frame, wait_pts, waiting, 1);
+            pre_tex = gpu_render_frame(cmd, &pre_w, &pre_h, &pre_frame, upto);
+            win_at(WIN_EARLIER);
+            pre_ns = SDL_GetTicksNS() - t0;
+        }
+        /* Section 112: the limiter hands each frame over at its own time by the game's clock, not
+         * when it happened to be ready: the steps from one to the next are then even, which is all
+         * the evenness there is once the screen follows the game (VRR). A frame whose draw ran
+         * past its time goes at once */
+        if (limit && show_pts) {
+            /* Where the draw runs past the frame's time (ray tracing: 9 ms), "at once" is as uneven
+             * as the draw's own time is. So every frame goes that much after its time: by the
+             * longest the draw has run past it of late (the highest, forgotten slowly), and a
+             * little. A stall is no measure */
+            static Uint64 late_hi;
+            Uint64 t = SDL_GetTicksNS(), late = t > show_pts ? t - show_pts : 0;
+            if (late > FRAME_NS)
+                late = FRAME_NS;
+            late_hi = late > late_hi ? late : late_hi - (late_hi - late) / 64;
+            Uint64 at = show_pts + late_hi + (late_hi > 100000 ? 300000 : 0);
+            if (at > t && at - t < 2 * FRAME_NS)
+                SDL_DelayPrecise(at - t);
+        }
         /* the graphics chip's wait first, by itself (HELD_NS above); then the queue's */
         Uint64 t_turn = SDL_GetTicksNS(), t_chip, t_queue, t_acquire, t_got, t_submit, t_end;
         if (turn_fence && turn_fence_dev == gpu)
@@ -5138,6 +5485,10 @@ int main(int argc, char **argv)
         if (stall && win_stall_part != 1)
             SDL_Delay((Uint32)win_stall_ms);    /* --stall-window */
         t_acquire = SDL_GetTicksNS();
+        /* --link-ms: the next buffer no sooner than that long after the present before, as on a PC
+         * whose pictures take that long to cross to the screen's chip (section 111's test) */
+        if (link_ns_test && present_end && t_acquire < present_end + link_ns_test)
+            SDL_DelayPrecise(present_end + link_ns_test - t_acquire);
         if (!SDL_AcquireGPUSwapchainTexture(cmd, win, &sc, &w, &h)) {
             logf_("acquire swapchain failed: %s", SDL_GetError());
             SDL_CancelGPUCommandBuffer(cmd);
@@ -5160,12 +5511,19 @@ int main(int argc, char **argv)
                 held_at = 0;
                 SDL_AddAtomicInt(&presents_held_n, held_turn);
             }
-            upto = take ? ~0u : 0;
-            if (sc && pacing == PACING_GAME) {
-                waiting = gpu_render_waiting(wait_frame, wait_pts);
-                upto = vsync_pick(wait_frame, wait_pts, waiting);
+            SDL_GPUTexture *t = pre_tex;
+            if (first) {                /* drawn before the waits */
+                gf = pre_frame;
+                src_w = pre_w;
+                src_h = pre_h;
+            } else {
+                upto = take ? ~0u : 0;
+                if (sc && pacing == PACING_GAME) {
+                    waiting = gpu_render_waiting(wait_frame, wait_pts);
+                    upto = vsync_pick(wait_frame, wait_pts, waiting, 0);
+                }
+                t = gpu_render_frame(cmd, &src_w, &src_h, &gf, upto);
             }
-            SDL_GPUTexture *t = gpu_render_frame(cmd, &src_w, &src_h, &gf, upto);
             if (sync_log && sc && t)
                 fprintf(sync_log, "P %u %llu\n", gf, (unsigned long long)SDL_GetTicksNS());
             if (t) {
@@ -5220,11 +5578,16 @@ int main(int argc, char **argv)
         if (sc && t_end - t_submit >= HELD_NS)
             held_at = t_end;            /* a present that waits for the screen itself (Direct3D 12's does) */
         if (sync_log)
-            fprintf(sync_log, "T %llu %llu %llu %llu %llu %llu %llu %d %d %d\n", (unsigned long long)t_turn,
+            fprintf(sync_log, "T %llu %llu %llu %llu %llu %llu %llu %d %d %d %llu\n", (unsigned long long)t_turn,
                     (unsigned long long)(t_chip - t_turn), (unsigned long long)(t_queue - t_chip),
                     (unsigned long long)(t_acquire - t_queue),
                     (unsigned long long)(t_got - t_acquire), (unsigned long long)(t_submit - t_got),
-                    (unsigned long long)(t_end - t_submit), sc != NULL, new_picture, held_turn);
+                    (unsigned long long)(t_end - t_submit), sc != NULL, new_picture, held_turn,
+                    (unsigned long long)pre_ns);
+        if (sc)
+            present_end = t_end;
+        if (use_gpu && !limit)      /* (the limiter's turn draws first by itself) */
+            df_turn(t_end, sc && new_picture, first ? pre_ns : t_submit - t_got);
         win_at(WIN_AFTER);
         if (grab && sc) {
             if (ovl.grab)

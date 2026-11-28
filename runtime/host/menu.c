@@ -17,7 +17,7 @@ static const char *const tab_names[TABS] = { "Game", "Cards", "Picture", "Sound"
 enum { A_RESUME = OPT_COUNT, A_TEST, A_RESTART, A_UPDATES, A_KOFI, A_LAUNCHER, A_QUIT, A_EDIT1, A_EDIT2, A_CONTROL,
        A_CODE };
 
-#define ROWS 18
+#define ROWS 20
 #define ROWS_X 70.0f        /* the rows' place on the panel (menu_draw), for the mouse */
 #define ROWS_W 640.0f
 #define ROW_H 39.0f
@@ -27,7 +27,7 @@ static const int tab_rows[TABS][ROWS] = {
     [TAB_CARDS] = { OPT_CARD1, A_EDIT1, OPT_CARD2, A_EDIT2, OPT_CARDS, -1 },
     [TAB_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_PICTURE, OPT_FILTER,
                       OPT_RENDERER, OPT_GPU, OPT_SCALE, OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
-                      OPT_SKIP, OPT_PACING, OPT_STATS, -1 },
+                      OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
     [TAB_SOUND] = { OPT_VOLUME, OPT_SOUND, -1 },
 };
 static int shown_rows[TABS][ROWS], nshown[TABS];   /* tab_rows without Updates and the launcher outside a release folder */
@@ -196,6 +196,7 @@ static int change(int d)
     return id == OPT_PICTURE || id == OPT_FILTER || id == OPT_FULLSCREEN || id == OPT_WINDOW || id == OPT_VOLUME ||
                    id == OPT_SCREENMODE || id == OPT_STATS ||
                    id == OPT_DISPLAY || id == OPT_RENDERER || id == OPT_GPU || id == OPT_SCALE || id == OPT_PACING ||
+                   id == OPT_LIMITER || id == OPT_VRR ||
                    id == OPT_LIGHTING || id == OPT_SKIP || id == OPT_OCCLUSION || id == OPT_RAYTRACING || id == OPT_RAYQUALITY ||
                    id == OPT_PROFILE
                ? MENU_LIVE
@@ -902,6 +903,11 @@ static void about_of(int id, const char **title, const char **text, const char *
             run.pacing_now(pn, sizeof pn);
             if (pn[0])
                 *note = pn;
+        } else if ((id == OPT_LIMITER || id == OPT_VRR) && run.limit_note) {
+            static char mn[240];
+            run.limit_note(id == OPT_VRR, mn, sizeof mn);
+            if (mn[0])
+                *note = mn;
         }
         else if (id == OPT_SCALE || id == OPT_RAYQUALITY || id == OPT_PROFILE) {
             /* what a profile sets; the size that ray tracing traces (docs/design.md section 107) */

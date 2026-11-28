@@ -86,8 +86,12 @@ typedef struct menu_run {
     /* a two-PC game: what latency optimization is doing now, for its row's note (buf, n bytes; ""
      * nothing to say). NULL: no note */
     void (*latency_now)(char *buf, size_t n);
-    /* Frame pacing's note in a two-PC game (the host's is used): text into buf, or NULL */
+    /* Frame pacing's note (in a two-PC game the host's is used; with the frame limiter or VRR in use
+     * the game keeps its own time): text into buf ("": nothing to say), or NULL */
     void (*pacing_now)(char *buf, size_t n);
+    /* the Frame limiter row's note (vrr 0) or the VRR row's (vrr 1): whether it is in use now, and
+     * why not where it is not (docs/design.md section 112); "" nothing to say. NULL: no note */
+    void (*limit_note)(int vrr, char *buf, size_t n);
 } menu_run;
 enum { MENU_CODE_NONE, MENU_CODE_SHOWN, MENU_CODE_GONE };
 

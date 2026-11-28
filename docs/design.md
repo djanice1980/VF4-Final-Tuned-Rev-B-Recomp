@@ -10928,3 +10928,240 @@ FreeSync, where presents may come at a steady rate of the PC's own.
 What would let the pictures reach that screen 120 times a second (a
 smaller picture on its way; or a present only for a new frame: 60
 pictures of 33.2 MB a second are half of what the link carries).
+
+## 111. A frame drawn before the wait for the screen's buffer, where the two add up (2026-11-28)
+
+**What was seen.** On the maintainer's PC (section 109's last part:
+3840 x 2160 at 120 Hz, the game drawing on a card in an external
+enclosure) the Linux game with RT Performance showed 44 pictures a
+second in the frame rate display, where the Windows game under Proton
+kept 59 to 62 with the same settings.
+
+**The cause**, from those runs' "T" lines turn by turn
+(`work/sync-kit/turns.py`; R is the time from a present's end to the
+next buffer, D the draw of a new picture):
+
+| The Linux game | R | D | A turn | New pictures a second |
+|---|---|---|---|---|
+| 3840 x 2160, no ray tracing | 16.0 ms | 0.3 ms | 2 refreshes (197 turns of 206) | 59.6 |
+| 3840 x 2160, RT Performance | 13.4 ms | 9.0 ms | 3 refreshes (114 of 147) | 43.8 |
+| a 1280 x 720 window, RT Performance | 7.3 ms | 9.0 ms | 2 refreshes (188 of 205) | 59.3 |
+
+At 3840 x 2160 the driver gives the next buffer on the second refresh
+after a present, not the first: a picture of that size is that long on
+its way to the screen's chip (section 109). A turn of the window's
+loop waits for that buffer and only then draws the frame it shows, the
+newest there is at that moment. The draw is the wait for the frame's
+traced light, 9 ms on the window's thread. So the two follow one
+another: 13.4 + 9.0 ms is more than two refreshes, the present lands
+in the third, and the game's 60 frames have 40 presents. In a small
+window the buffer comes a refresh sooner and the same sum fits two.
+Section 109's turn is not the cause: with it 43.8 a second, with the
+turn as it was 43.0.
+
+**What is done.** Where it pays, the frame is chosen and drawn at the
+turn's start, before the waits: its draw goes beside the wait for the
+buffer and not after it.
+
+- The pick then comes before its present's take. Game clock's
+  `vsync_pick` has an argument for that (`ahead`): the refresh the
+  take to come will be on is taken to be as far on from the latest as
+  the latest was from the one before. Screen refresh and Off take the
+  newest frame.
+- It is not done always. A frame drawn first is chosen a turn sooner,
+  which is a turn more of delay. And on a screen that gives a buffer
+  every refresh it is the worse way: a headless KWin at 60 Hz with RT
+  Medium had 55.4 new pictures a second and 33 frames passed over in 7
+  s with every frame drawn first, 60.0 and none with it drawn after.
+- So the game finds out (`df_turn` in main.c). While new pictures come
+  slower than the game's frames (the mean time between them over 24
+  pictures, without the longest, is more than 1.03 frames) and the
+  draw takes 2 ms or more, 24 pictures are drawn first as a trial.
+  Where they come at the game's rate so, or in 85% of the time, 24
+  more are drawn after the wait again; slow again, the frame is drawn
+  first from then on, and the log says so: `window: a frame is now
+  drawn before the wait for the screen's next buffer: a new picture
+  every 16.2 ms so, every 19.9 ms with it drawn after the wait (the
+  draw takes 6.7 ms)`. A trial that gains nothing is not made again
+  for 30 s, then 60, to 8 minutes. It ends when the draw has become
+  half as long as it was (ray tracing off, a lighter scene), and the
+  log says that too.
+- For tests: `--draw-first 1` or `0` (every turn, or none), and
+  `--link-ms MS`: the next buffer comes no sooner than MS ms after a
+  present. `--sync-log`'s "T" lines have an eleventh number, how long
+  the draw took where it went before the turn's "start".
+
+**A rule that was wrong**, caught by the first batch below. The trial
+was kept after its 24 pictures alone. Ray tracing's first second takes
+longer by itself (23.3 ms a picture on the 60 Hz KWin), a trial begun
+in it ended after it, looked like a gain, and the game drew first on a
+screen where that loses frames. Hence the 24 pictures drawn after the
+wait once more: there they came every 16.7 ms, and the game stayed as
+it was.
+
+**Checked** with the dev games on hidden screens (`s111.sh`: stage
+17's snapshot for 11 s, RT Medium at 1280 x 960). "Link" is `--link-ms
+13`, the maintainer's 13.4 ms: it makes the buffer wait a set time
+after the present and not for a refresh, so it shows the sum and the
+cure, not that PC's every number.
+
+| Screen | Game | The frame drawn | New pictures a second | Frames passed over |
+|---|---|---|---|---|
+| gamescope 120 Hz, link | Linux | after the wait (`--draw-first 0`) | 45.2 | 132 of 536 |
+| gamescope 120 Hz, link | Linux | first (`--draw-first 1`) | 60.0 | none |
+| gamescope 120 Hz, link | Linux | the game's choice: first, 1.9 s into the run | 60.1 | none |
+| gamescope 120 Hz, link | Linux, Screen refresh | the game's choice: first | 60.1 | none |
+| gamescope 120 Hz, link | Windows under Proton, DirectX 12 | after the wait | 44.0 | 144 of 541 |
+| gamescope 120 Hz, link | Windows under Proton, DirectX 12 | the game's choice: first, 2.8 s in | 59.8 | 3 |
+| gamescope 120 Hz, no link | Linux | the game's choice: after (no trial) | 59.9 | none |
+| gamescope 120 Hz, link, no ray tracing | Linux | the game's choice: after (no trial) | 59.7 | 2 |
+| gamescope 50 Hz | Linux | a trial that gained nothing (20.0 ms for 19.5): after | 50.0 | 90 of 535: the screen's own |
+| KWin 60 Hz | Linux | the game's choice: after (the trial, then the check) | 60.0 | none |
+| KWin 60 Hz, RT Ultra at 1920 x 1440 | Linux | a trial that gained nothing (23.4 ms for 25.7): after | 34.2 | 231 of 534: this PC's own |
+
+**On the maintainer's real screen it does not hold** (later the same
+day; `work/sync-kit/real4.sh`; by then the desktop's adaptive sync for
+that screen was on Automatic, so these runs had VRR). The Linux game
+at 3840 x 2160 with RT Performance:
+
+| The frame drawn | New pictures a second | The trace, each |
+|---|---|---|
+| after the wait (the game's choice: its trial gained too little) | 42.0 | 9.4 ms |
+| first (every turn: section 112's limiter) | 46.5 | 17.0 ms |
+
+Drawn beside the picture's way to the screen's chip, the trace takes
+nearly twice as long as after it, so the two do not go side by side
+there: 21.3 ms a picture for 23.8, a tenth, where the hidden screen's
+set wait gave a quarter. The game's own trial saw 18.8 ms for 21.6
+(13%, in ray tracing's first second), which is under its 85%, and it
+stayed as it was: `window: a frame drawn before the wait for the
+screen's next buffer gains nothing here`. With DirectX 12 under Proton
+the same: 18.5 ms for 17.4, no gain. What the trace waits for beside
+the picture was not found: its own results cross the same link, to the
+processor's memory and back to the renderer (4.9 MB each way a frame at
+this quality), behind a picture of 33 MB; or the card's own time is
+shared. So this section's cure is one for the set wait it was tested
+with. No real PC has shown a gain from it yet.
+
+**Not covered.** A PC that takes
+longer than a frame to trace (the last row): drawn first, the trace
+itself took longer (26.0 ms for 19.1, beside the frame before on the
+same chip), and 8% more pictures is under the rule's 15%. Windows
+itself. A Steam Deck.
+
+## 112. The frame limiter, and VRR as a setting (2026-11-28)
+
+**What was asked.** The maintainer asked for a frame limiter, for work
+on VRR (a screen's variable refresh rate: G-Sync, FreeSync, HDMI VRR)
+with NVIDIA's and AMD's chips, and for the limiter to be 3 under the
+screen's rate by default when VRR is on.
+
+**What a VRR screen needs from this game.** The window's thread hands
+the screen a picture at every refresh, the picture before again where
+the game has no new frame: each frame twice at 120 Hz. A VRR screen
+refreshes when it is handed a picture (KWin: a flip goes out as soon
+as one interval of the mode's rate has passed since the last), so
+handed 120 a second it runs at 120 and VRR does nothing. It follows
+the game only when each of the game's 60 frames is handed over once.
+That is a frame limiter at the game's own rate.
+
+**Nothing tells the game that VRR is on.** SDL has no call for it
+(3.2.0 to its main branch), Wayland no protocol (the range is nowhere;
+KWin, Mutter and wlroots say it only by a zero in a version 1
+presentation feedback), and the desktop's own tools give the setting,
+not the state. KWin's Automatic turns it on for the active window
+while that is fullscreen. So VRR is a setting the player turns on
+(`work/sync-kit/vrr-research.md` has the sources).
+
+**What is done.**
+
+- *Frame limiter* (`limiter = auto | off | 60`; Settings, Picture):
+  Off, a picture at every refresh as ever; 60, one for each frame of
+  the game; Auto (the default), Off, and 60 while VRR is in use.
+- *VRR* (`vrr = off | on`): on, each frame is handed over once at its
+  own time by the game's clock and the screen is taken to follow.
+  Fullscreen only (a window the game asked to be fullscreen counts:
+  gamescope never says that it is). The refresh notice is not shown:
+  such a screen has no rate of its own for the game's 60 to be uneven
+  on.
+- *3 under the screen's rate, as a ceiling* (`settings_limit`): the
+  limit is the lower of the game's 60 and the rate the system reports
+  less 3. On a screen of 63 Hz or more that is 60. On one under it (60
+  Hz) the game's 60 do not fit under the ceiling, and three frames a
+  second would have to go: there neither the limiter nor VRR is used,
+  the screen paces the pictures itself, and Frame pacing does what it
+  did (Screen refresh follows such a screen exactly). The emulators
+  that run fixed-rate games do the same: an exact timer where the
+  screen has room, the screen's own refresh where it has not.
+- *The turn* (main.c): with the limiter in use the window's thread
+  makes no turn that would only show the picture before again. It
+  waits a millisecond and looks again, the controls read each time. A
+  turn is made for a frame that waits, while the menu or a note is up,
+  for a shot, and every 100 ms at the least. The frame is drawn first
+  (section 111's way) and handed over at its own time by the game's
+  clock (its `pts`), so the steps from one to the next are even
+  whatever each took to draw. Where the draw runs past that time (ray
+  tracing), every frame goes that much later: by the longest the draw
+  has run past it of late.
+- The machine keeps its own timer (Game clock's), whatever Frame
+  pacing says: with one present to a frame there are no refreshes to
+  follow. The menu's rows say what is in use and why not (`Not in use
+  in a window: fullscreen only`), and the log: `screen: VRR: each frame
+  is handed to the screen once, at the game's own 60 a second, and the
+  screen is taken to follow (its top rate: 120.00 Hz)`.
+
+**Checked** on hidden screens (`s112.sh`, `s112b.sh`; none has a
+variable rate: these show what the game hands over and when).
+"Even" is the share of the steps between new pictures within 0.5 ms
+of 16.667 ms (`evenness.py`).
+
+| Screen | Game, settings | Presents a second | Even |
+|---|---|---|---|
+| gamescope 120 Hz | Linux, both off | 120.1 | 92% |
+| gamescope 120 Hz | Linux, Frame limiter 60 | 60.1 | 100% |
+| gamescope 120 Hz | Linux, VRR on, fullscreen | 60.1 | 100% |
+| gamescope 120 Hz | Linux, VRR on, fullscreen, RT Medium | 60.1 | 99% |
+| gamescope 120 Hz, `--link-ms 13` | Linux, Frame limiter 60, RT Medium | 60.1 | 98% |
+| gamescope 120 Hz | Windows under Proton, VRR on: Vulkan; DirectX 12; DirectX 12 with ray tracing | 60.1 | 99%; 95%; 95% |
+| gamescope 120 Hz | Linux, VRR on in a window | 120.1 | as with it off: `VRR is not in use in a window` |
+| gamescope 100 Hz | Linux and Windows under Proton, VRR on, fullscreen | | `no refresh notice: VRR is in use`; with it off the notice comes |
+| gamescope 60 Hz, KWin 60 Hz | Linux, VRR on or Frame limiter 60 | 60.1 | as with both off: `not in use: the screen's rate, 60.00 Hz, less 3 is under the game's 60 frames` |
+
+Before the frame went a set time after its own, the two rows with ray
+tracing had 67% and 59%. The menu's two rows and their notes were
+looked at in the window's own pictures: the text fits.
+
+**On the maintainer's real screen** (`real4.sh`: 3840 x 2160, the
+desktop's adaptive sync on Automatic, the game on the card in the
+enclosure; "up for 16.7 ms" is the share of frames whose hand-over is
+two refreshes of 120 Hz before the next one's):
+
+| Game | The game's VRR setting | Presents a second | Up for 16.7 ms | Frames passed over |
+|---|---|---|---|---|
+| Windows under Proton, DirectX 12 | off | 95.1 | 36% | 1 of 539 |
+| the same | on | 60.2 | 100% | none |
+| Windows under Proton, Vulkan | off | 91.1 | 63% | none |
+| the same | on | 60.2 | 100% | none |
+| Linux | off | 82.1 | 29% | none |
+| the same | on | 60.1 | 100% | none |
+| Linux, RT Performance | off | 42.2 | none: 95% for 25 ms | 162 of 535 |
+| the same | on | 46.5 | none: 88% for 25 ms | 122 of 535 |
+| Windows under Proton, DirectX 12, RT Performance | off | 57.8 | 99% | 28 of 533 |
+| the same | on | 55.5 | 91% | 42 of 536 |
+
+Without ray tracing the setting does what it is for: the game handed
+the screen 82 to 95 pictures a second at uneven steps, and hands it 60
+at even ones. With ray tracing at that size it does not: the trace
+takes longer beside the picture's way to the screen (section 111's
+last part), the Linux game stays under 50 pictures a second, and with
+DirectX 12 the setting loses a little.
+
+**Not covered.** What the screen itself did: no program here can see
+when a picture went on it, so "even" is the game's hand-over, and that
+the screen followed it at 60 is for the maintainer's eyes (or the
+screen's own readout). NVIDIA: no screen hangs off that card on this
+PC. Windows itself, where sources disagree on whether a present with
+its sync interval at 1 drives VRR. A Steam Deck. A two-PC game with
+the limiter. What would let ray tracing keep 60 at 3840 x 2160 on such
+a link: the traced light kept on the card (no way to the processor's
+memory and back), or a smaller picture on its way to the screen.
