@@ -343,12 +343,14 @@ Hz, and the game's 60 pictures a second look uneven at that rate: the
 first start on an OLED says how to set 60 Hz for this game (the Quick
 Access button, Performance, Use per-game profile, Refresh rate 60). A PC
 whose screen runs at a rate like 144 or 75 Hz gets the same note once. The
-game checks the rate the system reports against how fast its own pictures
-reach the screen, since the report can be wrong (under Proton, 60 Hz was
-reported for screens running at 120 and at 50 Hz). Where it goes by its
-own count, the note says so as a guess (design.md sections
-[61](docs/design.md#61-the-screens-rate-for-its-notice-held-against-the-presents-2026-11-17) and
-[62](docs/design.md#62-the-notices-rate-fewer-presents-count-too-section-61-put-right-2026-11-17)).
+note goes by the rate the system reports for the screen. Where that report
+is in doubt (under Proton, 60 Hz was reported for screens running at 120
+and at 50 Hz; and under gamescope), the game checks it against how fast
+its own pictures reach the screen, and where it goes by its own count, the
+note says so as a guess (design.md sections
+[61](docs/design.md#61-the-screens-rate-for-its-notice-held-against-the-presents-2026-11-17),
+[62](docs/design.md#62-the-notices-rate-fewer-presents-count-too-section-61-put-right-2026-11-17) and
+[110](docs/design.md#110-a-steady-rate-of-presents-that-is-not-the-screens-2026-11-28)).
 
 **Frame pacing** (Settings, Picture; the game's menu, Picture tab) is how
 the game's 60 frames a second meet the screen's refresh.
@@ -365,11 +367,28 @@ the game's 60 frames a second meet the screen's refresh.
 - **Off**: the newest frame at each refresh, as before 0.5.12 (uneven for
   seconds or minutes at a time on a screen near 60 Hz).
 
+Game clock and Screen refresh go by the screen's refresh, which the game
+measures from the presents the screen makes it wait for. When a frame
+takes the PC so long that its presents no longer wait for the screen
+(ray tracing at a high internal resolution), the refresh cannot be told
+from them, and until they wait again both show the newest frame at each
+present. The log says which it is.
+
+Something other than the screen can make the presents wait just as
+steadily: a frame limiter, or an external graphics card whose pictures
+cannot cross to the screen's own chip as fast as the screen refreshes (a
+3840 x 2160 picture 120 times a second is more than a four-lane PCIe 3.0
+link carries). The pace still goes by the presents then, since those are
+the moments a picture is taken. The log says that their rate is not the
+screen's, and the refresh note goes by the rate the system reports.
+
 A two-PC game uses the host's choice on both PCs, and Game clock where
 the host chose Screen refresh, since both PCs must keep one time. How it
 works: design.md sections
-[58](docs/design.md#58-the-games-pace-from-the-screens-refresh-2026-11-17) and
-[59](docs/design.md#59-frame-pacing-the-game-by-its-own-clock-2026-11-17).
+[58](docs/design.md#58-the-games-pace-from-the-screens-refresh-2026-11-17),
+[59](docs/design.md#59-frame-pacing-the-game-by-its-own-clock-2026-11-17),
+[109](docs/design.md#109-the-screens-refresh-from-the-presents-the-screen-holds-not-from-every-present-2026-11-28) and
+[110](docs/design.md#110-a-steady-rate-of-presents-that-is-not-the-screens-2026-11-28).
 
 On the Deck's controls the game's defaults are the PlayStation 2 versions'
 layout: X guard, Y and A punch, B kick, L1 throw (P+G), R1 P+K, L2 P+K+G,
@@ -817,8 +836,10 @@ with `--code CODE` (the joining PC: the six digits the host's game shows),
 for tests `--net-lag MS[,JITTER[,LOSS]]` (in a two-PC game, each datagram
 this PC sends goes MS ms later, give or take JITTER, and LOSS in 100 are
 dropped), `--pace-ppm N` (the game's own timer N parts in a million fast),
-`--sync-log FILE` (when each frame was handed over and which frame
-each present showed; [design.md s58](docs/design.md#58-the-games-pace-from-the-screens-refresh-2026-11-17))
+`--sync-log FILE` (when each frame was handed over, which frame each
+present showed, and how long each step of the window's turn waited;
+[design.md s58](docs/design.md#58-the-games-pace-from-the-screens-refresh-2026-11-17)
+and [s109](docs/design.md#109-the-screens-refresh-from-the-presents-the-screen-holds-not-from-every-present-2026-11-28))
 and `--refresh-first HZ` (the screen's refresh is taken for HZ at first:
 [design.md s63](docs/design.md#63-the-refreshs-period-taken-again-when-the-phase-keeps-starting-again-2026-11-17)),
 `--hash-every N` (the machine's fingerprint in the log every N
@@ -835,8 +856,9 @@ vertical blank on, as `6400:Insert,Down,shot=menu.bmp,pad:back+start=40`, with
 `shot=FILE` saving the window, menu included). Every 600
 frames `vf4ft.log` (beside the program) records how long the machine took
 per frame, on average and at most, how much audio is queued, how many
-frames the game drew and how many of them were never shown, and what
-paces the game (the screen's refresh or its own timer, and why). When the
+frames the game drew and how many of them were never shown, how many of
+the presents waited (for the screen, as a rule), and what paces the game
+(the screen's refresh or its own timer, and why). When the
 window's thread has not gone on for two seconds (a picture that freezes),
 the log says which step it is in, and again when it goes on
 ([design.md s83](docs/design.md#83-a-watch-on-the-windows-thread-2026-11-26)).

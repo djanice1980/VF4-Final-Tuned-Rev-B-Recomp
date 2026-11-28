@@ -10402,3 +10402,529 @@ first frame was not looked for, nor what the board shows for that one
 frame. Other scenes' first frames (a replay, the ending, a two-player
 game's) were not gone through one by one; each would now be drawn
 untraced for that one frame and no more.
+
+## 109. The screen's refresh from the presents the screen holds, not from every present (2026-11-28)
+
+**What was seen.** The maintainer's games under Proton (0.5.28, then
+0.5.29) on a 3840 x 2160 screen at 120 Hz, with no adaptive sync. The
+refresh notice came, and its file says `100 Hz`: section 62's guess for
+a screen the system reports as 120. He saw it with DirectX 12 first.
+The log of a Vulkan run has the same thing in its lines on the pace,
+with ray tracing on a picture of 854 x 480:
+
+    screen: 120.00 Hz (the system's report: the presents gave no settled rate)
+    pace: vertical blank 2260: by the game's own clock, each frame put on a refresh of the screen (99.796 Hz)
+    screen: 580 frames drawn, 0 of them never shown; 991 presents; paced by ... (99.052 Hz): 201 moved a refresh sooner, 0 later
+
+No screen was at 99 Hz. As the ray tracing's quality was stepped in the
+menu the "refresh" was 100.4, 79.8, 76.1 and 70.7 Hz, and it was taken
+for steady and for not steady in turn every two seconds. (That log
+from its 87th second on is not used here: a test for this section was
+loading the same graphics card by then.)
+
+**The cause** is ours, and it is not DirectX 12's. Section 58's filter
+took the moment of every present for a refresh of the screen. That is
+so only for a present the screen held. The swapchain shows pictures in
+turn, one a refresh; while the game hands them over faster than that,
+it is made to wait for the next refresh and comes back from that wait
+on it. When a frame takes the PC longer than a refresh, nothing waits:
+the next buffer is free at once, and the present comes when the PC was
+done. Those moments are at a steady rate too, the PC's own. The filter
+fits a grid to anything steady (a take a quarter of a refresh off its
+place still fits), and section 62 takes a settled rate a tenth or more
+under the system's report for the screen's: its rule for a 50 Hz
+screen reported as 60.
+
+Ray tracing makes it likely. The window's thread waits for the traced
+light of a frame before it draws the frame (8 ms and up: section 107's
+figures), so on a 120 Hz screen (8.3 ms) a turn with a new frame is
+longer than a refresh at any setting, and the turn after it, which
+shows the same frame again, finds a buffer free.
+
+**Where the wait is: measured.** A test build wrote how long each of
+the window thread's calls took in every turn (`--sync-log`'s new "T"
+lines), on stage 17 from its saved state at the game's own pace: the
+Linux game and the Windows game under Proton, on a headless KWin (60
+Hz) and under gamescope's headless backend (120 Hz), a GeForce RTX
+5070 Ti. "On the grid" is how well the moments a call ended sit on a
+grid of the screen's rate: 1 for all of them on it (the length of the
+mean of their phases). KWin's virtual screen is itself uneven by about
+a millisecond (0.93 to 0.98 where gamescope's gives 1.000).
+
+| | The screen's hold is in | With a frame longer than a refresh |
+|---|---|---|
+| Vulkan, the Linux game, KWin (Wayland) | the call for the next buffer: 15.6 to 16.6 ms a turn at 60 Hz | the same call waits 8.6 to 10.3 ms (1920 x 1440, RT High) or 14.4 to 16.5 ms (2560 x 1920): for the graphics chip, ending anywhere (0.33 on the grid) |
+| Vulkan under gamescope and under Proton (X11) | the call for the next buffer (1.000 on gamescope's grid) | that call comes back in under 0.1 ms |
+| DirectX 12 under Proton, gamescope | the present (0.999) | the present comes back in under 0.1 ms |
+| DirectX 12 under Proton, KWin through Xwayland | none of SDL's calls. vkd3d gives the present to its queue and comes back; the queue stands still until the screen takes the picture, and the next frame's fence comes late by that: 15.8 to 16.7 ms | the fence takes as long as the graphics chip does (8.4 to 9.5 ms) |
+
+So "did the call wait" does not say it. Two of the four wait for the
+graphics chip in the very place where they wait for the screen.
+
+**As built.**
+
+*The window's thread tells the two waits apart* (`main.c`).
+
+- Each turn first waits for the fence of the frame it handed over the
+  turn before: the graphics chip's time, by itself
+  (`SDL_SubmitGPUCommandBufferAndAcquireFence`, `SDL_WaitForGPUFences`).
+  What the swapchain's calls wait after that is the screen's.
+- With DirectX 12, an empty command buffer is handed over next and its
+  fence waited for (`queue_free`): how long the queue stood still
+  behind the present before. With Vulkan a present is not in the queue,
+  and nothing is asked.
+- A wait of 1 ms or more (`HELD_NS`) in the call for the next buffer,
+  in the hand-over with its present, or else in the queue, is the
+  screen's hold, and the moment it ended is on a refresh. In the runs
+  of this section a call for a buffer, or a queue, that was not held
+  came back in under 0.6 ms, and those that took 1 ms or more ended on
+  the grid (0.99 to 1.000 under gamescope by kind and run). A hand-over
+  with Vulkan, which is not where its hold is, took 1 ms or more in at
+  most 4 turns of about 850: the filter takes such a one as it takes
+  any late present.
+- `vsync_take(now, held)` gets both: when the present takes its frame,
+  and where the hold ended, or 0 for a present that was not held.
+
+*The filter goes by the held takes alone* (`vsync.c`).
+
+- The phase and the period are kept from held takes, as section 58 has
+  it. The 16 intervals a first period is taken from, and section 58's
+  "every take two refreshes on: the period again", count only between
+  two held takes with no other take between them. With a take that was
+  not held between them, the two are any number of refreshes apart.
+- A take that was not held is counted into the refreshes gone by, by
+  the period known: the frames' refreshes (section 59) go on through
+  it. It moves no phase and no period.
+- When takes come and none is held for eight refreshes (three takes at
+  the least; a quarter of a second where no period is known), the
+  refresh is not gone by: the newest frame at each present, and Screen
+  refresh goes back to the game's own timer. The log says why: "the
+  presents do not wait for the screen". It is gone by again after eight
+  held takes.
+- The rate kept for the notice (section 61) is taken at held takes
+  only. A PC's own rate is never offered to section 62's rule.
+- Where every present is held, nothing is changed: the filter does
+  what it did (the model below).
+
+*The log.* The machine's line every 600 vertical blanks says how many
+of the presents waited for the screen: `603 presents (598 waited for
+the screen)`. `--sync-log` has a line a turn: `T start chip queue wait
+acquire draw submit buffer new held`.
+
+**The price.** Waiting for the frame's own fence means the window's
+thread does not start the next turn while the graphics chip works on
+the frame before: SDL lets two frames be in flight, and one is now.
+Where the screen holds the presents this costs nothing: the turn waits
+for the screen after it as before (the chip took 0.6 to 2.4 ms a frame
+here, 8 to 10 ms at 1920 x 1440 with RT High). Where the graphics chip
+is the limit it costs what used to overlap. RT Ultra (a traced frame of
+19 ms, no screen held), pictures a second:
+
+| | Before | Now |
+|---|---|---|
+| KWin (Wayland): the driver waited for the chip there already | 33.7 | 33.5 to 34.2 |
+| gamescope (X11), and so Proton: the chip's work on a frame ran beside the next frame's trace, which took 25.9 ms for it | 36.0 | 33.6 to 34.1, the trace 18.7 to 19.1 ms |
+
+Six in a hundred fewer pictures there, on a PC that is already under
+the game's 60, each of them one frame's work fresher. With the PC
+keeping the game's 60 (RT Performance on both screens) the presents
+and the pictures a second are what they were.
+
+**Checked.**
+
+*A model* (not in the repository): this tree's `vsync.c` and release
+0.5.29's, each given the same made-up presents (every moment 0.3 ms
+off), what each says after every present: whether frames go on the
+screen's refreshes and at what rate, and the rate held for the notice.
+
+| Presents | 0.5.29 | Now |
+|---|---|---|
+| every refresh held, at 50, 59.94, 60, 100, 120 and 144 Hz; 120 Hz with each refresh presented with a chance of 0.6; 50 Hz from 80 Hz's period (section 63); a screen set from 60 to 100 to 120 Hz | | the same output to the character, all nine |
+| 120 Hz, never held: a present every 10.1 ms, give or take 0.2 | steady on 99.0 Hz from 0.7 s; the notice's rate 99.0 Hz at 5.7 s | never steady; "the presents do not wait for the screen" at 0.25 s; no rate for the notice |
+| 144 Hz, never held: every 17.4 ms | steady on 57.5 Hz, and the notice's rate | the same as the line above |
+| 120 Hz: 3 s held, 10 s never held (every 10.1 ms), 3 s held | on 98.6 to 99.1 Hz for the 10 s | not waiting 0.08 s into the 10 s; on 120.0 Hz 0.1 s after them |
+| the same, a present every 27.5 ms, give or take 1.5 | on 36.2 Hz | not waiting; on 120.0 Hz 0.07 s after |
+| 60 Hz: 3 s held, 10 s every 29.5 ms, 3 s held | on 33.9 Hz; on 60 Hz 0.74 s after | not waiting; on 60.0 Hz 0.17 s after |
+| 120 Hz: 3 s held, then every other present held for 10 s | 120.0 Hz throughout | the same output |
+| 120 Hz: every other present held from the start | 120.0 Hz at 0.65 s (the presents not held fell near a refresh) | not measured in the 10 s; 120.0 Hz 0.66 s after presents are held one after another |
+
+*The game* (the dev builds, stage 17 from its saved state at the
+game's own pace for 16 s; a headless KWin at 60 Hz, gamescope's
+headless backend at the other rates; "held" is how many of the
+presents the game called held and how well those moments sit on the
+screen's grid, from 4 s into the run; the last column is the log's
+line for the run's first 600 vertical blanks). RT Performance traces a
+frame in 8.1 to 8.9 ms, RT Ultra in 18.6 to 19.1 ms.
+
+| Run | Presents a second | Held, and on the grid | The log on the pace |
+|---|---|---|---|
+| **The Linux game, KWin 60 Hz** | | | |
+| no ray tracing | 59.9 | 431 of 431, 0.944 | on the screen's refreshes (59.978 Hz) |
+| RT Performance | 60.0 | 430 of 431, 0.989 | on the screen's refreshes (59.974 Hz) |
+| RT Ultra | 33.4 | 0 of 241 | the newest frame (the presents do not wait for the screen) |
+| the software renderer | 60.0 | 430 of 430, 0.985 | on the screen's refreshes (59.999 Hz) |
+| Screen refresh | 60.0 | 432 of 432, 0.966 | the screen's refresh (60.001 Hz) |
+| Screen refresh, RT Performance | 59.9 | 430 of 432, 0.991 | the screen's refresh (59.982 Hz) |
+| Screen refresh, RT Ultra | 33.3 | 0 of 239 | the game's own timer (the presents do not wait for the screen) |
+| Frame pacing Off | 60.0 | 430 of 430, 0.978 | the game's own timer (Frame pacing is off) |
+| **The Linux game, gamescope 60 Hz** | | | |
+| no ray tracing | 60.0 | 432 of 432, 1.000 | on the screen's refreshes (60.000 Hz) |
+| RT Performance | 60.0 | 431 of 431, 1.000 | on the screen's refreshes (60.000 Hz) |
+| RT Ultra | 33.5 | 1 of 241 | the newest frame (the presents do not wait for the screen) |
+| **The Linux game, gamescope 120 Hz** | | | |
+| no ray tracing | 120.0 | 862 of 862, 0.999 | on the screen's refreshes (119.999 Hz) |
+| RT Performance | 118.7 | 422 of 853, 0.999 | the newest frame (the screen's refresh is not steady, or not measured yet) |
+| RT Ultra | 33.8 | 0 of 243 | the newest frame (the presents do not wait for the screen) |
+| the software renderer | 120.0 | 862 of 862, 0.999 | on the screen's refreshes (120.000 Hz) |
+| Screen refresh | 120.0 | 860 of 860, 1.000 | the screen's refresh (120.001 Hz, 2 refreshes to a frame) |
+| Screen refresh, RT Performance | 114.9 | 377 of 825, 0.999 | the game's own timer (the screen's refresh is not steady, or not measured yet) |
+| Screen refresh, RT Ultra | 33.7 | 0 of 242 | the game's own timer (the presents do not wait for the screen) |
+| Frame pacing Off | 120.0 | 860 of 860, 0.999 | the game's own timer (Frame pacing is off) |
+| **The Linux game, gamescope 144 Hz** | | | |
+| no ray tracing | 144.0 | 1032 of 1032, 0.998 | on the screen's refreshes (144.001 Hz) |
+| RT Performance | 129.3 | 488 of 928, 0.996 | on the screen's refreshes (144.001 Hz) |
+| RT Ultra | 33.6 | 1 of 242 | the newest frame (the presents do not wait for the screen) |
+| **The Windows game under Proton, KWin 60 Hz through Xwayland** | | | |
+| Vulkan, RT Performance | 60.0 | 427 of 430, 0.978 | on the screen's refreshes (59.989 Hz) |
+| DirectX 12 | 60.0 | 429 of 429, 0.974 | on the screen's refreshes (59.969 Hz) |
+| DirectX 12, RT Performance | 60.0 | 427 of 430, 0.973 | on the screen's refreshes (60.004 Hz) |
+| DirectX 12, RT Ultra | 33.8 | 0 of 243 | the newest frame (the presents do not wait for the screen) |
+| **The Windows game under Proton, gamescope 120 Hz** | | | |
+| Vulkan, RT Performance | 117.9 | 414 of 843, 0.999 | on the screen's refreshes (120.002 Hz) |
+| DirectX 12 | 120.0 | 857 of 858, 0.998 | on the screen's refreshes (120.000 Hz) |
+| DirectX 12, RT Performance | 116.6 | 378 of 833, 0.998 | on the screen's refreshes (120.003 Hz) |
+| DirectX 12, RT Ultra | 33.7 | 0 of 242 | the newest frame (the presents do not wait for the screen) |
+
+0.5.29's filter in the same Linux runs on KWin and under gamescope at
+120 Hz (a build with the timing lines and nothing else changed): the
+light ones and RT Performance as above; RT Ultra on KWin "each frame
+put on a refresh of the screen" at 40.5, then 34.4, then 33.2 Hz, with
+155 of 600 frames "moved a refresh sooner", and under gamescope at 43.1
+and 35.6 Hz, 141 moved; each steady and not steady in turn.
+
+*For how many refreshes a frame stays up*, reckoned from the sync log
+(a present reaches the screen at the first refresh after the graphics
+chip finished it, one present a refresh; nothing here can see the
+screen itself): one refresh for every frame at 60 Hz, two at 120 Hz
+and two or three in a fixed turn (60 and 40 in a hundred) at 144 Hz,
+without ray tracing and with RT Performance, as before. RT Performance
+at 120 Hz is the uneven one, before and now: see below.
+
+*Sections 61 to 63's own checks*, the game left to itself with no test
+option (their scripts as they were): the ten real-rate cases (50, 75,
+100 and 144 Hz reported as another rate: the notice, as a guess; 90
+reported as 180 and 117 as 120: none; 120 reported as 60: none; KWin
+and Wine at 60 Hz reported as 144: none) and the eight cases of a
+first period that is not the screen's (steady at the screen's rate 1.6
+to 2.9 s into the run): 18 of 18 as written there.
+
+*The notice under load*, in the game: gamescope at 120 Hz, the system
+made to report 120, the notice decided 11 s into the run
+(`--refresh-notice`). With ray tracing Medium at 1920 x 1440 (a traced
+frame of 10.5 ms: 69 presents a second, 69 of 494 held) and with RT
+Ultra (34 a second, none held), both logged `screen: 120.00 Hz (the
+system's report: the presents gave no settled rate)`, and no notice
+came. A settled 69 a second under a report of 120 is what section 62's
+rule takes for the screen's rate. 0.5.29's filter was not run in this
+case in the game itself: the model's second line, and the maintainer's
+notice, are what it does.
+
+*A two-PC game* (the Linux dev game hosting, the Windows one joining
+under Wine on one headless desktop, at the game's own pace to vertical
+blank 6,500, the scripted presses of both players): 108 fingerprints
+agreed on both PCs, the 13 logged ones the same in both logs, no frame
+never shown in either's last 600.
+
+**What stays as it was.**
+
+- *A 120 Hz screen with a traced frame of about a refresh.* A turn
+  with a new frame is held and takes a little over a refresh; the turn
+  after it is not held, shows the same frame, and comes 2.5 to 3 ms
+  into the next refresh. A frame handed over about then is taken by
+  that turn in some turns and by the held one after it in others, and
+  each such change shows one frame for one refresh and the next for
+  three. Reckoned over eight such runs, two refreshes for 86 to 99 in a
+  hundred frames, whether the grid was followed or the newest frame
+  taken (99 where the frames happened to be handed over 2 ms later);
+  86 in the one run with 0.5.29's filter. Which it is depends on where
+  the game's clock stands against the screen's, which drifts on a real
+  screen. Not looked into further: it needs a rule for which turn takes
+  a frame that does not cost pictures on a PC just keeping the game's
+  60.
+- *Every other present held from the start*, none one after another:
+  the period is not measured until two are (the model's last line).
+  The runs above begin so, in the middle of a fight: with RT
+  Performance at 120 Hz the Windows game had the period 2 to 4 s into
+  the run in three runs and not in the fourth's 16 s, and the Linux
+  game 4 to 11 s into it in four runs and not in its 16 s in two with
+  Screen refresh. The game's own start, a pause and the menu are
+  stretches where every present is held; until one comes it is the
+  newest frame at each present.
+- Sections 61 and 62's own lists.
+
+**Not covered.**
+
+- *A real screen*, when this was written: every run above was on a
+  virtual one. The build has run on the maintainer's screen since, and
+  it is not the cure there: the section's last part.
+- Windows itself: where DXGI's present waits was not measured, only
+  vkd3d's.
+- Other drivers and compositors: AMD's and Intel's (Mesa), a Steam
+  Deck's gamescope with its own layer, GNOME. Where one of them waits
+  for the graphics chip in a call that is not a fence's, that wait
+  would be taken for the screen's as before this section; where one
+  takes longer than 1 ms to give a buffer back, the same.
+- Adaptive sync (G-Sync, FreeSync), where presents are not held to a
+  fixed refresh at all: they would be "not waiting", and the newest
+  frame at each present.
+
+**On the maintainer's real screen (the same day): a third thing a
+present waits for.** The build ran on the screen this section began
+with: 3840 x 2160 at 120 Hz on KWin (Wayland), the game drawing on a
+GeForce RTX 5070 Ti in an external enclosure (PCIe 3.0, four lanes: 8
+GT/s x 4), the screen on the laptop's own chip (a Radeon 8060S). Every
+picture the game shows crosses from the one to the other.
+
+The fault is still there. With DirectX 12 under Proton the log has
+`each frame put on a refresh of the screen (99.476 Hz)` on the game's
+warning screen, where a frame takes 0.3 ms and nothing is traced, with
+`735 presents (735 waited for the screen)`. The Linux game has 59.9,
+92, 48 and 45 Hz in turn, steady and not steady every two seconds. So
+"What was seen" above was read wrongly for this PC: its 99 Hz is not
+the PC's own rate under ray tracing. Every present there does wait, a
+millisecond and more. It does not wait for the screen.
+
+Timed runs (`work/sync-kit/real2.sh`: stage 17's snapshot for 10 s,
+no ray tracing, the "T" lines from 2 s on; "on the grid" is how the
+presents' moments sit on a grid of the screen's 119.88 Hz):
+
+| Drawn on | Swapchain | Game | Presents a second | On the grid |
+|---|---|---|---|---|
+| the Radeon, the screen's own chip | 3840 x 2160 | Linux | 120.0 | 0.953 |
+| the GeForce | 1280 x 720, a window | Linux | 120.0 | 0.982 |
+| the GeForce | 1280 x 720, a window | Proton, DirectX 12 | 120.0 | 0.981 |
+| the GeForce | 3840 x 2160 | Linux | 61.4 | 0.879 |
+| the GeForce | 3840 x 2160 | Proton, Vulkan | 71.2 | 0.850 |
+| the GeForce | 3840 x 2160 | Proton, DirectX 12 | 79.2 | 0.755 |
+
+In the maintainer's own runs of the build, in the game's menus, the
+last two had 97.6 and 99.5 a second.
+
+So a 3840 x 2160 picture drawn on the card in the enclosure does not
+reach the screen 120 times a second; one drawn on the screen's own
+chip does, and so does a small one. The link's size fits that: such a
+picture is 33.2 MB (4 bytes a pixel), 120 of them are 3.98 GB a
+second, and four lanes at 8 GT/s carry 3.94 GB a second at the very
+most; 99.5 a second is 84% of it. (How the picture crosses, and what
+else in its way grows with its size, was not looked into.)
+
+A present waits for its picture to be taken as it waits for a
+refresh, and where it waits differs by path as in the table further
+up: the Linux game 14.4 ms in the call for the next buffer; Vulkan
+under Proton 16.1 ms in the present; DirectX 12 6.0 ms in the queue
+and 2.8 ms in the present (medians). This section's rule, that a wait
+of 1 ms which is not the graphics chip's is the screen's, does not
+hold on such a PC, and neither did section 58's before it.
+
+Two more things from those runs:
+
+- This section's turn is not what keeps the Linux game at 44 pictures
+  a second there with RT Performance (the maintainer saw it in the
+  frame rate display). With the turn as it was (a switch in a test
+  build) 43.0 presents a second, with this one 43.8. NVIDIA's driver
+  on Wayland keeps one picture on its way at a time and waits for it
+  in the call for the next buffer (10.3 ms), and the wait for the
+  traced light (9.0 ms) comes after that wait, not beside it: 22.5 ms
+  a turn. In a 1280 x 720 window the same game has 61.4, and under
+  Proton the same renderer has 61.7 at 3840 x 2160 (DirectX 12: 58.6).
+- Without ray tracing at 3840 x 2160 the turn as it was had 69.6
+  presents a second and this one 61.4 in the Linux game, 72.8 and 79.2
+  with DirectX 12. One run each.
+
+Not done in this section: a rule that tells such a rate from a
+screen's. Section 62 takes a settled rate a tenth under the system's
+report for the screen's because Proton's report has been wrong on this
+very PC (60.00 for a screen at 50 Hz). Here the report is right
+(120.00) and the presents are not. Section 110 is that rule.
+
+## 110. A steady rate of presents that is not the screen's (2026-11-28)
+
+**What was seen.** Section 109's last part: on the maintainer's PC the
+game draws on a card in an external enclosure and the screen hangs off
+the laptop's own chip, and a 3840 x 2160 picture does not cross from
+the one to the other as often as the screen refreshes (120 Hz). Every
+present waits a millisecond and more there, for its picture to be
+taken, at a steady rate that is no refresh: 99.5 a second with DirectX
+12 under Proton. The game called that `a refresh of the screen (99.476
+Hz)`, and its notice had told the player that the screen "seems to
+refresh about 100 times a second" (the installed game's
+`refresh-notice` says `100 Hz`). The log of release 0.5.29 on that PC
+has 99.193, 76.125, 70.694, 60.602, 38.716, 89.101, 29.864 and 37.116
+Hz for the screen in one run of three minutes.
+
+The system's report was right all the while: `screen: 120.00 Hz` in
+each of the four logs of that day that have the line (three runs of
+the dev build, Linux and Proton, and one of 0.5.29 started by Steam).
+
+**The cause.** Two things were taken for one: "the presents wait at a
+steady rate" and "the screen refreshes at that rate". vsync.c measures
+the first. It is the second only where the screen is what the presents
+wait for, which is the rule and not a law. A frame limiter holds
+presents as steadily (section 62 kept one out only within a tenth of
+the report), and so does this link.
+
+And section 62 let a settled rate a tenth off the report overrule the
+report, in both directions, because the report had been wrong under
+Proton. It did not ask which report it was overruling. The wrong one
+was 60.00 each time (on screens at 120 and at 50 Hz); the one
+overruled on this PC was a right 120.00.
+
+**What is done.**
+
+- *Which report is held to* (`settings_refresh_sure`): any report but
+  the two that were seen wrong or never checked. Wine's or Proton's
+  60.00 (`settings_wine`: ntdll's `wine_get_version`, or Wine's and
+  Steam's variables). And any report under gamescope
+  (`GAMESCOPE_WAYLAND_DISPLAY`): what it reports while Steam changes a
+  Deck's rate for one game was never looked at. For those two, and
+  where there is no report, everything is as it was.
+- *A report that is held to stands* for the notice and for the menu's
+  note (`settings_refresh_choose` has it as an argument, before all of
+  section 62's rules): the presents' rate never overrules it, and no
+  notice names a rate "as a guess".
+- *The pace is not changed.* Game clock still puts each frame on a
+  present of that steady rate, and Screen refresh still follows it
+  where it is 60 a second or a multiple: the presents are the moments
+  a frame is taken, whoever holds them. A frame limiter at 60 on a
+  screen at 144 Hz is the case that shows why: followed, each frame
+  has its present; not followed, the game's timer and the limiter's
+  drift past each other, and frames are shown twice and never for as
+  long as the two are close (section 58's fault).
+- *The log says whose rate it is* (`vsync_part`, by the report that is
+  held to): the screen's when within 1.5% of the report (a report is a
+  whole number for many screens: 144 for 143.86, 75 for 74.97); every
+  2nd, 3rd or 4th refresh when that near a half, a third or a quarter
+  of it; else the presents' own:
+  - `each frame put on a refresh of the screen (59.939 Hz: every 2nd
+    refresh of a screen at 120.00 Hz)`
+  - `each frame put on a present (the presents come at 99.999 Hz; the
+    screen refreshes at 120.00 Hz, so it is not the screen that holds
+    them): 187 moved a present sooner, 0 later`
+  - Screen refresh: `the presents' own steady rate (59.942 Hz; the
+    screen refreshes at 144.00 Hz, so ...)`, or `the game's own timer
+    (the presents come at 100.00 Hz, not 60 Hz or a multiple of it; the
+    screen refreshes at 120.00 Hz, so ...)`
+  - the notice's line: `screen: 120.00 Hz (the presents come at 100.00
+    Hz, a rate of their own: it is not the screen that holds them)`
+- The log's first `screen:` line says what the system reports and
+  whether it is held to, and why not where it is not (`Wine reports 60
+  Hz for screens at other rates too`, `under gamescope`); again
+  whenever the window's screen or that screen's mode changes (looked
+  at once a second).
+- The line every 600 frames has `1008 presents (1004 of them waited)`
+  where it had "waited for the screen".
+- For tests: `--system-sure 1` or `0` makes the report one that is
+  held to, or not, wherever the game runs.
+
+**Considered, and not done: the newest frame at each present where
+the rate is not the screen's.** It is what the maintainer was told
+would be done when the rule was proposed. The frame limiter above is
+why it was not: from the game's side a limiter and this link are one
+case (presents held steadily, not by the screen), and for a limiter
+following the presents is the better pace. On the link itself the two
+differ little: with 99.5 presents a second and 60 frames, each frame
+has one or two presents either way.
+
+**Checked.**
+
+A table (`work/sync-kit/rule.sh`): with the report not held to,
+`settings_refresh_choose` gives what it gave before this section for
+23 reports against every rate from 0 to 420 Hz in steps of 0.05
+(193,223 pairs, the two outputs the same line for line); held to, it
+gives the report for every one of them; and 80 named cases (the
+maintainer's rates among them: 99.476, 97.6, 92.136, 79.2, 71.2, 61.4,
+47.358 against a report of 120 are the presents' own, 59.937 is every
+2nd refresh, 119.442 the screen's).
+
+The filter (`model110.sh`: section 109's made-up presents): the same
+output as before this section, line for line. Nothing in it changed.
+
+The dev games on hidden screens (`s110.sh`: stage 17's snapshot for 11
+s, the notice decided 6 s into the run; "made to report" is
+`--system-hz`):
+
+| Screen | Made to report | Held to | Game | Paced by | `screen:` | Notice |
+|---|---|---|---|---|---|---|
+| KWin, 60 Hz | its own 60.00 | yes | Linux, Game clock | a refresh of the screen (59.970 Hz) | 60.00 Hz | none |
+| KWin, 60 Hz | its own | yes | Linux, Screen refresh | the screen's refresh (59.972 Hz) | 60.00 Hz | none |
+| KWin, 60 Hz | Wine's own 60.00 | no: Wine's 60 | Windows under Proton, Vulkan | a refresh of the screen (59.951 Hz) | 60.00 Hz | none |
+| KWin, 60 Hz | 120 | yes | Linux; Windows under Proton | a refresh of the screen (59.939 Hz: every 2nd refresh of a screen at 120.00 Hz) | 120.00 Hz (the presents come at 59.91 Hz, which is not taken for the screen's rate) | none |
+| KWin, 60 Hz | 144 | yes | Linux, Game clock; Windows under Proton, Vulkan and DirectX 12 | a present (the presents come at 59.952 Hz; the screen refreshes at 144.00 Hz, ...) | 144.00 Hz (the presents come at 59.99 Hz, a rate of their own: ...) | shown, by the report |
+| KWin, 60 Hz | 144 | yes | Linux, Screen refresh | the presents' own steady rate (59.942 Hz; ...) | the same | shown, by the report |
+| KWin, 60 Hz | 144 | no: `--system-sure 0` | Linux | a refresh of the screen (59.989 Hz) | 59.97 Hz, by its presents (the system says 144.00 Hz) | none: as before |
+| gamescope, 100 Hz | 120 | no: gamescope | Linux; Windows under Proton, DirectX 12 | a refresh of the screen (100.006 Hz) | 100.00 Hz, by its presents (the system says 120.00 Hz) | shown as a guess: the maintainer's notice, on a hidden screen |
+| gamescope, 100 Hz | 120 | yes: `--system-sure 1` | Linux, Game clock; Windows under Proton, DirectX 12 | a present (the presents come at 99.999 Hz; the screen refreshes at 120.00 Hz, ...) | 120.00 Hz (the presents come at 100.00 Hz, a rate of their own: ...) | none |
+| gamescope, 100 Hz | 120 | yes: `--system-sure 1` | Linux, Screen refresh | the game's own timer (the presents come at 100.00 Hz, not 60 Hz or a multiple of it; ...) | the same | none |
+| gamescope, 100 Hz | its own 99.90 | no: gamescope | Linux | a refresh of the screen (99.997 Hz) | 99.90 Hz | shown |
+| gamescope, 120 Hz | its own 119.93 | no; and yes | Linux | a refresh of the screen (120.000 Hz) | 119.93 Hz | none |
+
+The two rows at 100 Hz with 120 reported are the maintainer's case
+from the game's side: told 120, held at 100. Not held to, the notice
+of 0.5.29 comes; held to, none, and of the last 600 frames none was
+never shown in either game (1,008 and 1,005 presents).
+
+One run had 7 of 600 frames never shown (KWin, its own report, Game
+clock). They are frames 6636 to 6641 and 6644 of a run that began at
+6635: the window's first presents, before anything is paced. The other
+runs lost none to three, in the same place.
+
+On the maintainer's real screen (`work/sync-kit/real3.sh`: the dev
+games from power-on with the RT Performance profile, borderless at
+3840 x 2160, the notice decided at a set vertical blank). All three
+games logged `the system reports 120.00 Hz for it, which is held to`,
+the Windows game under Proton with Vulkan and with DirectX 12 and the
+Linux game. With DirectX 12, on the game's first screens:
+
+    pace: ... each frame put on a present (the presents come at 99.629 Hz; the screen refreshes at 120.00 Hz, so it is not the screen that holds them)
+    screen: 120.00 Hz (the presents come at 99.64 Hz, a rate of their own: it is not the screen that holds them)
+
+and no notice: the run went on to its end. The same two figures are
+what 0.5.29's rule made its notice of. In those seconds the presents'
+rate went between three states and the log named each: about 99.5 a
+second (their own), 59.9 (`every 2nd refresh of a screen at 120.00
+Hz`), and not steady. The Linux game had 91.5 to 93.7 a second as the
+presents' own and 59.9 to 60.0 as every 2nd refresh; Vulkan under
+Proton had `a refresh of the screen (120.007 Hz)` at first, then every
+2nd refresh.
+
+Two batches before that one decided the notice too early and too late
+(the game runs through its start-up as fast as it can, and the attract
+demo's fight begins at about vertical blank 3,490, where the presents
+stop waiting): `screen: 120.00 Hz (the system's report: the presents
+gave no settled rate)` in all six, which tests nothing of this
+section. Their logs are kept beside the last (`real3-short`,
+`real3-long`).
+
+**What stays wrong.**
+
+- Proton reporting 60.00 on a PC with such a link, both at once: the
+  report is not held to, the presents' 99.5 is taken, and the notice
+  names 100 Hz again. The two cannot be told apart from inside the
+  game, and the maintainer's PC has had each (60.00 at 120 Hz with
+  0.5.14). Every run of 2026-11-27 and 28 there was told 120.00.
+- The same link, or a frame limiter, under gamescope: as before this
+  section.
+- A report that is held to and wrong (none was seen): the notice goes
+  by it. The log has both rates, so a player's log shows it.
+- A frame limiter at 60 or 120 on a screen at 144 Hz, the report held
+  to: the notice comes, which sections 61 and 62 listed as missing. It
+  is right about the screen; the limiter makes the motion even all the
+  same, and the notice does not know that.
+
+**Not covered.** The notice decided by itself in a run with no test
+option on the maintainer's screen (the runs above decide it at a set
+vertical blank). Windows itself. A Steam Deck. A screen with G-Sync or
+FreeSync, where presents may come at a steady rate of the PC's own.
+What would let the pictures reach that screen 120 times a second (a
+smaller picture on its way; or a present only for a new frame: 60
+pictures of 33.2 MB a second are half of what the link carries).

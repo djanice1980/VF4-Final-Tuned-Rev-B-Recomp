@@ -235,13 +235,39 @@ int settings_refresh_uneven(float hz)
 #define REFRESH_SEEN_MAX 400.0f         /* more are presents not held to the refresh at all */
 #define REFRESH_SEEN_APART 1.10f        /* the presents' rate and the report are apart by this at least */
 
-float settings_refresh_choose(float sys, float seen, int *own)
+int settings_wine(void)
+{
+    static int known = -1;
+    if (known >= 0)
+        return known;
+    known = 0;
+#ifdef _WIN32
+    /* Wine's ntdll says its version; a Proton that hides that from a game still sets these */
+    SDL_SharedObject *ntdll = SDL_LoadObject("ntdll.dll");
+    if (ntdll) {
+        known = SDL_LoadFunction(ntdll, "wine_get_version") != NULL;
+        SDL_UnloadObject(ntdll);
+    }
+    if (!known)
+        known = SDL_getenv("WINEPREFIX") || SDL_getenv("STEAM_COMPAT_DATA_PATH");
+#endif
+    return known;
+}
+
+int settings_refresh_sure(float sys, int wine, int gamescope)
+{
+    if (!(sys > 0) || gamescope)
+        return 0;
+    return !(wine && SDL_fabsf(sys - 60.0f) < 0.005f);
+}
+
+float settings_refresh_choose(float sys, float seen, int sure, int *own)
 {
     if (own)
         *own = 0;
     if (!(sys > 0))
         sys = 0;
-    if (!(seen > 0))
+    if (!(seen > 0) || (sure && sys > 0))
         return sys;
     if (sys > 0 && SDL_fabsf(seen - sys) <= 0.01f * sys)
         return sys;

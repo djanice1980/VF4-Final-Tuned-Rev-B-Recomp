@@ -1,5 +1,8 @@
 /* The machine's pace from the screen's refresh: vsync.h, docs/design.md
- * section 58. */
+ * sections 58, 109 and 110. "The refresh" all through this file is the
+ * steady rate of the presents that waited: the screen's refresh wherever
+ * it is the screen they wait for, which is the rule and not a law (section
+ * 110; vsync_part says which for the log). */
 #include "vsync.h"
 
 #define VS_SEED 16                      /* raw intervals that start the period, or start it again */
@@ -17,6 +20,10 @@
                                          * the period again */
 #define VS_STEADY_NS 1000000000ull      /* the refresh is steady once takes have fitted for this long */
 #define VS_STALE 8                      /* refreshes with no take: nothing is being shown */
+#define VS_UNHELD 8                     /* refreshes with takes, none of them held: the presents do not wait
+                                         * for the screen (section 109) */
+#define VS_UNHELD_NS 250000000ull       /* the same where the period is not known */
+#define VS_UNHELD_TAKES 3               /* and at least this many takes in them */
 #define VS_TOLERANCE 0.0025             /* k refreshes are a frame when within this of it */
 #define VS_TOLERANCE_HELD 0.005         /* and stay one within this, once followed */
 #define VS_SLEW_NS 500000.0             /* the machine's phase is moved by at most this a frame */
@@ -24,12 +31,21 @@
 #define VS_RATE_KEEP_NS 10000000000ull  /* the highest steady rate stands this long after it was last measured */
 #define VS_RATE_SETTLE_NS 5000000000ull /* and is settled once it has stood this long */
 #define VS_RATE_NOW_NS 500000000ull     /* and was measured this lately */
+#define VS_PARTS 4                      /* section 110: presents at the screen's reported rate, or at every
+                                         * 2nd, 3rd or 4th refresh of it, are held by the screen */
+#define VS_PART_SAME 0.015              /* a rate is one of those within this of the report (a report is a
+                                         * whole number for many screens: 144 for 143.86, 75 for 74.97) */
 
-enum { WHY_FOLLOW, WHY_UNKNOWN, WHY_STALE, WHY_RATE, WHY_FREE };
+enum { WHY_FOLLOW, WHY_UNKNOWN, WHY_STALE, WHY_UNHELD, WHY_RATE, WHY_FREE };
 
 static struct {
     SDL_SpinLock lock;
-    Uint64 last;                /* the latest take, as it came (0: none yet) */
+    Uint64 last;                /* the latest held take, as it came (0: none yet) */
+    Uint64 shown;               /* the latest take, held or not */
+    Uint64 free_since;          /* the first take after the latest held one (0: none since) */
+    unsigned free_n;            /* takes since the latest held one */
+    int unheld, held_run;       /* takes come and the screen holds none of them (VS_UNHELD); held takes
+                                 * since that was last so */
     double anchor;              /* the latest refresh's take, smoothed (ns) */
     double td;                  /* one refresh, smoothed (ns); 0: not known yet */
     Uint64 index;               /* refreshes counted, at the latest take */
@@ -112,7 +128,9 @@ void vsync_test_first(double hz)
 void vsync_reset(void)
 {
     SDL_LockSpinlock(&vs.lock);
-    vs.last = 0;
+    vs.last = vs.shown = vs.free_since = 0;
+    vs.free_n = 0;
+    vs.unheld = vs.held_run = 0;
     vs.td = test_td;
     vs.index = vs.slot = 0;
     vs.misfits = vs.bad = vs.measured = vs.restarts = 0;
@@ -122,24 +140,30 @@ void vsync_reset(void)
     SDL_UnlockSpinlock(&vs.lock);
 }
 
-int vsync_take(Uint64 t)
+/* A take the swapchain held for the screen, at t: on a refresh. The period and the phase from it.
+ * The time since the held take before is one of the intervals a period is taken from only where no
+ * other take came between the two: one that was not held shows that this PC, not the screen, set
+ * the time, and then the two are any number of refreshes apart */
+static void sample(Uint64 t)
 {
-    int take = 1;
-    SDL_LockSpinlock(&vs.lock);
+    int next = !vs.free_n;      /* the take before was held too */
     if (!vs.last) {
         vs.anchor = (double)t;
     } else {
-        vs.iv[vs.niv++ % VS_SEED] = t - vs.last;
+        if (next)
+            vs.iv[vs.niv++ % VS_SEED] = t - vs.last;
         if (vs.td <= 0) {
-            if (vs.niv >= VS_SEED) {            /* the period from the first intervals */
+            if (next && vs.niv >= VS_SEED) {    /* the period from the first intervals */
                 vs.td = seed();
                 vs.misfits = vs.bad = 0;
                 restart(t);
             }
         } else {
+            /* m may be 0 only where a take that was not held has counted this refresh already
+             * (vsync_take); between two held takes it is a misfit, as it was */
             double m = SDL_floor(((double)t - vs.anchor) / vs.td + 0.5);
             double err = (double)t - (vs.anchor + m * vs.td);
-            if (m < 1 || m > VS_MISS || SDL_fabs(err) > vs.td / 4) {
+            if (m < (next ? 1 : 0) || m > VS_MISS || SDL_fabs(err) > vs.td / 4) {
                 /* not where the grid says. One such (a present held up, a stall), or a few among many
                  * that fit (presents that come unevenly), change nothing: the grid goes on by its
                  * period. Three in a row, or most of a dozen: the phase starts again here. All of
@@ -187,9 +211,11 @@ int vsync_take(Uint64 t)
                 if (measured)
                     vs.td += ((vs.anchor - vs.ring[old].anchor) / (double)(vs.index - vs.ring[old].index) - vs.td) / 16;
                 else
-                    vs.td += err * VS_BETA / m;
-                /* every take two refreshes or more on: the period was taken for a fraction of the real one */
-                vs.multi = m > 1 ? vs.multi + 1 : 0;
+                    vs.td += err * VS_BETA / (m > 1 ? m : 1);
+                /* every take two refreshes or more on: the period was taken for a fraction of the real
+                 * one. (Not where takes that were not held came between: those are the refreshes) */
+                if (next)
+                    vs.multi = m > 1 ? vs.multi + 1 : 0;
                 if (vs.multi >= VS_MULTI && vs.niv >= VS_SEED) {
                     vs.td = seed();
                     restart(t);
@@ -198,6 +224,10 @@ int vsync_take(Uint64 t)
         }
     }
     vs.last = t;
+    vs.free_since = 0;
+    vs.free_n = 0;
+    if (vs.unheld && ++vs.held_run >= VS_AGAIN)
+        vs.unheld = 0;
     if (steady()) {
         vs.restarts = 0;
         /* section 61: a steady rate higher than the one kept is the screen's from now; the same one
@@ -212,6 +242,38 @@ int vsync_take(Uint64 t)
             vs.rate_last = t;
         }
     }
+}
+
+int vsync_take(Uint64 now, Uint64 held)
+{
+    int take = 1;
+    SDL_LockSpinlock(&vs.lock);
+    if (held) {
+        sample(held);
+    } else {
+        /* Takes come and none is held, for VS_UNHELD refreshes: the screen is not what the presents
+         * wait for (a frame takes this PC longer than a refresh; or the presents are not held to a
+         * refresh at all), and where the refreshes are is not known from them */
+        if (!vs.free_n++)
+            vs.free_since = now;
+        if (vs.free_n >= VS_UNHELD_TAKES &&
+            (double)(now - vs.free_since) > (vs.td > 0 ? VS_UNHELD * vs.td : (double)VS_UNHELD_NS)) {
+            vs.unheld = 1;
+            vs.held_run = 0;
+        }
+    }
+    if (vs.td > 0 && vs.last) {
+        /* The refreshes gone by since the latest held take, by the period alone: this take is in the
+         * latest of them (one that comes within a quarter of a refresh before the next is in that
+         * one, as a held take fits that far off). It moves no phase and no period, and counts for
+         * and against nothing */
+        double m = SDL_floor(((double)now - vs.anchor) / vs.td + 0.25);
+        if (m >= 1) {
+            vs.anchor += m * vs.td;
+            vs.index += (Uint64)m;
+        }
+    }
+    vs.shown = now;
     if (vs.following && vs.k > 1) {     /* several refreshes to a frame: the first of them takes it */
         Uint64 slot = vs.index / (Uint64)vs.k;
         take = slot != vs.slot;
@@ -228,10 +290,12 @@ Uint64 vsync_next(Uint64 now, Uint64 due, Uint64 frame_ns, Uint64 lead_ns, int f
     double k = 1;
     SDL_LockSpinlock(&vs.lock);
     int why = WHY_FOLLOW;
-    if (!steady()) {
-        why = WHY_UNKNOWN;
-    } else if ((double)((Sint64)now - (Sint64)vs.last) > VS_STALE * vs.td) {
+    if (steady() && (double)((Sint64)now - (Sint64)vs.shown) > VS_STALE * vs.td) {
         why = WHY_STALE;
+    } else if (vs.unheld) {
+        why = WHY_UNHELD;       /* said where no period was ever measured too: nothing was held from the start */
+    } else if (!steady()) {
+        why = WHY_UNKNOWN;
     } else {
         k = SDL_floor((double)frame_ns / vs.td + 0.5);
         double tol = vs.following ? VS_TOLERANCE_HELD : VS_TOLERANCE;
@@ -275,25 +339,58 @@ void vsync_free(const char *why)
     SDL_UnlockSpinlock(&vs.lock);
 }
 
-void vsync_describe(char *buf, size_t n)
+int vsync_part(double screen_hz, double hz)
 {
+    if (!(screen_hz > 0) || !(hz > 0))
+        return 0;
+    for (int part = 1; part <= VS_PARTS; part++)
+        if (SDL_fabs(hz * part - screen_hz) <= VS_PART_SAME * screen_hz)
+            return part;
+    return 0;
+}
+
+void vsync_describe(char *buf, size_t n, double screen_hz)
+{
+    static const char *const nth[VS_PARTS + 1] = { "", "", "2nd", "3rd", "4th" };
     SDL_LockSpinlock(&vs.lock);
     int why = vs.why, k = vs.k;
     double hz = vs.why_hz;
     const char *fw = vs.free_why;
     SDL_UnlockSpinlock(&vs.lock);
+    int part = screen_hz > 0 ? vsync_part(screen_hz, hz) : 1;
+    char to[48] = "";
+    if (k > 1)
+        SDL_snprintf(to, sizeof to, ", %d of them to a frame", k);
     switch (why) {
     case WHY_FOLLOW:
-        if (k > 1)
+        if (!part)
+            SDL_snprintf(buf, n, "the presents' own steady rate (%.3f Hz%s; the screen refreshes at %.2f Hz, so it "
+                         "is not the screen that holds them)", hz, to, screen_hz);
+        else if (part > 1)
+            SDL_snprintf(buf, n, "the screen's refresh (%.3f Hz%s: every %s refresh of a screen at %.2f Hz)", hz,
+                         to, nth[part], screen_hz);
+        else if (k > 1)
             SDL_snprintf(buf, n, "the screen's refresh (%.3f Hz, %d refreshes to a frame)", hz, k);
         else
             SDL_snprintf(buf, n, "the screen's refresh (%.3f Hz)", hz);
         break;
     case WHY_RATE:
-        SDL_snprintf(buf, n, "the game's own timer (the screen refreshes at %.2f Hz, not 60 Hz or a multiple of it)", hz);
+        if (!part)
+            SDL_snprintf(buf, n, "the game's own timer (the presents come at %.2f Hz, not 60 Hz or a multiple of "
+                         "it; the screen refreshes at %.2f Hz, so it is not the screen that holds them)", hz,
+                         screen_hz);
+        else if (part > 1)
+            SDL_snprintf(buf, n, "the game's own timer (the presents come at %.2f Hz, every %s refresh of a "
+                         "screen at %.2f Hz: not 60 Hz or a multiple of it)", hz, nth[part], screen_hz);
+        else
+            SDL_snprintf(buf, n, "the game's own timer (the screen refreshes at %.2f Hz, not 60 Hz or a multiple "
+                         "of it)", hz);
         break;
     case WHY_STALE:
         SDL_snprintf(buf, n, "the game's own timer (nothing is being shown)");
+        break;
+    case WHY_UNHELD:
+        SDL_snprintf(buf, n, "the game's own timer (the presents do not wait for the screen)");
         break;
     case WHY_FREE:
         SDL_snprintf(buf, n, "the game's own timer (%s)", fw ? fw : "not by the screen");
@@ -333,7 +430,7 @@ unsigned vsync_pick(const unsigned *frame, const Uint64 *pts, int n)
 {
     unsigned limit = n > 0 ? frame[n - 1] : 0;      /* no steady refresh: the newest, as it comes */
     SDL_LockSpinlock(&vs.lock);
-    int on = steady();
+    int on = steady() && !vs.unheld;
     if (on) {
         double h = vs.td / 5 < VS_EDGE_NS ? vs.td / 5 : VS_EDGE_NS;
         limit = 0;
@@ -409,6 +506,14 @@ void vsync_rate_forget(void)
     SDL_LockSpinlock(&vs.lock);
     vs.rate_hz = 0;
     SDL_UnlockSpinlock(&vs.lock);
+}
+
+int vsync_unheld(void)
+{
+    SDL_LockSpinlock(&vs.lock);
+    int unheld = vs.unheld;
+    SDL_UnlockSpinlock(&vs.lock);
+    return unheld;
 }
 
 int vsync_pick_stats(double *hz, unsigned *sooner, unsigned *later)

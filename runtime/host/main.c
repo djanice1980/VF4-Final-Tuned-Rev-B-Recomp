@@ -61,13 +61,21 @@
  *                     presents show
  *   --system-hz HZ    for tests: SDL reports HZ for the screen (a report that is wrong: it is
  *                     held against the presents' rate, docs/design.md section 61)
+ *   --system-sure N   for tests: that report is one to hold to (1) or one the presents' steady
+ *                     rate may overrule (0), wherever the game runs (docs/design.md section 110)
  *   --refresh-first HZ  for tests: the refresh's filter starts holding a screen of HZ's period,
  *                     as after presents that were not the screen's (docs/design.md section 63)
  *   --pace-ppm N      for tests: the game's own timer runs N parts in a million fast (N may be
  *                     negative), as a screen that many slow would look to it (docs/design.md
  *                     section 58)
  *   --sync-log FILE   for tests: when each frame the game drew was handed to the window's thread
- *                     ("M frame ns") and which frame each present showed ("P frame ns"), into FILE
+ *                     ("M frame ns") and which frame each present showed ("P frame ns"), into FILE;
+ *                     and each turn of the window's thread ("T start chip queue wait acquire draw
+ *                     submit buffer new held": when it began, ns; how long it waited for the
+ *                     graphics chip to finish the frame before, for the graphics queue to be free
+ *                     of that frame's present, for SDL's own wait and for the screen's next buffer,
+ *                     drew, and handed the frame over, ns each; 1 with a buffer to draw into, with
+ *                     a new picture, and where the screen held the present: section 109)
  *   --hash-every N    for tests: logs the machine's fingerprint (main RAM and the registers) every N
  *                     vertical blanks, to compare two runs (docs/design.md section 45)
  *   --snapshot-at N FILE  for tests: the whole machine at the end of vertical blank N into FILE
@@ -216,6 +224,17 @@ static struct {
 } shared;
 static unsigned pics_made, pics_lost;           /* (under shared.lock) software pictures, and those never shown */
 static SDL_AtomicInt presents_n;                /* the window's presents */
+static SDL_AtomicInt presents_held_n;           /* those of them that waited: for the screen as a rule (sections
+                                                 * 109 and 110) */
+/* The rate the system reports for the screen where that report is held to, in mHz (0: it is not, or
+ * there is none; docs/design.md section 110). The window's thread keeps it (report_turn); the
+ * machine's log lines say by it whose rate the presents' steady rate is (vsync_part) */
+static SDL_AtomicInt sure_mhz;
+
+static double sure_hz(void)
+{
+    return SDL_GetAtomicInt(&sure_mhz) / 1000.0;
+}
 static SDL_AtomicInt pacing_now;                /* PACING_*: what the window's thread goes by now (in a two-PC
                                                  * game Game clock for Screen refresh) */
 
@@ -1264,15 +1283,29 @@ static void late_host(unsigned frame)
  * the machine (docs/design.md section 58). Nothing without a window */
 static int pace_text(char *by, size_t n)
 {
+    double screen = sure_hz();
     if (SDL_GetAtomicInt(&pacing_now) != PACING_GAME) {
-        vsync_describe(by, n);
+        vsync_describe(by, n, screen);
         return 0;
     }
     double hz;
     unsigned sooner, later;
     int on = vsync_pick_stats(&hz, &sooner, &later);
-    if (on)
+    /* whose rate the presents' steady rate is (section 110): the screen's, a part of it, or their own */
+    int part = on && screen > 0 ? vsync_part(screen, hz) : 1;
+    if (on && !part) {
+        SDL_snprintf(by, n, "the game's own clock, each frame put on a present (the presents come at %.3f Hz; the "
+                     "screen refreshes at %.2f Hz, so it is not the screen that holds them)", hz, screen);
+        return 2;
+    }
+    if (on && part > 1)
+        SDL_snprintf(by, n, "the game's own clock, each frame put on a refresh of the screen (%.3f Hz: every %s "
+                     "refresh of a screen at %.2f Hz)", hz, part == 2 ? "2nd" : part == 3 ? "3rd" : "4th", screen);
+    else if (on)
         SDL_snprintf(by, n, "the game's own clock, each frame put on a refresh of the screen (%.3f Hz)", hz);
+    else if (vsync_unheld())
+        SDL_snprintf(by, n, "the game's own clock, the newest frame at each present (the presents do not "
+                     "wait for the screen)");
     else
         SDL_snprintf(by, n, "the game's own clock, the newest frame at each present (the screen's refresh is "
                      "not steady, or not measured yet)");
@@ -1281,8 +1314,9 @@ static int pace_text(char *by, size_t n)
 
 static void screen_line(void)
 {
-    static unsigned made0, lost0, presents0, sooner0, later0;
+    static unsigned made0, lost0, presents0, held0, sooner0, later0;
     unsigned sub = 0, rep = 0, presents = (unsigned)SDL_GetAtomicInt(&presents_n), sooner, later;
+    unsigned held = (unsigned)SDL_GetAtomicInt(&presents_held_n);
     double hz;
     gpu_render_counts(&sub, &rep);
     SDL_LockMutex(shared.lock);
@@ -1290,16 +1324,19 @@ static void screen_line(void)
     SDL_UnlockMutex(shared.lock);
     vsync_pick_stats(&hz, &sooner, &later);
     if (presents != presents0) {
-        char by[200], steps[96] = "";
-        if (pace_text(by, sizeof by))
-            SDL_snprintf(steps, sizeof steps, ": %u moved a refresh sooner, %u later", sooner - sooner0,
-                         later - later0);
-        logf_("screen: %u frames drawn, %u of them never shown; %u presents; paced by %s%s", made - made0,
-              lost - lost0, presents - presents0, by, steps);
+        char by[280], steps[96] = "";
+        int on = pace_text(by, sizeof by);
+        if (on)
+            SDL_snprintf(steps, sizeof steps, ": %u moved a %s sooner, %u later", sooner - sooner0,
+                         on == 2 ? "present" : "refresh", later - later0);
+        /* "waited": a millisecond or more, for the screen as a rule (HELD_NS; section 110 for what else) */
+        logf_("screen: %u frames drawn, %u of them never shown; %u presents (%u of them waited); paced by %s%s",
+              made - made0, lost - lost0, presents - presents0, held - held0, by, steps);
     }
     made0 = made;
     lost0 = lost;
     presents0 = presents;
+    held0 = held;
     sooner0 = sooner;
     later0 = later;
 }
@@ -1593,9 +1630,11 @@ static void on_frame(unsigned frame, const unsigned char *rgb, int w, int bootin
         static Uint64 said_at;
         double hz;
         unsigned sooner, later;
-        int state = pacing * 4 + (by_screen != 0) * 2 + (pacing == PACING_GAME && vsync_pick_stats(&hz, &sooner, &later));
+        int on = vsync_pick_stats(&hz, &sooner, &later);
+        int state = pacing * 8 + vsync_unheld() * 4 + (by_screen != 0) * 2 + (pacing == PACING_GAME && on) +
+                    (on && sure_hz() > 0 ? 32 * (1 + vsync_part(sure_hz(), hz)) : 0);   /* whose rate: s110 */
         if (state != said && (said < 0 || now - said_at > 2000000000ull)) {
-            char by[200];
+            char by[280];
             pace_text(by, sizeof by);
             logf_("pace: vertical blank %u: by %s", frame, by);
             said = state;
@@ -1744,7 +1783,7 @@ enum { WIN_LOOP, WIN_SWITCH, WIN_EARLIER, WIN_ACQUIRE, WIN_DRAW, WIN_SUBMIT, WIN
 static const char *const win_step_name[WIN_STEPS] = {
     "between frames (events, the menu)",
     "starting the renderer again",
-    "waiting for the graphics chip to finish an earlier frame (SDL_WaitForGPUSwapchain)",
+    "waiting for the graphics chip to finish an earlier frame (SDL_WaitForGPUFences, SDL_WaitForGPUSwapchain)",
     "waiting for the screen's next buffer (SDL_AcquireGPUSwapchainTexture)",
     "drawing the frame",
     "handing the frame to the graphics driver (SDL_SubmitGPUCommandBuffer)",
@@ -2253,6 +2292,57 @@ static SDL_GPUDevice *gpu_open_named(const gpu_info *g)
 static const char *gpu_driver;          /* --gpu: SDL_GPU's driver (NULL: Vulkan, else SDL's choice) */
 static int no_direct3d12;               /* --no-direct3d12 */
 static SDL_GPUDevice *gpu;              /* the window's device */
+/* The screen's hold, told from the graphics chip's (docs/design.md section 109). The swapchain makes
+ * the window's thread wait for two things that look the same from outside: for the screen's next
+ * refresh (the screen has every picture it can show), and for the graphics chip to finish the frame
+ * before (this PC takes longer over a frame than the screen takes to show one: on Wayland, NVIDIA's
+ * driver waits for that in the call that gives the next buffer). Only the first ends on a refresh, and
+ * only such a moment may be given to vsync.c as one. So each turn waits for the fence of the frame it
+ * handed over the turn before, by itself, first: what the swapchain's own calls wait after that is the
+ * screen's. A wait of HELD_NS or longer counts as one. Measured on this PC (Vulkan and Direct3D 12,
+ * Linux and Proton, a 60 Hz KWin and a 120 Hz gamescope): a call that is not held comes back in under
+ * 0.6 ms (a compositor giving a buffer back takes that long), and of the calls that took 1 ms or more
+ * every one ended on a refresh. held_at is where the latest hold ended, until a present takes it.
+ *
+ * That was measured on screens whose pictures the drawing chip shows itself. Where a picture has to
+ * cross to another chip first (an external graphics card, the screen on the laptop's own chip) and
+ * cannot as often as the screen refreshes, the same calls wait as long for the picture to be taken,
+ * at a steady rate that is no refresh (section 110). Such a hold cannot be told from the screen's
+ * here: the pace goes by it all the same, and the log and the notice say whose rate it is by the
+ * rate the system reports for the screen (sure_mhz, vsync_part, settings_refresh_choose) */
+#define HELD_NS 1000000ull
+static SDL_GPUFence *turn_fence;        /* the fence of the frame handed over in the turn before */
+static SDL_GPUDevice *turn_fence_dev;   /* and the device it is of */
+static Uint64 held_at;                  /* 0: no hold since the last take */
+
+/* A present can hold the screen's wait where none of SDL's calls shows it: Direct3D 12 through vkd3d
+ * (Proton) on a desktop gives the present to the graphics queue and comes back at once, and the queue
+ * stands still until the screen takes the picture. Whatever is handed over next waits behind it, the
+ * next frame's own work too: so its fence would come late by the screen's hold and the graphics chip's
+ * time together. An empty command buffer handed over first has no work of its own: how long its fence
+ * takes is how long the queue stood still, in ns. Asked of Direct3D 12 only: with Vulkan a present is
+ * not in the queue (the fence came in under 0.3 ms every time), so there is nothing to learn: 0 */
+static Uint64 queue_free(SDL_GPUDevice *dev)
+{
+    const char *driver = SDL_GetGPUDeviceDriver(dev);
+    if (!driver || SDL_strcasecmp(driver, "direct3d12"))
+        return 0;
+    Uint64 t = SDL_GetTicksNS();
+    SDL_GPUCommandBuffer *c = SDL_AcquireGPUCommandBuffer(dev);
+    SDL_GPUFence *f = c ? SDL_SubmitGPUCommandBufferAndAcquireFence(c) : NULL;
+    if (!f)
+        return 0;
+    SDL_WaitForGPUFences(dev, true, &f, 1);
+    SDL_ReleaseGPUFence(dev, f);
+    return SDL_GetTicksNS() - t;
+}
+
+static void turn_fence_drop(void)
+{
+    if (turn_fence)
+        SDL_ReleaseGPUFence(turn_fence_dev, turn_fence);
+    turn_fence = NULL;
+}
 static int use_gpu;                     /* the GPU renderer draws on it; else the software picture is shown */
 static SDL_GPUTexture *pic_tex;         /* the software picture, uploaded */
 static SDL_GPUTransferBuffer *upload;
@@ -2912,17 +3002,68 @@ static void display_to_setting(SDL_Window *w)
 
 static float screen_hz_test;        /* --screen-hz */
 static float system_hz_test;        /* --system-hz */
+static int system_sure_test = -1;   /* --system-sure */
 
-/* the refresh rate the system reports for w's screen in Hz (0: not known) */
-static float screen_refresh(SDL_Window *w)
+/* the refresh rate the system reports for w's screen in Hz (0: none) */
+static float system_refresh(SDL_Window *w)
 {
-    if (screen_hz_test > 0)
-        return screen_hz_test;
     if (system_hz_test > 0)
         return system_hz_test;
     SDL_DisplayID d = w ? SDL_GetDisplayForWindow(w) : 0;
     const SDL_DisplayMode *m = d ? SDL_GetCurrentDisplayMode(d) : NULL;
     return m && m->refresh_rate > 0 ? m->refresh_rate : 0;
+}
+
+static int under_gamescope(void)
+{
+    return SDL_getenv("GAMESCOPE_WAYLAND_DISPLAY") != NULL;
+}
+
+/* 1 when that report is one to hold to (settings_refresh_sure; docs/design.md section 110): the
+ * presents' own steady rate is never taken for the screen's then */
+static int system_sure(float sys)
+{
+    if (system_sure_test >= 0)
+        return system_sure_test && sys > 0;
+    return settings_refresh_sure(sys, settings_wine(), under_gamescope());
+}
+
+/* the screen's rate before the presents are asked: --screen-hz, or the system's report (0: not known) */
+static float screen_refresh(SDL_Window *w)
+{
+    return screen_hz_test > 0 ? screen_hz_test : system_refresh(w);
+}
+
+/* window thread: the system's report where it is held to, kept for the machine's thread (sure_mhz).
+ * Looked at once a second, and at once (now) when the window's screen or that screen's mode changed.
+ * The log says what it is, and each change */
+static void report_turn(Uint64 now_ms, int now)
+{
+    static Uint64 next_ms;
+    static float said_sys = -1;
+    static int said_sure = -1;
+    if (!main_win || (!now && now_ms < next_ms))
+        return;
+    if (!now)
+        next_ms = now_ms + 1000;
+    float sys = system_refresh(main_win);
+    int sure = system_sure(sys);
+    if (sys == said_sys && sure == said_sure)
+        return;
+    said_sys = sys;
+    said_sure = sure;
+    SDL_SetAtomicInt(&sure_mhz, sure ? (int)(sys * 1000 + 0.5f) : 0);
+    if (!(sys > 0))
+        logf_("screen: the system reports no refresh rate for it: the presents' steady rate is taken for it");
+    else if (sure)
+        logf_("screen: the system reports %.2f Hz for it, which is held to whatever rate the presents come at",
+              (double)sys);
+    else
+        logf_("screen: the system reports %.2f Hz for it, which the presents' steady rate may overrule (%s)",
+              (double)sys,
+              system_sure_test == 0 ? "--system-sure 0"
+              : under_gamescope()   ? "under gamescope"
+                                    : "Wine reports 60 Hz for screens at other rates too");
 }
 
 /* The screen's refresh rate for its notice and the menu's note (docs/design.md
@@ -2932,13 +3073,15 @@ static float screen_refresh(SDL_Window *w)
  * settings_refresh_choose, which says when that rate is taken: as a guess,
  * and the notice says it as one. The presents' rate counts only once it is
  * settled, and only while the window has the keyboard: behind another
- * window it may be covered. *sys and *seen: the report and the presents'
- * rate (0: none, or not to be counted); *settled: it is settled, or nothing
- * is to be waited for; *own: the rate returned is the presents', not the
- * report */
+ * window it may be covered. A report that is held to (system_sure; section
+ * 110) stands whatever the presents do. *sys and *seen: the report and the
+ * presents' rate (0: none, or not to be counted); *settled: it is settled,
+ * or nothing is to be waited for; *own: the rate returned is the presents',
+ * not the report */
 static float screen_rate(float *sys_out, double *seen_out, int *settled_out, int *own_out)
 {
     float sys = screen_refresh(main_win);
+    int sure = screen_hz_test > 0 || system_sure(sys);
     int settled = 1;
     double seen = screen_hz_test > 0 ? 0 : vsync_screen_hz(SDL_GetTicksNS(), &settled);
     if (screen_hz_test > 0) {
@@ -2955,7 +3098,7 @@ static float screen_rate(float *sys_out, double *seen_out, int *settled_out, int
         *seen_out = seen;
     if (settled_out)
         *settled_out = settled;
-    return settings_refresh_choose(sys, (float)seen, own_out);
+    return settings_refresh_choose(sys, (float)seen, sure, own_out);
 }
 
 /* Frame pacing as the window's thread goes by it (docs/design.md section 59): this PC's own,
@@ -3203,13 +3346,18 @@ static void refresh_turn(int have_picture, Uint64 now_ms)
         return;
     refresh_due = 0;
     int uneven = settings_refresh_uneven(hz);
-    char key[48], how[112] = "";
+    char key[48], how[160] = "";
     refresh_key(hz, key, sizeof key);
+    int apart = seen > 0 && SDL_fabs(seen - (double)sys) > 0.01 * (double)sys;
     if (seen > 0 && hz != sys && sys > 0)
         SDL_snprintf(how, sizeof how, ", by its presents (the system says %.2f Hz)", (double)sys);
     else if (seen > 0 && hz != sys)
         SDL_snprintf(how, sizeof how, ", by its presents (the system reports no rate)");
-    else if (seen > 0 && SDL_fabs(seen - (double)sys) > 0.01 * (double)sys)
+    else if (apart && system_sure(sys) && !vsync_part(sys, seen))
+        /* section 110: a report that is held to, and presents at a steady rate that is no part of it */
+        SDL_snprintf(how, sizeof how, " (the presents come at %.2f Hz, a rate of their own: it is not the screen "
+                     "that holds them)", seen);
+    else if (apart)
         SDL_snprintf(how, sizeof how, " (the presents come at %.2f Hz, which is not taken for the screen's rate)", seen);
     else if (seen <= 0 && hz > 0 && screen_hz_test <= 0)
         SDL_snprintf(how, sizeof how, " (the system's report: the presents gave no settled rate)");
@@ -3849,6 +3997,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--deck-product") && v) settings_steam_deck_test(argv[++i]);
         else if (!strcmp(a, "--screen-hz") && v) screen_hz_test = (float)SDL_atof(argv[++i]);
         else if (!strcmp(a, "--system-hz") && v) system_hz_test = (float)SDL_atof(argv[++i]);
+        else if (!strcmp(a, "--system-sure") && v) system_sure_test = atoi(argv[++i]) != 0;
         else if (!strcmp(a, "--refresh-first") && v) vsync_test_first(SDL_atof(argv[++i]));
         else if (!strcmp(a, "--pace-ppm") && v)
             frame_ns = (Uint64)((double)FRAME_NS / (1.0 + SDL_atof(argv[++i]) / 1e6));
@@ -4382,6 +4531,7 @@ int main(int argc, char **argv)
                 if (dm)
                     logf_("display: %s is now at %d x %d, %.2f Hz (%s)", dn ? dn : "?", dm->w, dm->h, (double)dm->refresh_rate,
                           ev.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED ? "its mode changed" : "the desktop's mode changed");
+                report_turn(0, 1);              /* the rate the system reports now (section 110) */
                 break;
             }
             case SDL_EVENT_WINDOW_DISPLAY_CHANGED: {
@@ -4392,6 +4542,7 @@ int main(int argc, char **argv)
                     break;                      /* SDL tells some moves more than once */
                 win_on = on;
                 vsync_reset();                  /* another screen's refresh */
+                report_turn(0, 1);              /* and what the system reports for it */
                 const char *dn = SDL_GetDisplayName(on);
                 logf_("window: now on %s", dn ? dn : "?");
                 if (menu_on && win) {
@@ -4698,6 +4849,7 @@ int main(int argc, char **argv)
          * next one comes, from the renderer now in use */
         if (video_redo && running) {
             video_redo = 0;
+            turn_fence_drop();
             compositor_busy(1);         /* it gives the window back and claims it again */
             win_at(WIN_SWITCH);
             int bad = video_switch();
@@ -4723,9 +4875,13 @@ int main(int argc, char **argv)
          * game goes by the host's choice on both PCs (pacing_in_use) */
         int pacing = pacing_in_use();
         SDL_SetAtomicInt(&pacing_now, pacing);
-        int take = 1;
-        if (!use_gpu && last_sc)
-            take = vsync_take(SDL_GetTicksNS());
+        int take = 1, held_turn = 0, new_picture = 0;
+        if (!use_gpu && last_sc) {
+            held_turn = held_at != 0;
+            take = vsync_take(SDL_GetTicksNS(), held_at);
+            held_at = 0;
+            SDL_AddAtomicInt(&presents_held_n, held_turn);
+        }
         unsigned wait_frame[2], upto = take ? ~0u : 0;
         Uint64 wait_pts[2];
         SDL_LockMutex(shared.lock);
@@ -4745,6 +4901,7 @@ int main(int argc, char **argv)
                 got = i;
         frame = shown_frame;
         if (got >= 0) {
+            new_picture = 1;
             pics_lost += (unsigned)got;             /* the one before it is passed over */
             frame = shared.pic_frame[got];
             rgb_w = shared.pic_w[got];
@@ -4783,6 +4940,7 @@ int main(int argc, char **argv)
             }
             shown_frame = frame;
         }
+        report_turn(now_ms, 0);
         kofi_turn(have_picture, now_ms);
         refresh_turn(have_picture, now_ms);
         /* a two-PC game's note: waiting for the other player, or why it ended and what now (the
@@ -4960,6 +5118,17 @@ int main(int argc, char **argv)
         win_at(WIN_EARLIER);
         if (stall && win_stall_part == 1)
             SDL_Delay((Uint32)win_stall_ms);    /* --stall-window T:MS:1 */
+        /* the graphics chip's wait first, by itself (HELD_NS above); then the queue's */
+        Uint64 t_turn = SDL_GetTicksNS(), t_chip, t_queue, t_acquire, t_got, t_submit, t_end;
+        if (turn_fence && turn_fence_dev == gpu)
+            SDL_WaitForGPUFences(gpu, true, &turn_fence, 1);
+        turn_fence_drop();
+        t_chip = SDL_GetTicksNS();
+        /* (not where the present itself was held: what the queue takes after that is its own time,
+         * up to 2 ms under gamescope, and the present's end is the better moment) */
+        if (last_sc && queue_free(gpu) >= HELD_NS && !held_at)
+            held_at = SDL_GetTicksNS();
+        t_queue = SDL_GetTicksNS();
         if (!SDL_WaitForGPUSwapchain(gpu, win)) {
             logf_("wait for the swapchain failed: %s", SDL_GetError());
             SDL_CancelGPUCommandBuffer(cmd);
@@ -4968,19 +5137,29 @@ int main(int argc, char **argv)
         win_at(WIN_ACQUIRE);
         if (stall && win_stall_part != 1)
             SDL_Delay((Uint32)win_stall_ms);    /* --stall-window */
+        t_acquire = SDL_GetTicksNS();
         if (!SDL_AcquireGPUSwapchainTexture(cmd, win, &sc, &w, &h)) {
             logf_("acquire swapchain failed: %s", SDL_GetError());
             SDL_CancelGPUCommandBuffer(cmd);
             break;
         }
+        t_got = SDL_GetTicksNS();
+        if (!sc)
+            held_at = 0;                /* nothing is shown: no present for a hold to be of */
+        else if (t_got - t_acquire >= HELD_NS)
+            held_at = t_got;
         win_at(WIN_DRAW);
         last_sc = sc != NULL;
         SDL_GPUTexture *src_tex = pic_tex;
         Uint32 src_w = (Uint32)rgb_w, src_h = PIC_H;
         if (use_gpu) {
             unsigned gf = 0;
-            if (sc)
-                take = vsync_take(SDL_GetTicksNS());
+            if (sc) {
+                held_turn = held_at != 0;
+                take = vsync_take(t_got, held_at);
+                held_at = 0;
+                SDL_AddAtomicInt(&presents_held_n, held_turn);
+            }
             upto = take ? ~0u : 0;
             if (sc && pacing == PACING_GAME) {
                 waiting = gpu_render_waiting(wait_frame, wait_pts);
@@ -4992,6 +5171,7 @@ int main(int argc, char **argv)
             if (t) {
                 src_tex = t;
                 if (gf != shown_frame) {
+                    new_picture = 1;
                     pictures++;
                     perf_new = 1;           /* the frame rate display (section 88) */
                     perf_picture(SDL_GetTicksNS());
@@ -5033,7 +5213,18 @@ int main(int argc, char **argv)
             }
         }
         win_at(WIN_SUBMIT);
-        SDL_SubmitGPUCommandBuffer(cmd);
+        t_submit = SDL_GetTicksNS();
+        turn_fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        turn_fence_dev = gpu;
+        t_end = SDL_GetTicksNS();
+        if (sc && t_end - t_submit >= HELD_NS)
+            held_at = t_end;            /* a present that waits for the screen itself (Direct3D 12's does) */
+        if (sync_log)
+            fprintf(sync_log, "T %llu %llu %llu %llu %llu %llu %llu %d %d %d\n", (unsigned long long)t_turn,
+                    (unsigned long long)(t_chip - t_turn), (unsigned long long)(t_queue - t_chip),
+                    (unsigned long long)(t_acquire - t_queue),
+                    (unsigned long long)(t_got - t_acquire), (unsigned long long)(t_submit - t_got),
+                    (unsigned long long)(t_end - t_submit), sc != NULL, new_picture, held_turn);
         win_at(WIN_AFTER);
         if (grab && sc) {
             if (ovl.grab)
@@ -5067,6 +5258,7 @@ int main(int argc, char **argv)
     compositor_busy(0);                     /* the loop left in a frame (its acquire failed) */
     win_at(WIN_STOP);
 
+    turn_fence_drop();
     machine_stop_ask();
     SDL_WaitThread(machine, NULL);
     if (in_session)

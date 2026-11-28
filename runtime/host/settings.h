@@ -204,8 +204,29 @@ int settings_refresh_uneven(float hz);
  *     rate (the screen was set to it since; no notice is due);
  *   a tenth or more below the report, 48 Hz or more, and not about a half,
  *     a third or a quarter of it: the presents' rate;
- *   anything else: the report. */
-float settings_refresh_choose(float sys, float seen, int *own);
+ *   anything else: the report.
+ *
+ * sure: the report is one to hold to (settings_refresh_sure). Then it
+ * stands whatever the presents do, before any of the rules above: a steady
+ * rate of presents that is not the screen's has other causes too (a frame
+ * limiter; an external graphics card whose pictures cannot cross to the
+ * screen's own chip as fast as the screen refreshes: 99.5 a second were
+ * measured on a screen at 120 Hz. docs/design.md section 110). */
+float settings_refresh_choose(float sys, float seen, int sure, int *own);
+
+/* 1 when the system's report of a screen's rate (sys, Hz) is one to hold
+ * to (docs/design.md section 110): there is one, and it is none of the two
+ * that were seen wrong or never checked. Wine's 60.00 (wine: the game runs
+ * under Wine or Proton): Proton has reported it for screens at 120 and at
+ * 50 Hz (section 62). And any report under gamescope (gamescope): what it
+ * reports while Steam changes a Deck's rate for one game was never looked
+ * at. For those the presents' rate may overrule the report, as before. */
+int settings_refresh_sure(float sys, int wine, int gamescope);
+
+/* 1 when the game runs under Wine or Proton (the Windows game; the Linux
+ * game: 0): ntdll.dll has wine_get_version, or Wine's or Steam's variables
+ * are set. Found once. */
+int settings_wine(void);
 
 /* the defaults on this machine: settings_defaults, and on a Steam Deck the
  * 16:10 picture, its screen's shape (the player's settings.txt says
