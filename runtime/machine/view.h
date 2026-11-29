@@ -142,6 +142,20 @@ typedef struct view_rt_strip {
     u32 lights, state;                  /* its light set and its view_gpu_state */
     u32 flags, pad;                     /* VIEW_RT_* */
 } view_rt_strip;
+/* recomp (docs/design.md section 116): the scene is handed over as the game sent it, not as
+ * triangles turned to the eye: a strip record's vertices, as the game's bytes, and the matrices
+ * they go through. The triangles are made from them where they are wanted (view_rt_job_tris). */
+typedef struct view_rt_job {
+    u32 voff, count;                    /* its vertices: where in the frame's rt_verts, and how many */
+    u16 size, format;                   /* a vertex's bytes, and the strips' format word */
+    u32 xf;                             /* which view_rt_xf */
+    u64 name;                           /* a fingerprint of its vertices' bytes, their count and the format:
+                                         * two records with the same one have the same triangles in the
+                                         * model's own space (the same number 1 time in 2^64 otherwise) */
+} view_rt_job;
+typedef struct view_rt_xf {
+    float m[12], n[9];                  /* the vertex matrix (by columns of the game's matrix) and the normal matrix */
+} view_rt_xf;
 typedef struct view_gpu_frame {
     unsigned frame;                     /* the vertical blank */
     int w, h;                           /* the target, pixels */
@@ -176,12 +190,21 @@ typedef struct view_gpu_frame {
     u32 nlit;                           /* floats */
     const float *lights;
     u32 nlights;                        /* floats */
-    /* ray tracing (section 74): the scene's triangles and strips, and the near plane's distance;
-     * with them the light sets above are there whatever lights the vertices */
+    /* ray tracing (section 74): the scene's strips, and the near plane's distance; with them the
+     * light sets above are there whatever lights the vertices. recomp (section 116): each strip
+     * record's vertices and matrices (rt_jobs: nrt_strips of them, a strip record's own; rt_verts:
+     * the vertices' bytes as the game sent them). With view_host_rt(1) the triangles made of them
+     * are there too (rt_tris); with view_host_rt(2) rt_tris is NULL and nrt_tris 0, and whoever
+     * wants triangles makes them (view_rt_job_tris) and may put them here in a copy of the frame */
     const view_rt_tri *rt_tris;
     u32 nrt_tris;
     const view_rt_strip *rt_strips;
     u32 nrt_strips;
+    const view_rt_job *rt_jobs;
+    const u8 *rt_verts;
+    u32 nrt_verts;                      /* bytes */
+    const view_rt_xf *rt_xf;
+    u32 nrt_xf;
     float rt_near;
     /* recomp (traced water): rt_mirror not 0: the frame has states with a target, the water. 1: no
      * pass was drawn for them; the ray tracing mirrors the scene there in the pass's place
@@ -211,8 +234,18 @@ void view_host_gpu_passes(int on);
  * here as ever (off, the default). Any thread; the next pass to the screen takes it */
 void view_host_gpu_lighting(int on);
 /* recomp (section 74): the GPU path's frames carry the scene for ray tracing (on) or not (off, the
- * default). Any thread; the next pass to the screen takes it */
+ * default). recomp (section 116): on 1: the strip records and the triangles made of them here, for
+ * a host that traces the triangles as they come; 2: the strip records alone, for one that keeps
+ * meshes and makes what triangles it needs itself. Any thread; the next pass to the screen takes it */
 void view_host_rt(int on);
+/* recomp (section 116): the triangles of strip record job of a frame f that carries the scene, in the
+ * strip's own order (a strip's triangles turn alternately, and the odd ones are handed over turned
+ * back, so that one strip turns one way), each with job as its strip. model 0: through the job's
+ * matrices, as the eye sees them (corners in view space, normals of length 1 in the game's view
+ * space). model 1: as the model has them: the corners as the game's bytes give them, a normal's
+ * three numbers as the game's bytes give them (-128..127 each, not of length 1). Writes at most
+ * the job's count of them to out, and returns how many. Any thread: it reads f alone */
+u32 view_rt_job_tris(const view_gpu_frame *f, u32 job, int model, view_rt_tri *out);
 /* recomp (traced water): while it is on and view_host_gpu_passes is off, a pass into a texture of
  * the kind the host could draw is neither drawn here nor handed on: the states that use its
  * picture are marked as with a pass the host draws (their target), and the frame says so

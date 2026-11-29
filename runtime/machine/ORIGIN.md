@@ -231,6 +231,19 @@ What the recomp changed:
   pass had behind everything (`rt_mirror_bg`) and its fog (`rt_fog_at`:
   the table, the color, the density, after the light sets' floats;
   `rt_mirror_note`). Off (the default), nothing changes.
+- The scene for ray tracing as strip records (2026-11-28, docs/design.md
+  section 116). `view.h`, `view.c`: `view_host_rt` takes 0, 1 or 2. With
+  1 `rt_export` hands over what it did, every strip's triangles
+  (`rt_tris`), and with them the strip records' own data; with 2 only
+  that data: each record's vertices as the game sent them (the scene's
+  own copy: `view_gpu_frame.rt_verts`, `.rt_jobs`), its matrices
+  (`.rt_xf`) and a fingerprint of its vertices' bytes
+  (`view_rt_job.name`, `rt_name`), and no triangles. The walk of a
+  record's vertices that `rt_export` did is a function of its own,
+  `view_rt_job_tris`, which the host calls too (for a record's triangles
+  as the eye sees them, or as the model has them); with `view_host_rt(1)`
+  `rt_export` calls it for every record, and the triangles are what they
+  were. Off (the default), nothing changes.
 - `runtime/headless/main.c` (M4): `--sound chip|mailbox`, `--arm-budget N`
   and `--wav FILE`. (M6) It keeps the power-on state for test mode
   (`rt_native_power_on`) and reports the program switches.

@@ -63,7 +63,7 @@ def units(gen_dirs, tables_cs, tc, version):
                                                      '-DVF4FT_SOURCE="sources %s"' % source_id()]
     for s in ("main.c", "game_machine.c", "dimm_image.c", "settings.c", "gpu_render.c", "menu.c", "updates.c",
               "art.c", "cards.c", "udp.c", "session.c", "snap_patch.c", "secure.c", "devices.c", "compositor.c",
-              "vsync.c", "rt_scene.c", "rt_vk.c", "sysidle.c", "perf.c"):
+              "vsync.c", "rt_scene.c", "rt_keep.c", "rt_vk.c", "sysidle.c", "perf.c", "vkshare.c"):
         out.append((R("host", s), hflags))
     if tc.target == "windows":      # the ray tracing through DirectX 12 (toolchain.py links Windows' d3d12 and dxgi)
         out.append((R("host", "rt_dx12.c"), hflags))
@@ -109,3 +109,19 @@ def link(objs, out_path, tc, log):
     r = proc.run(tc.cc + ["-O3"] + objs + ["-o", out_path] + tc.link)
     if r.returncode != 0:
         raise BuildError("linking failed:\n%s" % (r.stderr or r.stdout)[-4000:])
+
+
+SHIM = "libvf4ft-vk.so"     # the pass-through in front of the Vulkan loader (runtime/host/vkshim.c): the Linux game's
+
+
+def shim(out_dir, tc, log):
+    """The Linux game's pass-through library, beside the game (docs/design.md
+    section 114): one C file, made in one step. The Windows game has none,
+    and is to have none."""
+    if tc.target != "linux":
+        return
+    log("making %s" % SHIM)
+    r = proc.run(tc.cc + ["-O2", "-DNDEBUG", "-std=gnu11", "-Wall", "-Wextra", "-fPIC", "-shared", "-fvisibility=hidden",
+                          "-I" + R("vulkan"), R("host", "vkshim.c"), "-o", os.path.join(out_dir, SHIM), "-ldl", "-lpthread"])
+    if r.returncode != 0:
+        raise BuildError("making %s failed:\n%s" % (SHIM, (r.stderr or r.stdout)[-4000:]))

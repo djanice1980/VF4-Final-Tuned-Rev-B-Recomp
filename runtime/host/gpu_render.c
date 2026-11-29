@@ -66,6 +66,7 @@
 #define SH(n) spv_##n, sizeof spv_##n, NULL, 0
 #endif
 #include "rt.h"
+#include "vkshare.h"
 
 #include <string.h>
 
@@ -87,10 +88,16 @@ typedef struct packet {
     size_t vols_cap;
     float *lit, *lights;    /* lighting on the GPU: the strip records and the light sets */
     size_t lit_cap, lights_cap;
-    view_rt_tri *rt_t;      /* ray tracing: the scene's triangles and strips */
+    view_rt_tri *rt_t;      /* ray tracing: the scene's triangles, where the machine's thread made them */
     size_t rt_t_cap;
-    view_rt_strip *rt_s;
+    view_rt_strip *rt_s;    /* its strip records, each with its vertices and matrices (section 116) */
     size_t rt_s_cap;
+    view_rt_job *rt_j;
+    size_t rt_j_cap;
+    Uint8 *rt_v;
+    size_t rt_v_cap;
+    view_rt_xf *rt_x;
+    size_t rt_x_cap;
     Uint64 pts;         /* when it is to be shown, by the game's clock (0: as it comes) */
     size_t up_end;      /* the texel uploads up to here are this frame's and those before it */
     struct held *pass;  /* the passes into textures made for it (section 78), in their order: VIEW_GPU_TARGETS */
@@ -182,7 +189,10 @@ static int hold(held *h, const view_gpu_frame *f)
     h->f.lights = h->lights;
     h->f.rt_tris = NULL;
     h->f.rt_strips = NULL;
-    h->f.nrt_tris = h->f.nrt_strips = 0;
+    h->f.rt_jobs = NULL;
+    h->f.rt_verts = NULL;
+    h->f.rt_xf = NULL;
+    h->f.nrt_tris = h->f.nrt_strips = h->f.nrt_verts = h->f.nrt_xf = 0;
     h->f.dirty = NULL;
     h->f.ndirty = 0;
     h->f.arena = NULL;
@@ -239,7 +249,9 @@ void gpu_render_submit_at(const view_gpu_frame *f, Uint64 pts)
     if (GROW(p->v, p->v_cap, f->nv) || GROW(p->st, p->st_cap, f->nst) || GROW(p->d, p->d_cap, f->ndraws) ||
         GROW(p->vol, p->vol_cap, (size_t)f->nvol_xyz * 3) || GROW(p->vols, p->vols_cap, f->nvols) ||
         GROW(p->lit, p->lit_cap, (size_t)f->nlit + 1) || GROW(p->lights, p->lights_cap, (size_t)f->nlights + 1) ||
-        GROW(p->rt_t, p->rt_t_cap, (size_t)f->nrt_tris + 1) || GROW(p->rt_s, p->rt_s_cap, (size_t)f->nrt_strips + 1)) {
+        GROW(p->rt_s, p->rt_s_cap, (size_t)f->nrt_strips + 1) || GROW(p->rt_t, p->rt_t_cap, (size_t)f->nrt_tris + 1) ||
+        (!f->rt_tris && (GROW(p->rt_j, p->rt_j_cap, (size_t)f->nrt_strips + 1) ||
+                         GROW(p->rt_v, p->rt_v_cap, (size_t)f->nrt_verts + 1) || GROW(p->rt_x, p->rt_x_cap, (size_t)f->nrt_xf + 1)))) {
         SDL_UnlockMutex(lock);
         return;
     }
@@ -253,11 +265,29 @@ void gpu_render_submit_at(const view_gpu_frame *f, Uint64 pts)
         SDL_memcpy(p->lit, f->lit, (size_t)f->nlit * sizeof(float));
     if (f->nlights)
         SDL_memcpy(p->lights, f->lights, (size_t)f->nlights * sizeof(float));
-    if (f->nrt_tris) {
-        SDL_memcpy(p->rt_t, f->rt_tris, (size_t)f->nrt_tris * sizeof *p->rt_t);
+    /* the scene for the rays: its strip records, and either the triangles the machine's thread made
+     * of them (view_host_rt(1)) or the records' vertices and matrices (2; section 116) */
+    p->f.rt_tris = NULL;
+    p->f.rt_jobs = NULL;
+    p->f.rt_verts = NULL;
+    p->f.rt_xf = NULL;
+    if (f->nrt_strips)
         SDL_memcpy(p->rt_s, f->rt_strips, (size_t)f->nrt_strips * sizeof *p->rt_s);
+    if (f->rt_tris) {
+        SDL_memcpy(p->rt_t, f->rt_tris, (size_t)f->nrt_tris * sizeof *p->rt_t);
+        p->f.rt_tris = p->rt_t;
+        p->f.nrt_verts = p->f.nrt_xf = 0;
+    } else if (f->nrt_strips && f->rt_jobs) {
+        SDL_memcpy(p->rt_j, f->rt_jobs, (size_t)f->nrt_strips * sizeof *p->rt_j);
+        SDL_memcpy(p->rt_v, f->rt_verts, f->nrt_verts);
+        SDL_memcpy(p->rt_x, f->rt_xf, (size_t)f->nrt_xf * sizeof *p->rt_x);
+        p->f.rt_jobs = p->rt_j;
+        p->f.rt_verts = p->rt_v;
+        p->f.rt_xf = p->rt_x;
+        p->f.nrt_tris = 0;
+    } else {
+        p->f.nrt_tris = p->f.nrt_strips = p->f.nrt_verts = p->f.nrt_xf = 0;
     }
-    p->f.rt_tris = p->rt_t;
     p->f.rt_strips = p->rt_s;
     p->f.lit = p->lit;
     p->f.lights = p->lights;
@@ -345,7 +375,18 @@ static Uint32 xfer_rt_size;
  * driver may compile its own shaders for the acceleration structures then): that one's time */
 static unsigned stat_rt_frames;
 static double stat_rt_ms, stat_rt_first_ms, stat_rt_last_ms;
+static double stat_rt_call_ms;          /* of stat_rt_ms: in the backend's trace */
+static const rt_backend *rt_timed;      /* the backend that traced last: its times are asked for after it stopped too */
 static int rt_first;
+/* One Vulkan device for the picture and the rays (section 114): this device as Vulkan knows it, where
+ * vkshare.h's check passed (share_ok). The tracer runs on it (rt_on_share): the traced pictures'
+ * textures are then made for it to write into (t_shared_made), each with its slot (-1: the texture is
+ * SDL's alone, and that frame's results go through the processor's memory as on a device of the
+ * tracer's own). t_remake: the targets are made anew whatever their size (a slot's image went) */
+static vkshare_dev share;
+static int share_ok, rt_on_share, t_shared_made, t_remake;
+static int t_slot[3] = { -1, -1, -1 };  /* the light's, the reflections', the reach's */
+static unsigned stat_share_frames, stat_share_lost;     /* frames traced into the textures; times a slot's image went */
 /* passes into textures (section 78): asked for (gpu_render_passes: on, but for a test); each
  * target picture with its depth buffer, as last made; a texture to bind where there is none; the
  * buffers a pass's triangles and states go through, apart from the frame's */
@@ -552,7 +593,17 @@ int gpu_render_init(SDL_GPUDevice *dev, int scale_)
 #else
     if (shader_dxil)
         return SDL_SetError("the GPU device takes no SPIR-V (it is not Vulkan)"), -1;
+    /* one device for the picture and the rays (section 114): is this one to be had as Vulkan knows it? */
+    char why[200];
+    share_ok = vkshare_open(gpu, &share, why, sizeof why);
+    if (share_ok)
+        SDL_Log("gpu_render: this device can be the ray tracing's too: the pass-through found it and a write of our own "
+                "reached a texture of SDL's (%s)", share.rays ? "made with ray queries" : "this graphics chip has no ray queries");
+    else
+        SDL_Log("gpu_render: the ray tracing gets a device of its own (%s)", why);
 #endif
+    rt_on_share = t_shared_made = t_remake = 0;
+    t_slot[0] = t_slot[1] = t_slot[2] = -1;
     ds_format = SDL_GPUTextureSupportsFormat(gpu, SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT, SDL_GPU_TEXTURETYPE_2D,
                                              SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)
                     ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT : SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
@@ -742,8 +793,10 @@ static int buffer_room(SDL_GPUBuffer **b, Uint32 *size, Uint32 need, SDL_GPUBuff
  * (w / rt x h / rt, rounded up) are there, and past 1 the depth buffer is one a shader can read */
 static int targets(Uint32 w, Uint32 h, int ao, int rt)
 {
-    if (t_color && w == t_w && h == t_h && ao == t_ao_made && rt == t_rt_made)
+    if (t_color && w == t_w && h == t_h && ao == t_ao_made && rt == t_rt_made && !t_remake && (!rt || t_shared_made == rt_on_share))
         return 0;
+    t_remake = 0;
+    t_slot[0] = t_slot[1] = t_slot[2] = -1;     /* (the old textures' slots empty when SDL destroys their images) */
     SDL_GPUTexture **more[] = { &t_color2, &t_light, &t_refl, &t_reach };
     for (int i = 0; i < 4; i++) {
         if (*more[i])
@@ -786,14 +839,17 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt)
         ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
         ti.width = (w + (Uint32)rt - 1) / (Uint32)rt;
         ti.height = (h + (Uint32)rt - 1) / (Uint32)rt;
-        t_refl = SDL_CreateGPUTexture(gpu, &ti);
+        /* the traced pictures: with the tracer on this device, textures whose images it writes itself
+         * (vkshare.h; a slot that could not be had leaves a texture of SDL's alone) */
+        t_refl = rt_on_share ? vkshare_texture(gpu, &ti, &t_slot[1]) : SDL_CreateGPUTexture(gpu, &ti);
         ti.format = SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM;
-        t_light = SDL_CreateGPUTexture(gpu, &ti);
+        t_light = rt_on_share ? vkshare_texture(gpu, &ti, &t_slot[0]) : SDL_CreateGPUTexture(gpu, &ti);
         if (rt > 1) {
             ti.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
-            t_reach = SDL_CreateGPUTexture(gpu, &ti);
+            t_reach = rt_on_share ? vkshare_texture(gpu, &ti, &t_slot[2]) : SDL_CreateGPUTexture(gpu, &ti);
         }
     }
+    t_shared_made = rt_on_share;
     t_w = w;
     t_h = h;
     t_ao_made = ao;
@@ -809,7 +865,8 @@ void gpu_render_raytracing(const rt_backend *backend, int quality)
         return;
     rt_want = backend;
     rt_failed = 0;
-    view_host_rt(backend != NULL);
+    /* (section 116: a tracer that keeps meshes gets the strip records alone; any other the triangles too) */
+    view_host_rt(!backend ? 0 : backend->keeps && rt_keep_on() ? 2 : 1);
     view_host_rt_mirror(0);     /* traced water: on again with the first frame the new one traces */
     passes_follow();
 }
@@ -838,6 +895,27 @@ void gpu_render_rt_stats(unsigned *frames, double *ms, double *first_ms)
     *first_ms = stat_rt_first_ms;
 }
 
+void gpu_render_rt_times(char *buf, size_t n)
+{
+    buf[0] = 0;
+    if (!stat_rt_frames)
+        return;
+    double call = stat_rt_call_ms / stat_rt_frames, all = stat_rt_ms / stat_rt_frames;
+    char t[480] = "";
+    if (rt_timed && rt_timed->times)
+        rt_timed->times(t, sizeof t);
+    if (stat_share_frames) {    /* section 114: the tracer on the renderer's device */
+        unsigned moved, gone;
+        vkshare_counts(&moved, &gone);
+        SDL_snprintf(buf, n, "%.2f ms of a frame's %.2f in the tracer's call, the rest on the graphics chip after it%s%s; %u "
+                     "frames' results went straight into the renderer's textures (SDL moved one to a new image %u times, one "
+                     "lost its image %u times)", call, all, t[0] ? "; " : "", t, stat_share_frames, moved, stat_share_lost);
+        return;
+    }
+    SDL_snprintf(buf, n, "%.2f ms of a frame's %.2f in the tracer's call, %.2f copying its results for the renderer%s%s",
+                 call, all, all - call, t[0] ? "; " : "", t);
+}
+
 /* the ray tracing's device follows the wish: started on the renderer's GPU, stopped when it is no
  * longer wanted. Started, it first waits for the whole texel arena (asked for here). */
 static void rt_follow(void)
@@ -849,14 +927,24 @@ static void rt_follow(void)
     if (!rt_want || rt_run || rt_failed)
         return;
     const char *name = SDL_GetStringProperty(SDL_GetGPUDeviceProperties(gpu), SDL_PROP_GPU_DEVICE_NAME_STRING, NULL);
-    if (!pl_copy || !pl_rt_apply || !SDL_GPUTextureSupportsFormat(gpu, ds_format, SDL_GPU_TEXTURETYPE_2D,
-                                                                  SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET) ||
-        rt_want->start(name)) {
+    int can = pl_copy && pl_rt_apply &&
+              SDL_GPUTextureSupportsFormat(gpu, ds_format, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
+    /* on this device where it can be had (section 114); else, or should that fail, on one of the tracer's own */
+    rt_on_share = 0;
+    if (can && share_ok && share.rays && rt_want->start_on && rt_want->trace_into) {
+        if (rt_want->start_on(&share) == 0)
+            rt_on_share = 1;
+        else
+            SDL_Log("gpu_render: ray tracing (%s) did not start on the renderer's device (%s); on one of its own, then",
+                    rt_want->name, SDL_GetError());
+    }
+    if (!can || (!rt_on_share && rt_want->start(name))) {
         SDL_Log("gpu_render: no ray tracing (%s): %s", rt_want->name, SDL_GetError());
         rt_failed = 1;
         return;
     }
-    SDL_Log("gpu_render: ray tracing (%s) started; the picture is drawn on %s", rt_want->name, name ? name : "the GPU");
+    SDL_Log("gpu_render: ray tracing (%s) started%s; the picture is drawn on %s", rt_want->name,
+            rt_on_share ? " on the renderer's own device (its light stays on the graphics chip)" : "", name ? name : "the GPU");
     rt_run = rt_want;
     rt_whole = 0;
     rt_first = 1;
@@ -1261,10 +1349,43 @@ static unsigned draw_pass(SDL_GPUCommandBuffer *cmd, const held *h, unsigned dra
     return 1u << k;
 }
 
+/* Kept meshes are a wish (section 116): a frame that fails with them on is drawn without traced light, and
+ * from the next on every triangle is sent every frame, as before them. SDL's error has the reason */
+static void rt_keep_fell(void)
+{
+    SDL_Log("gpu_render: ray tracing with meshes kept on the graphics card failed (%s): every triangle is sent every "
+            "frame from now on", SDL_GetError());
+    rt_keep_set(0);
+    view_host_rt(1);
+}
+
+/* the triangles of a frame's strip records as the eye sees them (section 116; view_rt_job_tris), in the
+ * window's thread's own room: good until the next call. *n: how many (NULL with 0: no room) */
+static const view_rt_tri *rt_triangles(const view_gpu_frame *f, Uint32 *n)
+{
+    static view_rt_tri *room;
+    static size_t room_cap;
+    size_t most = 0;
+    *n = 0;
+    for (Uint32 i = 0; i < f->nrt_strips; i++)
+        most += f->rt_jobs[i].count;
+    if (GROW(room, room_cap, most + 1))
+        return NULL;
+    Uint32 nt = 0;
+    for (Uint32 i = 0; i < f->nrt_strips; i++)
+        nt += view_rt_job_tris(f, i, 0, room + nt);
+    *n = nt;
+    return room;
+}
+
 static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
 {
     const view_gpu_frame *f = &pkt->f;
     rt_follow();
+    /* (the tracer on this device has not waited for its last frame, which reads what the texels below
+     * overwrite: waited for here, not under the lock) */
+    if (rt_run && rt_on_share && rt_run->settle)
+        rt_run->settle();
     /* everything to the GPU: the texels that changed up to this frame (those of frames still
      * waiting stay for their turn), the triangles, the states, the volumes */
     SDL_LockMutex(lock);
@@ -1393,14 +1514,83 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
     if (rdiv > 1 && !(ds_sampled && pl_rt_fill && pl_copy_flat))
         rdiv = 1;
     Uint32 rw = rdiv ? (tw + rdiv - 1) / rdiv : 0, rh = rdiv ? (th + rdiv - 1) / rdiv : 0;
+    /* The traced pictures' textures the tracer writes itself (section 114): each has its image still.
+     * SDL moving one is followed (vkshare.h); one gone is not foreseen, and the targets are made anew */
+    if (rdiv && t_shared_made && rdiv == (Uint32)t_rt_made)
+        for (int i = 0; i < (rdiv > 1 ? 3 : 2); i++)
+            if (t_slot[i] >= 0 && !vkshare_image(t_slot[i])) {
+                t_remake = 1;
+                if (!stat_share_lost++)
+                    SDL_Log("gpu_render: a traced picture's texture lost its image (vertical blank %u): the targets are "
+                            "made anew; said once", f->frame);
+            }
     if (targets(tw, th, ao_want && ao_can, (int)rdiv))
         return;
-    /* ray tracing: the frame's scene traced now, on its own device, and its pictures uploaded */
+    /* into: this frame's traced pictures go straight into the textures (the tracer is on this device and
+     * each texture has its image) */
+    Uint64 img[3] = { 0, 0, 0 };
+    int into = rdiv && rt_on_share && t_shared_made && rt_run && rt_run->trace_into;
+    /* the scene's triangles for the rays, made here from the strip records the machine's thread handed over
+     * (section 116): fr is the frame with them */
+    view_gpu_frame ft;
+    const view_gpu_frame *fr = f;
+    Uint64 rt_t0 = SDL_GetTicksNS();
+    if (rt_run && rt_whole && !f->rt_tris && f->rt_jobs && f->nrt_strips && f->proj[0] != 0 && f->proj[2] != 0 &&
+        !(rt_run->keeps && rt_keep_on())) {
+        /* (a frame made for a tracer that keeps meshes, and the one that runs does not: seen when the two change) */
+        ft = *f;
+        ft.rt_tris = rt_triangles(f, &ft.nrt_tris);
+        fr = &ft;
+    }
+    int rt_some = fr->rt_tris ? fr->nrt_tris != 0 : fr->rt_jobs && fr->nrt_strips;   /* something for the rays */
+    for (int i = 0; into && i < (rdiv > 1 ? 3 : 2); i++)
+        if (!(img[i] = vkshare_image(t_slot[i])))
+            into = 0;
+    /* ray tracing: the frame's scene traced now. On a device of the tracer's own its pictures are uploaded;
+     * on this one they are written into the textures */
     int rt = 0;
-    if (rt_run && rt_whole && f->nrt_tris && f->proj[0] != 0 && f->proj[2] != 0) {
+    if (into && rt_whole && rt_some && f->proj[0] != 0 && f->proj[2] != 0) {
+        Uint64 t0 = rt_t0;
+        if (rt_level != rt_said_level || (int)rw != rt_said_w || (int)rh != rt_said_h) {
+            static const char *const names[3] = { "low", "medium", "high" };
+            SDL_Log("gpu_render: ray tracing quality %s: %u x %u traced for a picture %u x %u%s", names[rt_level], rw, rh, tw, th,
+                    rdiv != (Uint32)rq->div ? " (every pixel: this GPU's depth buffer cannot be read for less)" : "");
+            rt_said_level = rt_level;
+            rt_said_w = (int)rw;
+            rt_said_h = (int)rh;
+        }
+        /* a traced frame's time here: the call, and what the graphics chip then works on it, which the
+         * call does not wait for: known a frame late, so the frame before's stands for this one's */
+        double chip = 0;
+        int traced = rt_run->trace_into(fr, (int)rw, (int)rh, rq, img[0], img[1], rdiv > 1 ? img[2] : 0, &chip);
+        rt_timed = rt_run;
+        if (traced == 0) {
+            rt = 1;
+            stat_share_frames++;
+            double ms = (double)(SDL_GetTicksNS() - t0) / 1e6;
+            stat_rt_last_ms = ms + chip;
+            if (rt_first) {
+                rt_first = 0;
+                stat_rt_first_ms = ms;
+            } else {
+                stat_rt_frames++;
+                stat_rt_ms += ms + chip;
+                stat_rt_call_ms += ms;
+            }
+        } else if (traced < 0 && !rt_failed && rt_run->keeps && rt_keep_on()) {
+            rt_keep_fell();
+        } else if (traced < 0 && !rt_failed) {
+            SDL_Log("gpu_render: ray tracing stopped: %s", SDL_GetError());
+            rt_failed = 1;      /* the wish stays; this run draws without */
+        } else if (traced > 0 && !rt_said_empty) {
+            SDL_Log("gpu_render: a frame with nothing for the rays (vertical blank %u, %u triangles): drawn without traced "
+                    "light; said once", f->frame, fr->nrt_tris);
+            rt_said_empty = 1;
+        }
+    } else if (rt_run && rt_whole && rt_some && f->proj[0] != 0 && f->proj[2] != 0) {
         const Uint32 *light = NULL, *refl = NULL;
         const float *reach = NULL;
-        Uint64 t0 = SDL_GetTicksNS();
+        Uint64 t0 = rt_t0;
         Uint32 bytes = rw * rh * 4, parts = rdiv > 1 ? 3 : 2;
         if (xfer_rt_size < parts * bytes) {
             if (xfer_rt)
@@ -1424,19 +1614,24 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
         /* 1: nothing in this frame for the rays, which is no fault (section 108): the first frame of
          * a scene comes with vertices that are not numbers, and stopping for that stopped ray
          * tracing for the rest of the run. The frame is drawn as one with no 3D is */
-        int traced = xm ? rt_run->trace(f, (int)rw, (int)rh, rq, &light, &refl, rdiv > 1 ? &reach : NULL) : 1;
+        Uint64 tc0 = SDL_GetTicksNS();
+        int traced = xm ? rt_run->trace(fr, (int)rw, (int)rh, rq, &light, &refl, rdiv > 1 ? &reach : NULL) : 1;
+        Uint64 tc1 = SDL_GetTicksNS();
+        rt_timed = rt_run;
         if (traced == 0) {
             SDL_memcpy(xm, light, bytes);
             SDL_memcpy(xm + bytes, refl, bytes);
             if (reach)
                 SDL_memcpy(xm + 2 * bytes, reach, bytes);
             rt = 1;
+        } else if (traced < 0 && !rt_failed && rt_run->keeps && rt_keep_on()) {
+            rt_keep_fell();
         } else if (traced < 0 && !rt_failed) {
             SDL_Log("gpu_render: ray tracing stopped: %s", SDL_GetError());
             rt_failed = 1;      /* the wish stays; this run draws without */
         } else if (traced > 0 && xm && !rt_said_empty) {
             SDL_Log("gpu_render: a frame with nothing for the rays (vertical blank %u, %u triangles): drawn without traced "
-                    "light; said once", f->frame, f->nrt_tris);
+                    "light; said once", f->frame, fr->nrt_tris);
             rt_said_empty = 1;
         }
         if (xm)
@@ -1463,6 +1658,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
             } else {
                 stat_rt_frames++;
                 stat_rt_ms += ms;
+                stat_rt_call_ms += (double)(tc1 - tc0) / 1e6;
             }
         }
     }
@@ -1729,6 +1925,8 @@ void gpu_render_quit(void)
         if (more[i])
             SDL_ReleaseGPUTexture(gpu, more[i]);
     t_color2 = t_light = t_refl = t_reach = t_final = NULL;
+    t_slot[0] = t_slot[1] = t_slot[2] = -1;
+    share_ok = rt_on_share = t_shared_made = t_remake = 0;
     if (xfer_rt)
         SDL_ReleaseGPUTransferBuffer(gpu, xfer_rt);
     xfer_rt = NULL;

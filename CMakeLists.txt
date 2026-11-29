@@ -110,8 +110,8 @@ if(TARGET vf4ft_gen_main AND TARGET vf4ft_gen_test)
                          runtime/host/settings.c runtime/host/gpu_render.c runtime/host/menu.c runtime/host/updates.c
                          runtime/host/art.c runtime/host/cards.c runtime/host/udp.c runtime/host/session.c
                          runtime/host/snap_patch.c runtime/host/secure.c runtime/host/devices.c runtime/host/compositor.c
-                         runtime/host/vsync.c runtime/host/rt_scene.c runtime/host/rt_vk.c runtime/host/sysidle.c runtime/host/perf.c
-                         runtime/crypto/monocypher.c
+                         runtime/host/vsync.c runtime/host/rt_scene.c runtime/host/rt_keep.c runtime/host/rt_vk.c runtime/host/sysidle.c runtime/host/perf.c
+                         runtime/host/vkshare.c runtime/crypto/monocypher.c
                          runtime/crypto/monocypher-ed25519.c ${VF4FT_UI})
     # runtime/vulkan: Khronos's Vulkan headers for the ray tracing (rt_vk.c), before any the system has
     target_include_directories(vf4ft BEFORE PRIVATE runtime/vulkan)
@@ -135,6 +135,18 @@ if(TARGET vf4ft_gen_main AND TARGET vf4ft_gen_test)
         target_link_libraries(vf4ft PRIVATE d3d12 dxgi dxguid)
         add_custom_command(TARGET vf4ft POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:SDL3::SDL3-shared> $<TARGET_FILE_DIR:vf4ft>)
+    endif()
+
+    # The pass-through in front of the Vulkan loader (docs/design.md section 114): a library of its
+    # own beside the game, which gives it to SDL as its Vulkan library (runtime/host/vkshare.c).
+    # The Linux game's alone: the Windows game has none and is to have none.
+    if(NOT WIN32)
+        add_library(vf4ft-vk SHARED runtime/host/vkshim.c)
+        target_include_directories(vf4ft-vk BEFORE PRIVATE runtime/vulkan)
+        target_compile_options(vf4ft-vk PRIVATE -Wall -Wextra -fvisibility=hidden)
+        target_link_libraries(vf4ft-vk PRIVATE ${CMAKE_DL_LIBS} pthread)
+        add_dependencies(vf4ft vf4ft-vk)
+        target_link_libraries(vf4ft PRIVATE ${CMAKE_DL_LIBS})
     endif()
 
     # Milestone 2: the same machine headless, with VF4debug's options and

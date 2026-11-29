@@ -5,11 +5,10 @@
 #include <math.h>
 #include <string.h>
 
-/* what a triangle is to the rays, from its strip and its state; -1: nothing (a zero triangle, or
- * a blend that only adds light) */
-static int classify(const view_gpu_frame *f, const view_rt_tri *t, Uint32 *flags)
+/* rt.h: what a triangle of a strip record is to the rays, by the record and its state alone */
+int rt_scene_class(const view_gpu_frame *f, Uint32 strip, int cols, Uint32 *flags)
 {
-    const view_rt_strip *s = &f->rt_strips[t->strip];
+    const view_rt_strip *s = &f->rt_strips[strip];
     const view_gpu_state *st = &f->st[s->state];
     Uint32 list = VIEW_RT_LIST(s->flags), src = st->tsp >> 29, dst = st->tsp >> 26 & 7;
     /* the translucent list: source alpha over, or premultiplied, counts by its alpha; a plain
@@ -17,12 +16,7 @@ static int classify(const view_gpu_frame *f, const view_rt_tri *t, Uint32 *flags
     int blend = list == 0 ? 0 : list == 1 ? 2 : dst == 5 && (src == 4 || src == 1) ? 1 : dst == 0 && src == 1 ? 0 : -1;
     if (blend < 0)
         return -1;
-    const float *a = t->v[0].p, *b = t->v[1].p, *c = t->v[2].p;
-    float e1[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, e2[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
-    float nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0];
-    if (!(nx * nx + ny * ny + nz * nz > 1e-24f))
-        return -1;
-    int baked = (t->v[0].col | t->v[1].col | t->v[2].col) || (s->flags & (VIEW_RT_UNLIT | VIEW_RT_BUMPED));
+    int baked = cols || (s->flags & (VIEW_RT_UNLIT | VIEW_RT_BUMPED));
     int fighter = !baked && !(st->pcw >> 7 & 1);
     /* a one-sided triangle is seen from O when dot(its normal by its winding, O - corner) * front
      * is above 0: the screen's test (view.c, tri_view) in three dimensions */
@@ -35,6 +29,18 @@ static int classify(const view_gpu_frame *f, const view_rt_tri *t, Uint32 *flags
     if (f->rt_mirror && st->target && blend == 0)
         *flags |= RT_TRI_MIRROR;
     return (fighter ? 0 : 2) + (blend ? 1 : 0);
+}
+
+/* what a triangle is to the rays, from its strip and its state; -1: nothing (a zero triangle, or
+ * a blend that only adds light) */
+static int classify(const view_gpu_frame *f, const view_rt_tri *t, Uint32 *flags)
+{
+    const float *a = t->v[0].p, *b = t->v[1].p, *c = t->v[2].p;
+    float e1[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, e2[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
+    float nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0];
+    if (!(nx * nx + ny * ny + nz * nz > 1e-24f))
+        return -1;
+    return rt_scene_class(f, t->strip, (t->v[0].col | t->v[1].col | t->v[2].col) != 0, flags);
 }
 
 static SDL_AtomicInt water_over = { 100 };
@@ -197,7 +203,8 @@ static int shadow_end(const shadow_frame *sf, float *dir)
     return 1;
 }
 
-void rt_scene_fill(const view_gpu_frame *f, rt_scene *s, rt_tri *tris, float *pos, int w, int h, Uint32 texels, const rt_quality *q)
+void rt_scene_fill(const view_gpu_frame *f, rt_scene *s, rt_tri *tris, float *pos, int w, int h, Uint32 texels, const rt_quality *q,
+                   const float *more, Uint32 nmore)
 {
     /* tris and pos may be memory that is slow to read (a GPU's staging buffer): written only */
     Uint32 fill[4];
@@ -247,6 +254,9 @@ void rt_scene_fill(const view_gpu_frame *f, rt_scene *s, rt_tri *tris, float *po
             o->col[3] = t->v[0].ofs;    /* the color its polygons add (one for the strip) */
         }
     }
+    if (sf.ok)      /* the kept fighters' corners: in no triangle of this frame's own (section 116) */
+        for (Uint32 i = 0; i < nmore; i++)
+            shadow_point(&sf, more + (size_t)i * 3);
     rt_consts *u = &s->consts;
     SDL_zerop(u);
     memcpy(u->proj, f->proj, sizeof u->proj);

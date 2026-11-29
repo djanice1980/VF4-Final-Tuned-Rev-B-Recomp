@@ -399,7 +399,7 @@ static int rt_dx_trace(const view_gpu_frame *f, int w, int h, const rt_quality *
     for (int i = 0; i < (reach ? 3 : 2); i++)
         if (dbuf_room(&out_back[i], pixels, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, 0))
             return -1;
-    rt_scene_fill(f, &sc, stage[B_TRI].map, stage[B_POS].map, w, h, VIEW_GPU_ARENA, q);
+    rt_scene_fill(f, &sc, stage[B_TRI].map, stage[B_POS].map, w, h, VIEW_GPU_ARENA, q, NULL, 0);
     memcpy(stage[B_STRIP].map, f->rt_strips, bytes[B_STRIP]);
     memcpy(stage[B_STATE].map, f->st, bytes[B_STATE]);
     memcpy(stage[B_LIGHTS].map, f->lights, bytes[B_LIGHTS]);
@@ -513,4 +513,4 @@ static int rt_dx_trace(const view_gpu_frame *f, int w, int h, const rt_quality *
     return 0;
 }
 
-const rt_backend rt_directx = { "DirectX 12", rt_dx_start, rt_dx_stop, rt_dx_texels, rt_dx_trace };
+const rt_backend rt_directx = { "DirectX 12", 0, rt_dx_start, rt_dx_stop, rt_dx_texels, rt_dx_trace, NULL, NULL, NULL, NULL };

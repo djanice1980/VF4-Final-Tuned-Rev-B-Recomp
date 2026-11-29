@@ -51,12 +51,19 @@ void gpu_render_occlusion(int on);
  * picture's pixels are traced, and by how many rays; a change is taken up with the next frame. */
 void gpu_render_raytracing(const rt_backend *backend, int quality);
 
-/* frames drawn with traced light and the mean time one took to trace and bring back, ms; but for
- * the first frame after each start of the ray tracing, whose time is first_ms (the last start's):
- * it holds work done once (a driver may compile shaders of its own then) */
+/* frames drawn with traced light and the mean time one took, ms: to trace and bring back, or, with
+ * the tracer on the renderer's own device (section 114), the tracer's call and the graphics chip's
+ * work on the frame after it; but for the first frame after each start of the ray tracing, whose
+ * time is first_ms (the last start's): it holds work done once (a driver may compile shaders of its
+ * own then) */
 void gpu_render_rt_stats(unsigned *frames, double *ms, double *first_ms);
+/* where that time went, as words for the log (docs/design.md section 113): the tracer's call and the
+ * copy of its results for the renderer, and inside the call what the backend measured of its steps
+ * (rt.h's times); "" with no frame traced */
+void gpu_render_rt_times(char *buf, size_t n);
 /* what the ray tracing took for the frame traced last, in ms (0: none yet), for the frame rate
- * display (perf.h) */
+ * display (perf.h). With the tracer on the renderer's own device: the call, and the graphics chip's
+ * work on the frame before (this frame's is not known yet) */
 double gpu_render_rt_last_ms(void);
 
 /* on the window's thread, at any time (before gpu_render_init too): the passes into textures the

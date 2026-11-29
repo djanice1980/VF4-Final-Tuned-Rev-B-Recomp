@@ -156,7 +156,7 @@ class Toolchain:
                 raise ToolchainError("the native Linux build needs SDL3 3.4 or later and its headers "
                                      "(Arch: sudo pacman -S sdl3 pkgconf; Debian/Ubuntu: sudo apt install libsdl3-dev pkg-config)")
             self.sdl_cflags = [f for f in flags if f.startswith(("-I", "-D"))]
-            self.link = [f for f in flags if not f.startswith(("-I", "-D"))] + ["-lm", "-lpthread"]
+            self.link = [f for f in flags if not f.startswith(("-I", "-D"))] + ["-lm", "-lpthread", "-ldl"]
             self.program = "vf4ft"
             self.extra_files = []
         else:

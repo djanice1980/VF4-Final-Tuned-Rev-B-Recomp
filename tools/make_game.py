@@ -88,7 +88,7 @@ class Log:
 # these names there.
 INSTALL_NAMES = {"build", "data", "user", "build.log", "build.json", "build.json.part", "READ ME.txt",
                  "Font license.txt", "vf4ft.exe", "vf4ft", "SDL3.dll", "vf4ft.log", "vkd3d-proton.cache",
-                 "vkd3d-proton.cache.write", "vf4ft.dxvk-cache", "steam-art"}
+                 "vkd3d-proton.cache.write", "vf4ft.dxvk-cache", "steam-art", build.SHIM}
 
 
 def check_install_folder(out):
@@ -192,6 +192,7 @@ def run(args):
     shutil.rmtree(stage, ignore_errors=True)
     os.makedirs(stage)
     build.link(objs, os.path.join(stage, tc.program), tc, log)
+    build.shim(stage, tc, log)
     for f in tc.extra_files:
         shutil.copy2(f, stage)
     log.stage(6, "Putting the game folder together")

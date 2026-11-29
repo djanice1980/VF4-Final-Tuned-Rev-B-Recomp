@@ -11165,3 +11165,535 @@ its sync interval at 1 drives VRR. A Steam Deck. A two-PC game with
 the limiter. What would let ray tracing keep 60 at 3840 x 2160 on such
 a link: the traced light kept on the card (no way to the processor's
 memory and back), or a smaller picture on its way to the screen.
+
+## 113. Where a traced frame's time goes (2026-11-28)
+
+**Why it was asked.** Ray tracing costs 8 to 17 ms a frame on the
+maintainer's PC, and on its real screen the trace took nearly twice as
+long beside the picture's way to the screen (section 111's last part).
+Before anything is built against that cost (a traced size of its own,
+DLSS), where it goes had to be known: the log had one figure, "to
+trace and bring back".
+
+**What is done.** The Vulkan tracer writes a timestamp of the graphics
+chip after each step of its command buffer and reads them back
+(`rt_vk.c`; a backend's `times` in rt.h). The renderer times the
+tracer's call and the copy of its results (`gpu_render_rt_times`), and
+the log has it as the game ends:
+
+    ray tracing: 15.62 ms of a frame's 16.60 in the tracer's call, 0.98 copying its results for the renderer; of 15.62 ms in the tracer's call: packing the scene 1.50, sending it to the graphics chip 4.29, the ray structures 0.46, the rays 2.56, the filter 0.16, the results back to the processor's memory 5.92, the rest 0.72 (433 frames)
+
+The DirectX 12 tracer does not measure its steps yet: its line has the
+first two figures.
+
+**What was measured** (`work/sync-kit/s113.sh`: the dev Linux game on
+a hidden screen, stage 17's fight for 11 s; a GeForce RTX 5070 Ti in
+an external enclosure, four lanes of PCIe 3.0; ms a traced frame):
+
+| Traced picture | In all | Packing | Sent to the chip | Ray structures | The rays | Filter | Results back | The rest | Copied for the renderer |
+|---|---|---|---|---|---|---|---|---|---|
+| 640 x 480 (Medium at 1280 x 960) | 8.32 | 1.36 | 4.12 | 0.40 | 0.51 | 0.09 | 1.10 | 0.57 | 0.19 |
+| 854 x 480 (Medium at 1708 x 960) | 9.07 | 1.41 | 4.19 | 0.40 | 0.64 | 0.09 | 1.48 | 0.61 | 0.25 |
+| 1708 x 960 (Low at 3416 x 1920) | 15.41 | 1.50 | 4.27 | 0.46 | 1.38 | 0.19 | 5.92 | 0.71 | 0.98 |
+| 1708 x 960 (Medium at 3416 x 1920) | 16.60 | 1.50 | 4.29 | 0.46 | 2.56 | 0.16 | 5.92 | 0.72 | 0.98 |
+| 1920 x 1440 (High at 1920 x 1440) | 19.45 | 1.47 | 4.24 | 0.47 | 4.47 | 0.34 | 6.63 | 0.75 | 1.08 |
+
+The Windows game under Proton, with the same tracer, has the same
+figures to 0.1 ms.
+
+**What it says.**
+
+- The rays are the small part: 0.5 to 4.5 ms, 6% to 23% of the frame.
+- Most of the frame is data crossing to the card and back. The scene
+  goes up in 4.2 ms whatever is traced. The results come back in 1.1
+  to 6.6 ms by their size: three buffers of 4 bytes a traced pixel,
+  19.7 MB at 1708 x 960 in 5.9 ms, which is 3.3 GB a second: the
+  link's own speed. At 3416 x 1920 with Medium that is 10.2 ms of 16.6
+  on the link, and 2.6 in the rays.
+- Not in these figures: the results go up to the card once more, as
+  the renderer's textures, after the frame is handed over. The same
+  bytes, the same link.
+- So on this PC a picture on its way to the screen and a traced frame
+  want the same link at once, which is what section 111's real screen
+  showed. And nothing that makes the rays cheaper (fewer rays, a
+  smaller traced picture's rays alone) reaches the larger part.
+
+**What follows, not done here.** The traced light kept on the card
+(no way to the processor's memory and back) takes off the results'
+way back, the copy and the second way up: about 13 of 16.6 ms at the
+maintainer's setting, by these figures. The scene's way up is the
+next: 4.2 ms for records of 144 bytes a triangle, every frame.
+
+**Not covered.** A card inside the PC, where the link is many times as
+fast and the rays must be the larger part: not measured (the Radeon
+on this PC is the processor's own chip and shares its memory). The
+real screen, with a picture crossing at the same time: which step
+grows there. The DirectX 12 tracer's steps.
+
+## 114. The traced light stays on the graphics card (2026-11-28)
+
+**Why.** Section 113: on a card behind a slow link most of a traced
+frame is its results crossing to the processor's memory and up again
+as the renderer's textures, and the frame waits for all of it. The
+results need never leave the card: the tracer writes them and the
+renderer samples them on the same chip. What kept them apart is that
+they were two Vulkan devices.
+
+**What stood in the way.** SDL's GPU layer keeps its Vulkan device to
+itself (3.4: no property, no call gives the device, the queue or a
+texture's image). So the tracer made a device of its own on the same
+chip (section 74), and two devices share nothing but what goes through
+the processor's memory. (Vulkan can share memory between devices, by
+file handles; that was not tried: it needs the renderer's images made
+for it as well, which is the same wall.)
+
+**What is done.** In the Linux game the tracer works on SDL's own
+device, and its three results go into SDL's own textures by commands
+of the game's.
+
+- `runtime/host/vkshim.c`: a pass-through in front of the Vulkan
+  loader, built as a library of its own beside the game
+  (`libvf4ft-vk.so`; CMake's target `vf4ft-vk`, the builder's
+  `build.shim`). The game gives its path to SDL as the Vulkan library
+  (`SDL_Vulkan_LoadLibrary`) right after `SDL_Init`, before anything
+  asks for Vulkan; SDL then gets every Vulkan function from it. It
+  hands each call on to the real loader, and
+  - raises the instance's Vulkan version to 1.2 where less was asked
+    (SDL asks for 1.0), and adds to a device made without them the
+    three extensions and three feature records ray tracing needs,
+    where the chip has them; refused, the device is made as asked;
+  - notes each device with its instance, chip and queue;
+  - on request puts the image of the texture SDL makes next into a
+    slot; follows a slot's image when SDL moves the texture to a new
+    one; and waits for the queue before a slot's image is destroyed.
+- `runtime/host/vkshare.c`: the game's side. `vkshare_load` puts the
+  library in place; `vkshare_open` finds the Vulkan device behind
+  SDL's and checks it (below); `vkshare_texture` makes a texture with
+  its image in a slot, `vkshare_image` gives the slot's image now.
+- `rt_vk.c`: `start_on` starts the tracer on that device (nothing of
+  the device is the tracer's to end); `trace_into` runs the frame as
+  before, but its last step copies the two results (and the eye rays'
+  lengths) from the tracer's buffers into the renderer's three images,
+  and the call returns once the commands are handed to the queue. The
+  renderer's own commands for the frame go to the same queue after
+  them, so they sample what the tracer wrote. Before the next frame's
+  data overwrites anything the chip may still read (the staging
+  buffers, the command buffer, the structures), the tracer waits for
+  its last frame's fence (`settle`).
+- `gpu_render.c`: asks `vkshare_open` when a device is set up; starts
+  the tracer with `start_on` where it can; makes the three traced
+  textures with `vkshare_texture`; and traces with `trace_into`.
+- None of it is in the Windows game, and none of it is to be, by the
+  maintainer's decision: a pass-through in front of the loader is what
+  the Linux game needs to get at SDL's device, and such means stay on
+  the Linux side. There `vkshare.c`'s calls say no, the Vulkan
+  tracer's table does not offer `start_on`, and the game traces as
+  before.
+
+**Every step can say no, and then the game is as it was** (the tracer
+on a device of its own, its results through the processor's memory):
+the library is not beside the game, or SDL does not take it; the
+library is not this version's; SDL's device was not seen being made;
+the check fails; the chip has no ray queries; `start_on` fails; a
+texture gets no slot (that frame's results go the old way). The check
+at each device's start: a 32 x 32 texture is made through SDL, a
+pattern is written into its image by commands of the game's own on
+SDL's queue, and SDL's own download of the texture must give the same
+4,096 pixels. The log says which way it went:
+
+    Vulkan: the game's pass-through (libvf4ft-vk.so) is in place: the ray tracing can share the renderer's device
+    gpu_render: this device can be the ray tracing's too: the pass-through found it and a write of our own reached a texture of SDL's (made with ray queries)
+    gpu_render: ray tracing (Vulkan) started on the renderer's own device (its light stays on the graphics chip); the picture is drawn on ...
+
+`--no-share` (for tests) leaves the library out.
+
+**What it leans on inside SDL** (read in SDL 3.4's
+`SDL_gpu_vulkan.c`; the Linux game runs on the system's SDL, which is
+why the check is there):
+
+- SDL makes its device with Vulkan 1.0's feature list alone and takes
+  the first queue of one family: the pass-through adds to exactly
+  that, and leaves a device made any other way alone.
+- One `vkCreateImage` for a texture; a texture that is only sampled
+  rests in the layout "a shader reads it" between SDL's commands. The
+  game's commands take the image from "undefined" (they overwrite all
+  of it) and give it back in that layout.
+- SDL tidies its memory by making a new image for a texture and
+  copying the old one into it (`vkCmdCopyImage`, at the end of a
+  frame's command buffer, in that one place only), then destroys the
+  old one when its own command buffers are done with it. The slot
+  follows the copy, so the next frame is written into the new image;
+  a test forces such a move (below). SDL does not know the game's own
+  commands use an image: before a slot's image is destroyed the
+  pass-through waits for the queue.
+- SDL takes another image for a texture it is asked to write while
+  the texture is in use ("cycling"): the three textures are given to
+  SDL only to be sampled, never as a target.
+- The queue is used by one thread: all of the game's GPU calls and
+  the tracer's are the window's thread's.
+
+**What was measured** (`work/sync-kit/s114.sh`: section 113's runs,
+each beside the same run with `--no-share`; the dev Linux game on a
+hidden screen at 120 Hz, stage 17's fight for 11 s; the GeForce RTX
+5070 Ti in its enclosure). Ms a traced frame:
+
+| Traced picture | Own device: the frame waits | Renderer's device: the frame waits | and the chip then works | of which the scene's way up | the results |
+|---|---|---|---|---|---|
+| 640 x 480 (Medium at 1280 x 960) | 8.29 | 1.55 | 5.13 | 4.11 | 0.05 (was 1.10 back and 0.20 copied) |
+| 1708 x 960 (Medium at 3416 x 1920) | 16.48 | 1.41 | 7.43 | 4.18 | 0.19 (was 5.92 and 0.96) |
+| 1920 x 1440 (High at 1920 x 1440) | 19.52 | 1.37 | 9.44 | 4.11 | 0.19 (was 6.63 and 1.10) |
+
+And what reached the screen in those runs, from 2 s in (`shown_for.py`;
+60 frames of the game a second, so 2 refreshes each is all of them):
+
+| Run | Own device | Renderer's device |
+|---|---|---|
+| Medium at 1280 x 960 | 535 shown; 93% up for 2 refreshes | 542 shown; 99% up for 2 |
+| Medium at 3416 x 1920 | 345 shown, 189 frames passed over; each up for 3 (40 a second) | 541 shown, none passed over; 99% up for 2 |
+| High at 1920 x 1440 | 305 shown, 230 passed over; up for 3 or 4 (30 to 40 a second) | 540 shown, 1 passed over; 98% up for 2 |
+
+The log's figures changed with it: a frame's time with the tracer on
+the renderer's device is its call and the chip's work after it, known
+a frame late (`trace_into`'s `chip_ms`), which is also what the frame
+rate display shows for the ray tracing; `times` says the two apart.
+
+**How it was checked.**
+
+- The pictures: each run saves the picture at two vertical blanks
+  (`--shot`). Every pair is the same byte for byte: the three sizes
+  above, and a run with ray tracing off (the pass-through alone
+  changes nothing).
+- Khronos's validation layer over a run of each kind: nothing about
+  the game's own commands, the images' layouts or the queue. (Its
+  three complaints are in both kinds and name extensions gamescope's
+  own layer adds to every instance and device.)
+- SDL moving a watched texture (`work/pt-proto/onecard/moved.sh`,
+  with the game's own library and `vkshare.c`, no window): a block of
+  SDL's memory is put in pieces and a texture too large for any piece
+  is made, on which SDL moves the watched texture. The texture still
+  holds what was written before, the slot gives another image, and a
+  write into that image is what SDL reads back. Under the validation
+  layer too.
+- The PC's other chip (`s114b.sh`: the Radeon with Mesa's driver, the
+  processor's own chip, which shares its memory): the pairs' pictures
+  are the same byte for byte at Medium and at High. Nothing crosses a
+  link there (0.14 ms up, 0.02 back), so the gain is only that the
+  frame no longer waits for the chip: at High the frame waited 16.4
+  ms and waits 2.4, and 458 pictures were shown where 436 were.
+  - One run there lost its first 26 frames: the first with the tracer
+    on the renderer's device, in which the tracer took 0.47 s to
+    start, not 0.03. The Radeon's driver was building the tracer's
+    shaders for a device made with SDL's features, once, for its
+    cache: the same run again started in 0.03 s and lost none.
+  - The two chips' pictures differ from each other (88,716 bytes of
+    4.9 million at one vertical blank). That is the chips, not this
+    section: the count is the same between the two runs with the
+    tracer on its own device.
+- The Windows game under Proton with Vulkan's tracer, which is left as
+  it was: its pictures are the Linux game's byte for byte, and its
+  figures section 113's (8.25 ms a traced frame).
+- SDL 3.4.20's source (the version this PC runs), for the points
+  above: it copies an image into an image in two places, tidying its
+  memory and `SDL_CopyGPUTextureToTexture`, which the game does not
+  call.
+- The player's own build (`s114c.sh`: `tools/make_game.py --target
+  linux` into a scratch folder, and that game from its start into the
+  attract demo's fight): the library is made, found beside the game
+  and used; 829 frames traced on the renderer's device.
+
+**On the real screen** (`work/sync-kit/real5.sh`, with the
+maintainer's yes: the same fight, borderless on the television at
+3840 x 2160 and 120 Hz, which hangs on the PC's other chip, so every
+finished picture crosses the link as well; Medium, 16:9). New pictures
+a second, from 2 s in (`evenness.py`):
+
+| Run | Own device | Renderer's device |
+|---|---|---|
+| 3416 x 1920 | 27.5 (each up for 4 or 5 refreshes) | 44.8 (90% up for 3) |
+| 1708 x 960 | 42.1 | 50.5 (84% up for 2) |
+| 3416 x 1920, VRR on | 29.9 | 48.0 (16.5 to 25.6 ms apart) |
+
+The frame waited 17.2 ms for the tracer at 3416 x 1920 and waits 1.6;
+the chip's steps after the call are the hidden screen's (7.8 ms, of
+which the scene's way up 4.5). So the gain is there, and the game is
+still short of 60 on this screen with ray tracing. What is left on the
+link for a frame is the scene's way up and the finished picture's way
+to the other chip, which the hidden screen does not have and where the
+same settings ran at 60: that way is taken to be the rest, and is not
+measured here. With VRR on, the chip's steps took about twice as long
+(the scene's way up 7.9 ms, the rays 5.2) in both kinds of run: there
+a frame is handed over without a wait for the screen's slot, and the
+next frame's trace runs beside the last picture's transfer; taken to
+be the cause, not shown.
+
+**Not covered.**
+
+- The scene's way up, 4.1 to 4.5 ms whatever is traced, is now most of
+  what the chip does for a traced frame at Medium. Untouched, and the
+  next thing on the link that is the game's own to shorten. Counted in
+  stage 17's fight (a counter put in for one run and taken out again):
+  12.0 MB a frame, which at 4.2 ms is 2.9 GB a second, the link's
+  speed. It is 66,306 triangles of 180 bytes: a record of 144 (three
+  corners, three normals, texture coordinates, colors) and the three
+  corners once more, 36 bytes, for the ray structures. 57,850 of the
+  triangles are the stage's, 8,455 the fighters'. The strips' own
+  records, the states, the lights and the texels that changed are 0.1
+  MB together. Beside it the renderer sends 2.8 MB a frame of its own
+  (44,254 vertices of 60 bytes), with ray tracing or without.
+- The finished picture's way to the screen on a PC like this one: how
+  long it takes, and whether anything of it is the game's to change.
+- The Windows game, natively and under Proton: as it was, with either
+  tracer (the DirectX 12 one's results cross to the processor's memory
+  and back the same way). It gets no pass-through (above). What wants
+  the tracer's and the renderer's images on one device there, DLSS
+  first, is to be made the way it is made on Windows: with NVIDIA's
+  own SDK and its documented calls. How the renderer's device is had
+  for that on Windows is not designed.
+- An SDL other than 3.4.20, other drivers than this PC's two, a Steam
+  Deck: the check decides there, and has not been seen deciding.
+- DLSS (the reason this was begun, with section 113): it needs the
+  tracer's and the renderer's images on one device, which is now so
+  in the Linux game, and motion vectors, which the game does not make.
+
+## 115. What a scene kept on the card would bring: an experiment (2026-11-28)
+
+**Why.** Section 114 left 12.0 MB going up to the card for every
+traced frame, 4.2 to 4.5 ms of the link, and the real screen at 44.7
+pictures a second with ray tracing at 3416 x 1920. Two ways to shorten
+it were on the table: a trimmed record (the corners once, the normals
+without their padding: 120 bytes a triangle for 180), small and
+lossless; or the scene kept on the card as objects, with only the
+matrices and what changed sent, which is large. Before either is
+built: what is each worth on the real screen, and how much of the
+scene does change from one frame to the next?
+
+**The experiment.** Nothing of it is in the game: a switch was put
+into `rt_vk.c` for these runs and taken out again (the runs' scripts
+are `work/sync-kit/s115x.sh` for a hidden screen, with Khronos's
+validation layer over two of them, and `real6.sh` for the real one).
+After the first 30 traced frames the tracer sent
+
+- all of the scene, as the game does;
+- the bytes of the trimmed record (the records' first 84 of each 144
+  bytes, and the corners);
+- nothing of the scene, and built no structure: the 30th frame's stay
+  on the card. The traced light is wrong then; the times are what is
+  asked.
+
+On the real screen, with the maintainer's yes (3840 x 2160 at 120 Hz,
+Medium at 3416 x 1920, VRR off; stage 17's fight, 11 s):
+
+| What goes up a frame | The scene's way up | The structures | New pictures a second |
+|---|---|---|---|
+| All of it, 12 MB | 4.44 ms | 0.42 ms | 44.7 (89% up for 3 refreshes) |
+| The trimmed record's bytes, 8 MB | 3.32 | 0.41 | 48.4 |
+| Nothing of the scene (0.03 to 0.1 MB of texels and the like) | 0.18 to 0.21 | 0.02 to 0.05 | 58.5 and 58.8 (94% up for 2) |
+
+(The last line is two runs. The second was to send the fighters'
+triangles and build their structures, and sent what the first did: at
+the 30th traced frame of this snapshot no triangle is a fighter's,
+they come into the scene near vertical blank 6900. The byte count
+logged in the run shows it: 83 to 99 KB a frame.)
+
+**How much of the scene changes** (a counter in `view.c`'s
+`rt_export` for one run on a hidden screen, taken out again: each
+strip's vertex bytes as the game has them, looked for among the frame
+before's):
+
+- In the fight a frame has 569 strips with 103,496 vertices. 512
+  strips with 95,768 vertices are the frame before's byte for byte:
+  92.5%. 57 strips with 7,728 vertices change every frame: parts of
+  the fighters, and 15 strips with 928 vertices that changed before
+  the fighters came (the stage's own).
+- So most of a fighter is strips that do not change either: what
+  moves them is their matrices.
+- The matrices change in nearly every frame: the camera moves.
+- The fighters are 10,756 to 25,924 of the tracer's triangles while
+  they are in the scene, none before.
+
+**What it says.** With the model data kept on the card (each strip's
+once, as an object with a structure of its own; per frame the
+matrices and the strips that did change), about 1 MB of the 12 would
+go up, and by the runs above the real screen would be near 58
+pictures a second where it is at 44.7. The trimmed record alone is
+worth 3.7 of those 14. Not in that estimate: the scene kept in the
+runs had no fighters in it (the rays took 2.25 ms there, 2.58 with
+them), and a shader that turns each hit by its object's matrix has a
+little more to do.
+
+Kept objects with a matrix each are also what gives a pixel's
+movement from frame to frame for everything rigid, which DLSS needs
+and the game does not make today.
+
+**Not done.** The design of it, and anything built.
+
+## 116. The scene's unchanging part kept on the card (2026-11-28)
+
+**Why.** Section 115: 12 MB of triangles went up to the card for every
+traced frame, 92% of it model data the game had not touched since the
+frame before, and on the maintainer's screen that way up is the
+difference between 44.7 and about 58 pictures a second.
+
+**What is done** (Vulkan's tracer, in the Linux game and the Windows
+one; on from release 0.5.30, and `--rt-keep 0` is a test's switch for
+the old way).
+
+- The game's side hands the scene over as it has it, not as triangles
+  turned to the eye (`runtime/machine/view.c`, `view.h`;
+  `ORIGIN.md`): each strip record's vertices as the game's bytes, its
+  matrices and a fingerprint of the bytes (`view_rt_job`,
+  `view_rt_xf`). The walk that makes a record's triangles is one
+  function, `view_rt_job_tris`, for the eye's space or the model's
+  own. `view_host_rt(1)` is the old hand-over (the records and all
+  their triangles, made by the machine's thread), which a tracer that
+  keeps nothing gets: the DirectX 12 one, and Vulkan's with the switch
+  off. `view_host_rt(2)` hands the records alone.
+- `runtime/host/rt_keep.c` plans a frame. A record whose fingerprint a
+  frame shortly before had too is kept from then on: its triangles as
+  the model has them go into two pools once (the corners, 36 bytes a
+  triangle, and normals, texture coordinates and colors, 52 bytes).
+  What the game works out anew each frame never has the same
+  fingerprint twice and goes the old way, turned to the eye by the
+  processor and sent. A stage comes in over a few frames (16,384
+  triangles a frame at most); the pools hold 262,144 triangles, and
+  when they are full everything is dropped and found again.
+- `rt_vk.c` carries the plan out. The four groups' structures are
+  built each frame as ever. Each is now built of parts: the group's
+  triangles of the old way, and each kept record in it as a part of
+  its own, its corners taken from the pool through the record's
+  matrix by the build itself (a geometry's `transformData`). So the
+  card does the turning to the eye, and nothing of a kept record
+  crosses the link but its matrices and a few numbers (112 bytes).
+- `rt_light.comp`: a ray's hit is a group, a part and a triangle in
+  the part. A part's record (`inst[]`) says whether it is the old
+  way's (the triangle's record in `tri[]` is as ever) or a kept
+  record's (its corners and normals are in the pools as the model has
+  them, and the shader takes them through the record's matrices where
+  it needs them). Everything that read `tri[]` asks through `tflags`,
+  `tjob`, `tp`, `tn`, `tuv`, `tcol`.
+- Which side of a polygon a ray sees (the one-sided strips, the
+  strips whose triangles turn alternately, mirrored models) is decided
+  by the same test on the corners after they are turned to the eye,
+  with the strip record's own rule: nothing new to get wrong, and the
+  pictures below are the evidence.
+- What a kept record is to the rays (its group, see-through or not,
+  one-sided, a fighter's) is worked out each frame from its strip
+  record and state, as for a triangle of the old way
+  (`rt_scene_class`). Two exceptions go the old way: a record whose
+  triangles are not all of one kind (some with colors of their own,
+  some without), and the water (its plane is worked out from its
+  triangles).
+- The fighters' box, from which the shadows' direction is estimated,
+  takes the kept fighters' corners too, by the same sums in the same
+  order as before (`rt_scene_fill`'s `more`).
+
+**The way that was dropped.** The first form gave every kept record,
+then every run of records with one matrix, a structure of its own and
+made the frame of instances. The rays were 2.5 to 4 times as slow:
+the stage goes through 13 matrices and was about 100 pieces whose
+boxes lie through one another, and a ray has to try each. And the
+runs changed as the game left records out of a frame (it draws what
+the eye can see), so the pools filled with the same triangles in
+other groupings. The structures were never the cost (0.4 ms a frame
+for all four); the way up was.
+
+**What was measured** (`work/sync-kit/s116.sh`: section 114's runs
+with the switch on beside the same run with it off; the dev Linux
+game on a hidden screen at 120 Hz, stage 17's fight for 11 s, the
+GeForce RTX 5070 Ti in its enclosure). The graphics chip's steps for a
+traced frame, by its own clock, in ms, off and on:
+
+| Traced picture | The scene's way up | The structures | The rays | All the chip's steps |
+|---|---|---|---|---|
+| 640 x 480 (Medium at 1280 x 960) | 4.12, 0.33 | 0.40, 0.47 | 0.48, 0.54 | 5.19, 1.54 |
+| 1708 x 960 (Medium at 3416 x 1920) | 4.18, 0.32 | 0.40, 0.43 | 2.45, 2.61 | 7.45, 3.78 |
+| 1920 x 1440 (High at 1920 x 1440) | 4.11, 0.32 | 0.40, 0.42 | 4.31, 4.58 | 9.43, 5.94 |
+
+94% of a frame's triangles were kept records' (1,014 records), and
+nothing was dropped after the start. Through the attract sequence
+(`s116b.sh`: 5,600 traced frames over several stages) 89%, with two
+drops of everything. The processor's part fell too: the tracer's call
+holds the frame for 0.62 ms where it held it for 1.50 (packing the
+scene 0.43 for 1.31), and the machine's thread, which no longer makes
+66,000 triangles a frame and hands them over, takes 2.8 to 3.1 ms a
+frame for 3.8 to 4.0. (The first figures taken for the processor were
+thrown away: another job loaded this PC that evening, a load average
+of 31, and for a while the change was blamed for it.)
+
+**On the maintainer's screen** (his own run of the development build:
+the television at 3840 x 2160 and 120 Hz on the PC's own chip, VRR on
+in the game and in the desktop, the game on the GeForce in its
+enclosure, played through four stages; new pictures a second by the
+log's ten-second lines):
+
+| Setting | Pictures a second |
+|---|---|
+| Medium at 3416 x 1920, first match | 54.7 to 57.9 |
+| the same, a later match | 58.4 to 59.5 |
+| High at 3416 x 1920 (every pixel traced) | 39 to 45 |
+| On the Radeon, which the screen hangs on: Medium at 3416 x 1920 | 43 to 52 |
+| the same at High | 18 |
+
+Section 114's runs there, with VRR on and Medium, had 29.9 with the
+tracer on its own device and 48.0 with it on the renderer's (another
+stage: the two are not to be held side by side to the last picture).
+The tracer started on the renderer's device on both chips, each time
+the renderer was started again from the menu, and no fault was
+logged.
+
+**When it fails.** Kept meshes are a wish. A frame that fails with
+them on is drawn without traced light, and from the next on the game
+sends every triangle every frame, as before the section
+(`rt_keep_fell`); the log says so. `--rt-keep 2` has a fault of the
+test's own in the hundredth traced frame's plan: the pictures of that
+run after the fault are byte for byte those of a run without kept
+meshes, and the ray tracing goes on.
+
+**How it was checked.**
+
+- The switch on against the switch off, stage 17, three vertical
+  blanks at each of the three sizes above (`bmpdiff.py`): at most
+  0.028% of a picture's pixels differ, by at most 2 steps of 255 (two
+  pixels by 3 at High). On the renderer's device and on one of the
+  tracer's own: the same pictures.
+- Through the attract sequence at High, eight vertical blanks over
+  several stages, both runs with the game's clock fixed (`--clock
+  fixed`: without it the two runs are not the same run, and their
+  banners wave differently): seven pictures differ in at most 0.1% of
+  their pixels by at most 3 steps. One, a close fight, in 0.49%: 109
+  pixels by more than 2 steps and 3 by more than 8, the largest 12,
+  nearly all on one fighter's trouser leg; at full size the two
+  pictures show no difference there. Taken to be rays that leave that
+  surface at a shallow angle and meet it or miss it by the last bits
+  of a corner's place, which the card now works out; not shown.
+- Khronos's validation layer over a run with the switch on: nothing
+  but the three complaints of section 114 (gamescope's own layer's).
+- The Windows game under Proton (`s116w.sh`): Vulkan's tracer with
+  the switch on gives the Linux game's differences (340 pixels by at
+  most 2 steps at one vertical blank, 2 at the other); the DirectX 12
+  tracer's pictures are byte for byte what they were before the
+  section, switch on or off.
+- With the switch off, against the build before the section: Vulkan's
+  pictures are no longer byte for byte the same. At one vertical
+  blank they are; at the other one pixel differs by one step at
+  1280 x 960, and 194 pixels (0.003%) by at most 2 at 3416 x 1920.
+  The tracing shader was rearranged (every read of a triangle goes
+  through a function now), and the card's rounding went with it.
+
+**Not covered.** Windows itself (the Windows game ran under Proton
+only). The Radeon's pictures against its own without kept meshes (it
+ran, on the maintainer's screen). A game played for hours (the pools'
+drops between stages were seen in the attract sequence and in the
+maintainer's run: eight in six minutes, most of them the renderer
+started again from the menu). Hair and mirrors were not looked at one
+by one: the comparison is of whole pictures, and a wrong side of a
+polygon would show in it as whole areas, not as single steps.
+
+**Not done.**
+
+- The DirectX 12 tracer keeps nothing and is as it was.
+- The fighters' pieces the game works out itself (about 8% of a
+  fight's triangles) still go up each frame, and the processor still
+  turns them to the eye.
+- Movement from frame to frame for DLSS: a kept record has its matrix
+  of this frame; last frame's is not kept yet.

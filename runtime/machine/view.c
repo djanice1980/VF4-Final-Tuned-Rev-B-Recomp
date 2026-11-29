@@ -3810,25 +3810,44 @@ static int rt_on;
 
 void view_host_rt(int on)
 {
-    __atomic_store_n(&rt_on, on != 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&rt_on, on < 0 ? 0 : on > 2 ? 2 : on, __ATOMIC_RELAXED);
 }
 
-static void rt_export(const scene *sc, view_gpu_frame *f)
+/* recomp (section 116): a strip record's fingerprint (view_rt_job.name) */
+static u64 rt_name(const u8 *p, u32 n, u32 format)
 {
-    static view_rt_tri *tris;
+    u64 h = 0x9E3779B97F4A7C15ull ^ (u64)n << 20 ^ format, w;
+    u32 i = 0;
+    for (; i + 8 <= n; i += 8) {
+        memcpy(&w, p + i, 8);
+        h = (h ^ w) * 0xFF51AFD7ED558CCDull;
+        h ^= h >> 29;
+    }
+    w = 0;
+    if (i < n)
+        memcpy(&w, p + i, n - i);
+    h = (h ^ w ^ (u64)(n - i) << 56) * 0xC4CEB9FE1A85EC53ull;
+    return h ^ h >> 32;
+}
+
+static void rt_export(const scene *sc, view_gpu_frame *f, int triangles)
+{
+    /* recomp (section 116): the strip records, their vertices as the game sent them (the scene's
+     * own copy) and their matrices; no triangle is made here any more (view_rt_job_tris) */
     static view_rt_strip *strips;
-    static u32 tris_cap, strips_cap;
-    u32 nt = 0;
+    static view_rt_job *jobs;
+    static view_rt_xf *xfs;
+    static u32 strips_cap, jobs_cap, xfs_cap;
     GROW(strips, strips_cap, sc->jobs_n + 1);
+    GROW(jobs, jobs_cap, sc->jobs_n + 1);
+    GROW(xfs, xfs_cap, sc->xf_n + 1);
+    for (u32 i = 0; i < sc->xf_n; i++) {
+        memcpy(xfs[i].m, sc->xf[i].m, sizeof xfs[i].m);
+        memcpy(xfs[i].n, sc->xf[i].n, sizeof xfs[i].n);
+    }
     for (u32 ji = 0; ji < sc->jobs_n; ji++) {
         const sjob *j = &sc->jobs[ji];
-        const xform *xf = &sc->xf[j->xf];
-        const u8 *p = sc->vcopy + j->voff;
-        u32 format = j->format;
-        int size = j->size;
-        int has_uv = format >> 3 & 1, has_col = format >> 6 & 1, bumped = format >> 8 & 1;
-        int uv_at = 16 + (format & 4 ? 16 : 0), col_at = uv_at + (has_uv ? 8 : 0);
-        const float *m = xf->m, *nm = xf->n;
+        int bumped = j->format >> 8 & 1;
         view_rt_strip *s = &strips[ji];
         s->base[0] = (float)(j->base >> 16 & 255); s->base[1] = (float)(j->base >> 8 & 255);
         s->base[2] = (float)(j->base & 255); s->base[3] = (float)(j->base >> 24);
@@ -3839,23 +3858,71 @@ static void rt_export(const scene *sc, view_gpu_frame *f)
         s->flags = (j->unlit ? VIEW_RT_UNLIT : 0) | (j->env ? VIEW_RT_ENV : 0) | (bumped ? VIEW_RT_BUMPED : 0) | (u32)j->k << 4 |
                    (j->use_ofs ? VIEW_RT_OFFSET : 0) | (j->keep ? VIEW_RT_ONE_SIDED : 0) | (j->keep < 0 ? VIEW_RT_BACK : 0);
         s->pad = 0;
-        GROW(tris, tris_cap, nt + j->count);
-        int odd = 0, have = 0;
-        view_rt_vertex first, before, prev;
-        memset(&first, 0, sizeof first);
-        before = prev = first;
-        for (u32 i = 0; i < j->count; i++, p += size) {
-            u32 ctl = *(const u32 *)p;
-            const float *fp = (const float *)(p + 4);
-            view_rt_vertex v;
+        view_rt_job *o = &jobs[ji];
+        o->voff = j->voff;
+        o->count = j->count;
+        o->size = j->size;
+        o->format = j->format;
+        o->xf = j->xf;
+        /* (a host that gets the triangles made here keeps nothing, and asks for no fingerprint) */
+        o->name = triangles ? 0 : rt_name(sc->vcopy + j->voff, j->count * (u32)j->size, j->format);
+    }
+    f->rt_tris = NULL;
+    f->nrt_tris = 0;
+    f->rt_strips = strips;
+    f->nrt_strips = sc->jobs_n;
+    f->rt_jobs = jobs;
+    f->rt_verts = sc->vcopy;
+    f->nrt_verts = sc->vcopy_n;
+    f->rt_xf = xfs;
+    f->nrt_xf = sc->xf_n;
+    f->rt_near = sc->jobs_n ? sc->xf[sc->jobs[0].xf].near_z : 0;
+    if (triangles) {    /* for a host whose tracer keeps no meshes: every record's triangles, as ever */
+        static view_rt_tri *tris;
+        static u32 tris_cap;
+        u32 most = 0, nt = 0;
+        for (u32 ji = 0; ji < sc->jobs_n; ji++)
+            most += jobs[ji].count;
+        GROW(tris, tris_cap, most + 1);
+        for (u32 ji = 0; ji < sc->jobs_n; ji++)
+            nt += view_rt_job_tris(f, ji, 0, tris + nt);
+        f->rt_tris = tris;
+        f->nrt_tris = nt;
+    }
+}
+
+/* recomp (section 116): view.h. The walk of a strip record's vertices that rt_export did for every
+ * record of every frame: strip_job's own walk of a strip, without the near plane, the culling and
+ * the screen's edges */
+u32 view_rt_job_tris(const view_gpu_frame *f, u32 job, int model, view_rt_tri *out)
+{
+    if (job >= f->nrt_strips || !f->rt_jobs)
+        return 0;
+    const view_rt_job *j = &f->rt_jobs[job];
+    if (j->xf >= f->nrt_xf || (u64)j->voff + (u64)j->count * j->size > f->nrt_verts)
+        return 0;
+    const u8 *p = f->rt_verts + j->voff;
+    u32 format = j->format, nt = 0;
+    int size = j->size;
+    int has_uv = format >> 3 & 1, has_col = format >> 6 & 1, bumped = format >> 8 & 1;
+    int uv_at = 16 + (format & 4 ? 16 : 0), col_at = uv_at + (has_uv ? 8 : 0);
+    const float *m = f->rt_xf[j->xf].m, *nm = f->rt_xf[j->xf].n;
+    int odd = 0, have = 0;
+    view_rt_vertex first, before, prev;
+    memset(&first, 0, sizeof first);
+    before = prev = first;
+    for (u32 i = 0; i < j->count; i++, p += size) {
+        u32 ctl = *(const u32 *)p;
+        const float *fp = (const float *)(p + 4);
+        view_rt_vertex v;
+        float nx = (float)(s8)ctl, ny = (float)(s8)(ctl >> 8), nzz = (float)(s8)(ctl >> 16);
+        if (model) {
+            v.p[0] = fp[0]; v.p[1] = fp[1]; v.p[2] = fp[2];
+            v.n[0] = nx; v.n[1] = ny; v.n[2] = nzz;
+        } else {
             v.p[0] = fp[0] * m[0] + fp[1] * m[3] + fp[2] * m[6] + m[9];
             v.p[1] = fp[0] * m[1] + fp[1] * m[4] + fp[2] * m[7] + m[10];
             v.p[2] = fp[0] * m[2] + fp[1] * m[5] + fp[2] * m[8] + m[11];
-            v.uv[0] = has_uv ? *(const float *)(p + uv_at) : 0;
-            v.uv[1] = has_uv ? *(const float *)(p + uv_at + 4) : 0;
-            v.col = has_col && !bumped ? *(const u32 *)(p + col_at) : 0;
-            v.ofs = v.col ? *(const u32 *)(p + col_at + 4) : 0;
-            float nx = (float)(s8)ctl, ny = (float)(s8)(ctl >> 8), nzz = (float)(s8)(ctl >> 16);
             float gx = nx * nm[0] + ny * nm[1] + nzz * nm[2];
             float gy = nx * nm[3] + ny * nm[4] + nzz * nm[5];
             float gz = nx * nm[6] + ny * nm[7] + nzz * nm[8];
@@ -3864,47 +3931,47 @@ static void rt_export(const scene *sc, view_gpu_frame *f)
                 gx /= len; gy /= len; gz /= len;
             }
             v.n[0] = gx; v.n[1] = gy; v.n[2] = gz;
-            /* the strip's own order (strip_job): a strip's triangles turn alternately, and the
-             * odd ones are handed over turned back, so that one strip turns one way */
-            int code = ctl >> 29 & 3;
-            if (have == 0) {
-                first = prev = v;
-                have = 1;
-            } else if (have == 1) {
-                before = prev;
-                prev = v;
-                have = 2;
-            } else {
-                if (code == 3)
-                    odd = 0;
-                else if (code == 1)
-                    odd ^= 1;
-                if (code) {
-                    view_rt_tri *t = &tris[nt++];
-                    t->strip = ji;
-                    t->v[0] = code == 2 ? first : before;
-                    t->v[1] = prev;
-                    t->v[2] = v;
-                    if (code != 2 && odd) {
-                        view_rt_vertex w = t->v[0];
-                        t->v[0] = t->v[1];
-                        t->v[1] = w;
-                    }
-                }
-                if (code == 3)
-                    first = before;
-                before = prev;
-                prev = v;
-            }
-            if (ctl >> 31)
-                have = 0;
         }
+        v.uv[0] = has_uv ? *(const float *)(p + uv_at) : 0;
+        v.uv[1] = has_uv ? *(const float *)(p + uv_at + 4) : 0;
+        v.col = has_col && !bumped ? *(const u32 *)(p + col_at) : 0;
+        v.ofs = v.col ? *(const u32 *)(p + col_at + 4) : 0;
+        /* the strip's own order (strip_job): a strip's triangles turn alternately, and the
+         * odd ones are handed over turned back, so that one strip turns one way */
+        int code = ctl >> 29 & 3;
+        if (have == 0) {
+            first = prev = v;
+            have = 1;
+        } else if (have == 1) {
+            before = prev;
+            prev = v;
+            have = 2;
+        } else {
+            if (code == 3)
+                odd = 0;
+            else if (code == 1)
+                odd ^= 1;
+            if (code) {
+                view_rt_tri *t = &out[nt++];
+                t->strip = job;
+                t->v[0] = code == 2 ? first : before;
+                t->v[1] = prev;
+                t->v[2] = v;
+                if (code != 2 && odd) {
+                    view_rt_vertex w = t->v[0];
+                    t->v[0] = t->v[1];
+                    t->v[1] = w;
+                }
+            }
+            if (code == 3)
+                first = before;
+            before = prev;
+            prev = v;
+        }
+        if (ctl >> 31)
+            have = 0;
     }
-    f->rt_tris = tris;
-    f->nrt_tris = nt;
-    f->rt_strips = strips;
-    f->nrt_strips = sc->jobs_n;
-    f->rt_near = sc->jobs_n ? sc->xf[sc->jobs[0].xf].near_z : 0;
+    return nt;
 }
 
 /* recomp (traced water): what the pass about to be drawn (tg is set) has behind everything, and
@@ -4056,7 +4123,7 @@ static void gpu_export(scene *sc)
     f.vols = gpu_vols;
     f.nvols = sc->vols_n[0];
     f.translucent_volumes = sc->vols_n[1];
-    int rt = !tg.to_texture && __atomic_load_n(&rt_on, __ATOMIC_RELAXED);      /* recomp (section 74) */
+    int rt = tg.to_texture ? 0 : __atomic_load_n(&rt_on, __ATOMIC_RELAXED);    /* recomp (section 74; 116: 1 or 2) */
     if (sc->gl_on || rt) {              /* recomp (section 67): the strip records and the light sets */
         static float *sets;
         static u32 sets_cap;
@@ -4089,7 +4156,7 @@ static void gpu_export(scene *sc)
         f.nlights = n;
     }
     if (rt)
-        rt_export(sc, &f);
+        rt_export(sc, &f, rt == 1);
     memcpy(f.rt_mirror_bg, rt_mirror_bg, sizeof f.rt_mirror_bg);    /* recomp (traced water) */
     f.arena = gpu_arena;
     f.arena_texels = gpu_arena_top;

@@ -213,7 +213,11 @@ python3 -I tools/steam_shortcut.py add ~/Games/vf4ft/vf4ft.exe
 Start Steam and play "Virtua Fighter 4 Final Tuned" from the library. For
 a native Linux program instead (needs clang and SDL3: `sudo pacman -S clang
 sdl3 pkgconf`), add `--target linux` to the first command; that makes
-`~/Games/vf4ft/vf4ft`, which you run directly.
+`~/Games/vf4ft/vf4ft`, which you run directly (`libvf4ft-vk.so` beside it
+is the game's own: with it the ray tracing works on the renderer's
+graphics device,
+[design.md s114](docs/design.md#114-the-traced-light-stays-on-the-graphics-card-2026-11-28);
+without it the game runs as before 0.5.30).
 
 After updating this repository (`git pull`), rebuild the install with the
 new code. The set is not needed again, and `user/` is kept:
@@ -640,7 +644,17 @@ whose water is clear:
 [design.md s81](docs/design.md#81-traced-water-2026-11-25)); DirectX 12,
 in the Windows game (on Windows or under Proton), traces the same picture
 through DirectX instead (the water's mirror too, since 0.5.27). It needs a
-graphics chip with ray tracing; it is off by default. Ray tracing quality
+graphics chip with ray tracing; it is off by default. In the Linux game
+the traced light no longer leaves the graphics chip on its way into the
+picture (since 0.5.30; before, it went to the processor's memory and back,
+which is most of ray tracing's cost for a card in an external enclosure:
+[design.md s114](docs/design.md#114-the-traced-light-stays-on-the-graphics-card-2026-11-28)).
+Since 0.5.30, too, Vulkan's ray tracing (in both games) keeps what the game
+does not change from frame to frame, most of a stage and the fighters'
+rigid pieces, on the graphics chip, where every triangle went up every
+frame before
+([design.md s116](docs/design.md#116-the-scenes-unchanging-part-kept-on-the-card-2026-11-28)).
+Ray tracing quality
 says how much work that is: High traces every pixel of the picture, Medium
 (the default) a quarter of them and fills the picture in, which looks
 nearly the same for much less work, and Low does that with fewer rays, for

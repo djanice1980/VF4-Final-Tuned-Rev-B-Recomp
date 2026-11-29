@@ -81,6 +81,12 @@
  *                     in every turn (1) or in none (0); without it the game finds out (section 111)
  *   --link-ms MS      for tests: the screen's next buffer comes no sooner than MS ms after a
  *                     present, as on a PC whose pictures take that long to reach the screen's chip
+ *   --no-share        for tests: the ray tracing on a Vulkan device of its own, its results through
+ *                     the processor's memory, as where the renderer's device cannot be had (section 114)
+ *   --rt-keep N       for tests: Vulkan's ray tracing keeps the scene's unchanging meshes on the
+ *                     graphics card (1, as without the option), sends every triangle every frame
+ *                     (0), or keeps them and has a fault of the test's own at its 100th traced
+ *                     frame, after which the game is to go on as with 0 (2) (section 116)
  *   --hash-every N    for tests: logs the machine's fingerprint (main RAM and the registers) every N
  *                     vertical blanks, to compare two runs (docs/design.md section 45)
  *   --snapshot-at N FILE  for tests: the whole machine at the end of vertical blank N into FILE
@@ -175,6 +181,7 @@
 #include "ui.h"
 #include "updates.h"
 #include "view.h"
+#include "vkshare.h"
 #include "vsync.h"
 
 #define VF4FT_TITLE "Virtua Fighter 4 Final Tuned"
@@ -2364,6 +2371,8 @@ static Uint64 held_at;                  /* 0: no hold since the last take */
 enum { DF_AFTER, DF_TRY, DF_CHECK, DF_FIRST };
 static int draw_first_test = -1;        /* --draw-first */
 static Uint64 link_ns_test;             /* --link-ms: the next buffer no sooner than this after a present */
+static int no_share_test;               /* --no-share: the ray tracing on a device of its own, as before section 114 */
+static int rt_keep_test = -1;           /* --rt-keep: kept meshes off (0), on (1), on with a test's fault (2); without it on */
 static Uint64 present_end;              /* when the latest present was handed over (0: none yet) */
 static int idle_turn;                   /* section 112: the turn before made no present (the frame limiter) */
 static int ov_shown;                    /* the menu, the bar or a note was on the picture in the latest present */
@@ -4264,6 +4273,8 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--system-sure") && v) system_sure_test = atoi(argv[++i]) != 0;
         else if (!strcmp(a, "--draw-first") && v) draw_first_test = atoi(argv[++i]) != 0;
         else if (!strcmp(a, "--link-ms") && v) link_ns_test = (Uint64)(SDL_atof(argv[++i]) * 1e6);
+        else if (!strcmp(a, "--no-share")) no_share_test = 1;
+        else if (!strcmp(a, "--rt-keep") && v) rt_keep_test = atoi(argv[++i]);
         else if (!strcmp(a, "--refresh-first") && v) vsync_test_first(SDL_atof(argv[++i]));
         else if (!strcmp(a, "--pace-ppm") && v)
             frame_ns = (Uint64)((double)FRAME_NS / (1.0 + SDL_atof(argv[++i]) / 1e6));
@@ -4566,6 +4577,29 @@ int main(int argc, char **argv)
         return 1;
     }
     logf_("video driver: %s", SDL_GetCurrentVideoDriver());
+    /* kept meshes (section 116): on, but for a test's switch */
+    rt_keep_set(rt_keep_test != 0);
+    if (rt_keep_test == 2)
+        rt_keep_fail_at(100);
+#ifndef _WIN32
+    {
+        /* One Vulkan device for the picture and the rays (section 114): the pass-through beside the game
+         * is given to SDL as its Vulkan library, before anything asks for Vulkan. Where that fails the
+         * game is as it was: the ray tracing on a device of its own */
+        static const char file[] = "libvf4ft-vk.so";
+        const char *base = SDL_GetBasePath();
+        char path[1024], why[240] = "";
+        SDL_snprintf(path, sizeof path, "%s%s", base ? base : "", file);
+        if (no_share_test)
+            logf_("Vulkan: the game's pass-through (%s) is left out (--no-share)", file);
+        else if (vkshare_load(path, why, sizeof why))
+            logf_("Vulkan: the game's pass-through (%s) is in place: the ray tracing can share the renderer's device", file);
+        else
+            logf_("Vulkan: the game's pass-through (%s) is not in place: %s", file, why);
+    }
+#else
+    (void)no_share_test;    /* (the Windows game has no pass-through, and is to have none: vkshare.c) */
+#endif
     {
         /* section 85: what this PC does when left alone, which a player with a gamepad alone is
          * to Windows. SDL asks the system to keep the screen saver and the display's switching
@@ -5664,8 +5698,18 @@ int main(int argc, char **argv)
         double rms, rfirst;
         gpu_render_rt_stats(&rf, &rms, &rfirst);
         if (rf)
-            logf_("ray tracing: %u frames with traced light, %.2f ms each to trace and bring back (the first after it "
-                  "started: %.0f ms)", rf, rms, rfirst);
+            logf_("ray tracing: %u frames with traced light, %.2f ms each (the first after it started: %.0f ms)", rf, rms,
+                  rfirst);
+        char rtimes[960];
+        gpu_render_rt_times(rtimes, sizeof rtimes);
+        if (rtimes[0])
+            logf_("ray tracing: %s", rtimes);
+        unsigned kf, km, kd;
+        double ks;
+        rt_keep_stats(&kf, &ks, &km, &kd);
+        if (kf)     /* section 116 */
+            logf_("ray tracing: %u frames traced with meshes kept on the graphics card: %.1f%% of their triangles were "
+                  "kept ones on average; %u strip records kept in all, everything dropped %u times", kf, ks * 100, km, kd);
     }
     /* the compositor has gone: the window is not closed (gone_close; section 54) */
     if (display_gone()) {
