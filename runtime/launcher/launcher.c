@@ -1672,6 +1672,26 @@ static int enabled(int b)
     }
 }
 
+/* Section 123: the launcher's window has the game's icon once the game has made it (steam-art/icon.png in
+ * the game's folder: the builder's last step, or Add to Steam). Looked for at the start and whenever a
+ * process of the launcher's ends, by the file's time */
+static void window_icon(void)
+{
+    static SDL_Time seen;
+    char p[1300];
+    snprintf(p, sizeof p, "%s%ssteam-art%sicon.png", game, DIR_SEP, DIR_SEP);
+    SDL_PathInfo info;
+    if (!win || !game[0] || !SDL_GetPathInfo(p, &info) || info.modify_time == seen)
+        return;
+    seen = info.modify_time;
+    SDL_Surface *s = SDL_LoadPNG(p);
+    if (!s)
+        return;
+    if (SDL_SetWindowIcon(win, s))
+        say("the window's icon: %s", p);
+    SDL_DestroySurface(s);
+}
+
 /* ---- NVIDIA's file for the Upscaler row (docs/design.md section 122). DLSS needs NVIDIA's model, which is
  * NVIDIA's file and no part of this project or of a release: tools/fetch_upscaler.py downloads it from
  * NVIDIA's own repository into the game's folder, and only when the player has chosen to, on a note that says
@@ -5046,6 +5066,8 @@ int main(int argc, char **argv)
         }
         upd_pump();
         upf_pump();
+        if (!proc)
+            window_icon();      /* section 123: once it is there, or made anew */
         if (page == P_PLAY && !pop && !proc && !game_proc && !fproc && built && built_linux && !shot_mode && ngx_here()) {
             /* section 122: the question, once; or, once for each file a release pins, that the game's
              * folder has an older one */

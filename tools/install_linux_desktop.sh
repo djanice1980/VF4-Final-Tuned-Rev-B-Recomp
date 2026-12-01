@@ -43,4 +43,13 @@ if [ -n "$ICON" ]; then
 fi
 chmod +x "$DESKTOP"
 echo "wrote $DESKTOP"
+
+# The game's own window: a Wayland desktop takes a window's icon from the entry named as the program is
+# (vf4ft), so the game gets an entry too, which the menu does not show
+if [ -n "$ICON" ]; then
+    GAME="$APPDIR/vf4ft.desktop"
+    printf '[Desktop Entry]\nType=Application\nName=Virtua Fighter 4 Final Tuned\nExec=%s\nPath=%s\nTerminal=false\nNoDisplay=true\nIcon=%s\n' \
+        "$EXEC" "$ROOT" "$ICON" > "$GAME"
+    echo "wrote $GAME"
+fi
 echo "you may need to log out and back in, or run: update-desktop-database $APPDIR"

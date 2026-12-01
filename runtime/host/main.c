@@ -48,6 +48,8 @@
  *   --art DIR         no window: Steam's pictures for the launcher's entry, made from the attract
  *                     sequence into DIR (art.h; docs/design.md section 36). Exit 0 when all were
  *                     made, 3 without the GPU renderer, else 1
+ *   --art-icon DIR    as --art, for the one picture icon.png: the game's icon, which the builder has
+ *                     it draw at the end of a build (docs/design.md section 123)
  *   --art-frames LIST with --art: whole pictures of those vertical blanks instead
  *                     ("2400,3000-6000/300"), for choosing scenes
  *   --kofi-notice N   for tests: the first start's Ko-fi notice at vertical blank N, even when it
@@ -4265,6 +4267,25 @@ static const char *beside_exe(char *buf, size_t n, const char *name)
     return buf;
 }
 
+/* Section 123: the window's icon is the game's own picture of itself, steam-art/icon.png beside the game: the
+ * builder has the game make it at the end of a build (--art-icon), and Add to Steam makes it with Steam's
+ * other pictures. It is the player's own game's, made on their PC; none is in this project. Without the file
+ * the window has the desktop's own icon for a program */
+static void window_icon(SDL_Window *w)
+{
+    char p[4200];
+    const char *base = SDL_GetBasePath();
+    SDL_snprintf(p, sizeof p, "%ssteam-art/icon.png", base ? base : "");
+    SDL_Surface *s = SDL_LoadPNG(p);
+    if (!s)
+        return;
+    if (SDL_SetWindowIcon(w, s))
+        logf_("window: its icon is the game's own picture, %s", p);
+    else
+        logf_("window: its icon (%s) was not taken: %s", p, SDL_GetError());
+    SDL_DestroySurface(s);
+}
+
 /* Sections 121 and 122: NVIDIA's upscaler as the setting has it (or a test's --dlss FOLDER, which rules).
  * With the setting on, the renderer is told the folder beside the game where the launcher puts NVIDIA's
  * file, and a folder NGX may write into. Whether it runs is the renderer's to find out: where it cannot
@@ -4416,6 +4437,10 @@ int main(int argc, char **argv)
             if (keys_parse(argv[++i])) { fprintf(stderr, "vf4ft: --keys: FRAME:KEY,KEY,shot=FILE,@FRAME,...\n"); return 2; }
         }
         else if (!strcmp(a, "--art") && v) art_dir = argv[++i];
+        else if (!strcmp(a, "--art-icon") && v) {     /* section 123: the icon alone */
+            art_dir = argv[++i];
+            art_only("icon.png");
+        }
         else if (!strcmp(a, "--art-frames") && v) {
             if (art_frames_parse(argv[++i])) { fprintf(stderr, "vf4ft: --art-frames: N,N-M/STEP,...\n"); return 2; }
         }
@@ -4737,6 +4762,7 @@ int main(int argc, char **argv)
         SDL_DestroyProperties(wp);
         if (!win) { logf_("SDL_CreateWindow failed: %s", SDL_GetError()); return 1; }
         main_win = win;
+        window_icon(win);       /* section 123 */
         full_asked = fullscreen;
         SDL_SetWindowMinimumSize(win, MENU_MIN_W, MENU_MIN_H);  /* the menu always fits */
         if (fullscreen)

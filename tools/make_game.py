@@ -27,6 +27,7 @@ import datetime
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 
@@ -51,7 +52,7 @@ License 1.1: Font license.txt.
 """
 
 
-STAGES = 6     # the stages the launcher shows: Log.stage
+STAGES = 7     # the stages the launcher shows: Log.stage
 
 
 class Log:
@@ -191,7 +192,10 @@ def run(args):
     stage = os.path.join(work, "stage")
     shutil.rmtree(stage, ignore_errors=True)
     os.makedirs(stage)
-    build.link(objs, os.path.join(stage, tc.program), tc, log)
+    # the Windows program's icon, when the game's picture of itself is there from a build before (section 123)
+    icon_png = os.path.join(out, "steam-art", "icon.png")
+    icon_obj = build.icon_object(icon_png, work, tc, log)
+    build.link(objs + ([icon_obj] if icon_obj else []), os.path.join(stage, tc.program), tc, log)
     build.shim(stage, tc, log)
     for f in tc.extra_files:
         shutil.copy2(f, stage)
@@ -211,10 +215,52 @@ def run(args):
         with open(info_path + ".part", "w") as f:
             json.dump(info, f, indent=2)
         os.replace(info_path + ".part", info_path)
+    log.stage(7, "Making the game's icon")
+    make_icon(out, target, tc, objs, work, icon_png, icon_obj is not None, log)
     if not args.keep:
         shutil.rmtree(work, ignore_errors=True)
     log("done: %s" % os.path.join(out, tc.program))
     return 0
+
+
+def make_icon(out, target, tc, objs, work, icon_png, linked_with, log):
+    """The game's icon (docs/design.md section 123): its own picture of itself, which only the game can draw.
+    Where the built game can run here, it is run once without a window to make steam-art/icon.png (not when
+    the picture is there already). For the Windows program a picture new to this build is then linked in: the
+    program is linked once more, with it. Nothing here fails a build: a game without an icon is a game."""
+    program = os.path.join(out, tc.program)
+    can_run = (target == "linux" and sys.platform.startswith("linux")) or (target == "windows" and os.name == "nt")
+    if os.path.isfile(icon_png):
+        log("the game's icon is there: %s" % icon_png)
+    elif not can_run:
+        log("the game's icon is not made here (this PC cannot run the %s program): the game's own Add to Steam "
+            "makes it" % target)
+        return
+    else:
+        art = os.path.dirname(icon_png)
+        os.makedirs(art, exist_ok=True)
+        log("the game draws its icon (no window; up to a minute)")
+        try:
+            r = proc.run([program, "--art-icon", art, "--log", os.path.join(art, "icon.log")], timeout=240)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log("the game did not make its icon: %s" % e)
+            return
+        if r.returncode != 0 or not os.path.isfile(icon_png):
+            log("the game made no icon (its log: %s): the window keeps the desktop's own" % os.path.join(art, "icon.log"))
+            return
+        log("the game's icon: %s" % icon_png)
+    if target == "windows" and not linked_with:
+        obj = build.icon_object(icon_png, work, tc, log)
+        if obj:
+            again = os.path.join(work, "with-icon-" + tc.program)
+            try:
+                build.link(objs + [obj], again, tc, log)
+            except build.BuildError as e:
+                log("the program was not linked again with its icon: %s" % str(e)[-300:])
+                return
+            with proc.installing():
+                os.replace(again, program)
+            log("the program has its icon")
 
 
 def main():

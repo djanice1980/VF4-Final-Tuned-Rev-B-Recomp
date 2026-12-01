@@ -32,6 +32,12 @@ static const art_piece pieces[] = {
 #define FRAMES_MAX 256
 static unsigned list[FRAMES_MAX];
 static int nlist, whole;        /* whole: --art-frames, whole pictures */
+static const char *only;        /* art_only: this piece alone */
+
+void art_only(const char *name)
+{
+    only = name;
+}
 
 int art_frames_parse(const char *spec)
 {
@@ -78,6 +84,8 @@ const unsigned *art_frames(int *n)
 {
     if (!whole && !nlist) {
         for (size_t i = 0; i < SDL_arraysize(pieces); i++) {
+            if (only && SDL_strcmp(pieces[i].name, only))
+                continue;
             int seen = 0;
             for (int j = 0; j < nlist; j++)
                 seen |= list[j] == pieces[i].frame;
@@ -214,7 +222,7 @@ int art_take(const char *dir, unsigned frame, const void *rgba, Uint32 w, Uint32
     double sx = w / 640.0, sy = h / 480.0;
     for (size_t i = 0; i < SDL_arraysize(pieces); i++) {
         const art_piece *p = &pieces[i];
-        if (p->frame != frame)
+        if (p->frame != frame || (only && SDL_strcmp(p->name, only)))
             continue;
         Uint8 *rgb = SDL_malloc((size_t)p->out_w * (size_t)p->out_h * 3);
         if (rgb && !area_scale(rgba, (int)w, (int)h, p->x * sx, p->y * sy, p->w * sx, p->h * sy, rgb, p->out_w,

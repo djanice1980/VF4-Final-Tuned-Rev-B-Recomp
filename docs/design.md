@@ -12364,3 +12364,71 @@ of the launcher.
   does about it: none of NVIDIA's files are in the
   tree or in a release, the player fetches the file from NVIDIA and is
   shown NVIDIA's license first, and NVIDIA is credited on that note.
+
+## 123. The game's icon (2026-12-01)
+
+The game and its launcher had no icon anywhere: the desktop's own
+picture for a program in the window's corner, on the taskbar, for the
+program's file and in the menu. Asked for in a comment on the
+repository.
+
+### Decided by the maintainer
+
+The icon is the picture Add to Steam already makes for Steam's
+shortcut: the game's own close-up from its first demo, 256 x 256.
+
+That keeps the rule about the game's art whole. The picture is drawn
+by the player's own game on the player's PC; none of it is in this
+project or in a release. It follows that an icon exists only once a
+game is built, and that the launcher's own program file, which is made
+before any game is, keeps a plain icon.
+
+### How it comes to be, and where it is used
+
+- The game draws it: `vf4ft --art-icon DIR` is `--art` for the one
+  piece, `icon.png`, and ends at that piece's vertical blank (about 7
+  seconds, no window).
+- The builder's last stage, "Making the game's icon", runs that once
+  where the built game can run on the PC that builds it, into
+  `steam-art/icon.png` in the game's folder (where Add to Steam puts
+  its pictures, and where a rebuild keeps them). A picture that is
+  there already is kept. Nothing in this stage fails a build.
+- The window: the game sets it as its window's icon when it starts,
+  and so does the launcher, which looks again whenever a process of
+  its own ends (a build made it).
+- The Windows program's file: the builder makes an `.ico` of it in the
+  sizes Windows shows (16 to 256) and a resource the linker takes
+  (`tools/vf4build/icon.py`: a reader for the PNG the game writes, an
+  area average, a PNG writer, the `.ico` container; the pinned
+  compiler's own resource compiler). A build that finds the picture
+  links it in; a first build, which makes the picture after its link,
+  links the program once more with it.
+- The Linux menu: `tools/install_linux_desktop.sh` names the picture
+  in the launcher's entry, and writes a second entry for the game's
+  own program that the menu does not show: a Wayland desktop takes a
+  window's icon from the entry named as the program is.
+
+### Checked
+
+- `--art-icon`: one file, 256 x 256, in 7 seconds; the same picture as
+  Add to Steam's icon.
+- The builder, Linux target, into an empty folder: the last stage ran
+  the game and the picture is there (7.5 s of a 76 s build).
+- The `.ico`: seven sizes; with the pinned compiler's resource
+  compiler and linker a small Windows program carries the icon's seven
+  pictures and their group (read back from the program).
+- The windows, in a hidden KWin: the launcher and the game both report
+  the icon taken.
+- The helper's two entries pass `desktop-file-validate`, with an
+  install path that has spaces.
+
+### Known and left
+
+- Not run on Windows: the builder's last stage there, the second link,
+  and how Windows shows the icon. The pieces were checked on Linux.
+- A Windows game built on Linux for Proton is not run by the builder,
+  so its first build has no icon in its file; Add to Steam makes the
+  picture, and the build after that links it in.
+- The icon is not made anew when the game changes; delete
+  `steam-art/icon.png` to have the next build draw it again.
+- The launcher's own program file has no icon.

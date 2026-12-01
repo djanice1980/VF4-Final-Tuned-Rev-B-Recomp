@@ -104,6 +104,19 @@ def compile_all(units_, obj_dir, tc, jobs, log):
     return objs, warnings
 
 
+def icon_object(png_path, work, tc, log):
+    """The Windows program's icon as an object file for the link, from the game's own picture of itself
+    (docs/design.md section 123), or None: another target, no picture yet, or it could not be made (said)."""
+    if tc.target != "windows" or not os.path.isfile(png_path):
+        return None
+    from . import icon
+    windres = tc.cc[0].replace("-clang", "-windres")
+    obj, why = icon.resource(png_path, work, windres, proc.run)
+    if not obj:
+        log("the program's icon could not be made (%s): linked without" % why)
+    return obj
+
+
 def link(objs, out_path, tc, log):
     log("linking %s" % os.path.basename(out_path))
     r = proc.run(tc.cc + ["-O3"] + objs + ["-o", out_path] + tc.link)

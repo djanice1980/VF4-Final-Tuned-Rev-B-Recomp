@@ -13,6 +13,10 @@
  * vertical blanks instead of the artwork, for choosing scenes. 0, or -1 */
 int art_frames_parse(const char *list);
 
+/* --art-icon (docs/design.md section 123): of the artwork, the one piece of
+ * this file name ("icon.png") alone; the run ends at its vertical blank */
+void art_only(const char *name);
+
 /* the vertical blanks wanted, in order (art_frames_parse's, or the
  * artwork's); n is set to how many */
 const unsigned *art_frames(int *n);

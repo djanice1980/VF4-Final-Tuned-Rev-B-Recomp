@@ -732,6 +732,12 @@ the launcher's: each player's controller, buttons and keys can be changed
 here too, so the launcher is not needed for them
 ([design.md s72](docs/design.md#72-the-controls-changed-in-the-games-menu-too-2026-11-24)).
 
+The game's icon (its window, the Windows program's file, the Linux menu
+entry) is a picture the game draws of itself at the end of a build, on
+your PC, from your own game: `steam-art/icon.png` in the game's folder.
+None of it is in this project or in a release, so the launcher's own
+program file has a plain icon.
+
 **The cabinet's clock** is your PC's: the game starts with your date and
 time, as a cabinet runs on its battery clock (in a two-PC game both PCs
 have the host's). The game uses the date: in a one-player game the order
