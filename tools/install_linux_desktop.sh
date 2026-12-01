@@ -10,13 +10,20 @@ if [ ! -x "$LAUNCHER" ]; then
     exit 1
 fi
 
+# The entry's icon: the picture the launcher's Add to Steam made for the game, if it has been
+# made (in the game's folder, or beside the launcher). Without one the entry has no icon line and
+# the desktop shows its own picture for a program.
 ICON=""
-for cand in "$ROOT/steam-art/icon.png" "$ROOT/builder/runtime/ui/kofi_badge.png"; do
+for cand in "$ROOT/game/steam-art/icon.png" "$ROOT/steam-art/icon.png"; do
     if [ -f "$cand" ]; then
         ICON="$cand"
         break
     fi
 done
+
+# Exec is a command line by the desktop entry rules: a path with a space in it has to stand in
+# double quotes, with \ before each of " ` $ and \ inside them
+EXEC="\"$(printf '%s' "$LAUNCHER" | sed 's/[\\"`$]/\\&/g')\""
 
 APPDIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 mkdir -p "$APPDIR"
@@ -26,7 +33,7 @@ cat > "$DESKTOP" <<EOF
 Type=Application
 Name=Virtua Fighter 4 Final Tuned
 Comment=VF4 Final Tuned recomp (native Linux)
-Exec=$LAUNCHER
+Exec=$EXEC
 Path=$ROOT
 Terminal=false
 Categories=Game;
