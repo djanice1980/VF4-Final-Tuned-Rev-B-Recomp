@@ -104,7 +104,72 @@ typedef struct packet {
     size_t up_end;      /* the texel uploads up to here are this frame's and those before it */
     struct held *pass;  /* the passes into textures made for it (section 78), in their order: VIEW_GPU_TARGETS */
     int npass;
+    int cut;            /* section 120: the picture before is no history for this one (cut_ask) */
 } packet;
+
+/* Section 120: is this frame a cut, one whose picture the frame before says nothing about? An upscaler that
+ * gathers frames has to be told, or it smears the scene before into this one. Asked of the vectors (section
+ * 117), of a frame with a 3D scene:
+ *   - there was no frame before (mv_from 0);
+ *   - under half of its strip records were in the frame before: another scene, or a scene where there was
+ *     none (a record not found gives its vertices their own place, a vector of nothing, which would say
+ *     "this stood still");
+ *   - over half of the 3D scene's vertices moved more than an eighth of the picture's width since the frame
+ *     before: the same models from another camera.
+ * Measured on the attract sequence (docs/design.md section 120): in 99 frames of 100 under a twentieth of
+ * the vertices move that far, a kick or a throw moves up to three tenths, a camera's cut eight tenths and
+ * more. The mean of the vectors is no measure: a few vertices near the eye's own plane were at places
+ * thousands of pixels away in the frame before, in frames where nothing is cut.
+ * A frame without a 3D scene is no cut: there is nothing in it an upscaler gathers. */
+#define CUT_FOUND 0.5f          /* under this share of the strip records found: a cut */
+#define CUT_FAR 0.125f          /* a vertex moved far: more than this of the picture's width */
+#define CUT_FAR_SHARE 0.5f      /* over this share of the 3D vertices moved far: a cut */
+#define CUT_SAID 48             /* the log names the first so many cuts */
+static unsigned stat_cut, stat_cut_gap, cut_said;   /* cuts among the frames drawn; those of them for a frame not drawn; said */
+static int cut_last;
+static unsigned cut_drawn_frame;        /* the vertical blank of the frame with vectors drawn last */
+
+static int cut_ask(const view_gpu_frame *f)
+{
+    if (!f->mv_jobs)
+        return 0;
+    const char *why = NULL;
+    Uint32 n = 0, far_n = 0;
+    if (!f->mv_from)
+        why = "no frame before";
+    else if ((float)f->mv_found < CUT_FOUND * (float)f->mv_jobs)
+        why = "another scene";
+    else {
+        float lim = CUT_FAR * (float)f->w;
+        lim *= lim;
+        for (Uint32 d = 0; d < f->ndraws; d++) {
+            if (!f->draws[d].strip)
+                continue;
+            Uint32 end = f->draws[d].first + f->draws[d].count;
+            if (end > f->nv)
+                end = f->nv;
+            for (Uint32 i = f->draws[d].first; i < end; i++) {
+                const float *q = &f->mv[i * 3];
+                if (!(q[2] > 1e-30f))
+                    continue;
+                float dx = f->v[i].x - q[0] / q[2], dy = f->v[i].y - q[1] / q[2];
+                float l2 = dx * dx + dy * dy;
+                if (l2 != l2)           /* not a number: no word on this vertex */
+                    continue;
+                n++;
+                far_n += l2 > lim;
+            }
+        }
+        if (n && (float)far_n > CUT_FAR_SHARE * (float)n)
+            why = "another camera";
+    }
+    if (!why)
+        return 0;
+    if (cut_said++ < CUT_SAID)
+        SDL_Log("gpu_render: a cut at vertical blank %u (%s: %u of %u strip records found, %u of %u vertices moved far)%s",
+                f->frame, why, f->mv_found, f->mv_jobs, far_n, n, cut_said == CUT_SAID ? "; no more of these are said" : "");
+    return 1;
+}
 
 /* a pass into a texture as handed over, in memory of its own */
 typedef struct held {
@@ -297,10 +362,13 @@ void gpu_render_submit_at(const view_gpu_frame *f, Uint64 pts)
     if (f->mv && f->nmv == f->nv) {     /* section 117 */
         SDL_memcpy(p->mv, f->mv, (size_t)f->nmv * 3 * sizeof(float));
         p->f.mv = p->mv;
+        p->cut = cut_ask(f);    /* section 120 */
     } else {
         p->f.mv = NULL;
         p->f.nmv = 0;
+        p->cut = 0;
     }
+
     p->f.lit = p->lit;
     p->f.lights = p->lights;
     p->f.v = p->v;
@@ -1261,6 +1329,16 @@ void gpu_render_jitter_last(float *x, float *y)
     *y = jit_last[1];
 }
 
+/* gpu_render.h (section 120) */
+int gpu_render_cut_last(unsigned *cuts, unsigned *gaps)
+{
+    if (cuts)
+        *cuts = stat_cut;
+    if (gaps)
+        *gaps = stat_cut_gap;
+    return cut_last;
+}
+
 void gpu_render_motion_stats(unsigned *frames, Uint64 *jobs, Uint64 *found, unsigned *first)
 {
     *frames = stat_mo_frames;
@@ -2194,6 +2272,14 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
         SDL_EndGPURenderPass(rp);
         if (mo >= 2)
             t_final = t_motion;
+        /* Section 120: a cut by what the frame holds (cut_ask), or because the frame its vectors point
+         * back to was never drawn here (a frame dropped between: whoever gathers pictures has not the one
+         * these vectors speak of). A frame without a 3D scene is none */
+        int gap = f->mv_jobs && f->mv_from && f->mv_from != cut_drawn_frame;
+        cut_last = pkt->cut || gap;
+        cut_drawn_frame = f->frame;
+        stat_cut += (unsigned)cut_last;
+        stat_cut_gap += (unsigned)(gap && !pkt->cut);
         stat_mo_frames++;
         stat_mo_jobs += f->mv_jobs;
         stat_mo_found += f->mv_found;

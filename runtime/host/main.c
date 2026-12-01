@@ -5734,10 +5734,14 @@ int main(int argc, char **argv)
         unsigned mf, m1;
         Uint64 mj, mfound;
         gpu_render_motion_stats(&mf, &mj, &mfound, &m1);
-        if (mf)     /* section 117 */
+        if (mf) {   /* sections 117 and 120 */
+            unsigned cuts, gaps;
+            gpu_render_cut_last(&cuts, &gaps);
             logf_("motion vectors: %u frames with them; %.1f%% of their strip records were found in the frame before "
-                  "(%.0f a frame); %u frames had no frame before", mf, mj ? 100.0 * (double)mfound / (double)mj : 0.0,
-                  (double)mj / mf, m1);
+                  "(%.0f a frame); %u frames had no frame before; %u frames were cuts (%u of them only because the "
+                  "frame before was not drawn)", mf, mj ? 100.0 * (double)mfound / (double)mj : 0.0, (double)mj / mf,
+                  m1, cuts, gaps);
+        }
         unsigned uf;
         Uint64 uo, uu;
         gpu_render_upscale_stats(&uf, &uo, &uu);

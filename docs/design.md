@@ -12027,3 +12027,75 @@ Radeon and still held a context on the other card.
   give whole pixels both ways is off by under a pixel at the lower
   edge.
 - Windows itself, and a fight played by hand, were not run.
+
+## 120. Which frame is a cut (2026-12-01)
+
+The last piece of what an upscaler needs around it (sections 117 to
+119 were the others). An upscaler that gathers frames has to be told
+when the picture before is no history for this one, or it smears the
+scene before into the new one for a few frames. Nothing in the game
+says "cut"; it is read from the motion vectors, so it is there only
+with them on.
+
+### What was measured first
+
+Through the attract sequence to vertical blank 10100, every frame with
+a 3D scene (6,413 of them): the share of its strip records found in the
+frame before, and how far its 3D vertices moved since then.
+
+- The share found: 6,362 frames have 99% and more, 8 have under a
+  quarter, none lies between a quarter and a half.
+- The share of the 3D vertices that moved more than an eighth of the
+  picture's width: under a hundredth in 5,941 frames, under a
+  twentieth in 376 more; a kick or a throw takes it to three tenths;
+  20 frames have three quarters and more.
+- The mean vector is no measure. A few vertices near the eye's own
+  plane were, by the vectors, thousands of pixels away in the frame
+  before, in frames where nothing is cut: means of 8,000 and 15,000
+  pixels at vertical blanks 3621 and 4355, where the picture goes on
+  as it was (looked at, frame before and frame at). A rule tried on
+  "many vertices moved over half the width" called those two cuts and
+  was dropped for it.
+
+### The rule
+
+A frame with a 3D scene is a cut when
+
+- there was no frame before, or
+- under half of its strip records were in the frame before (another
+  scene, or a scene where there was none; a record not found gives its
+  vertices a vector of nothing, which would say "this stood still"), or
+- over half of the 3D scene's vertices moved more than an eighth of
+  the picture's width (the same models from another camera).
+
+That is asked as the frame is handed to the renderer (`cut_ask`). When
+the frame is drawn one more case is added: the frame its vectors point
+back to was never drawn (one was dropped between), so whoever gathers
+pictures does not have the one the vectors speak of.
+
+A frame without a 3D scene is no cut: there is nothing in it to
+gather. `gpu_render_cut_last` gives the drawn frame's answer; the log
+names the first 48 cuts and the closing line counts them.
+
+### Checked
+
+Linux, attract sequence to 10100, on a hidden screen (the Radeon):
+
+- At the game's own pace: 32 cuts among 7,619 frames with vectors,
+  none for a frame not drawn. Looked at, frame before and frame at,
+  for three of them (4054, 4120, 4635: each a change of camera) and
+  for two frames that are not (3621, 4355, above).
+- Unpaced, with 428 of every 600 frames not drawn: the same 32 named,
+  and 1,855 more for the frames dropped between.
+- The picture with the vectors on is the picture without, byte for
+  byte, on two frames.
+
+### Known and left
+
+- Two cuts come as two frames in a row (2868 and 2869, 4053 and
+  4054): the first of a pair has the old scene half gone. Dropping
+  the gathered picture twice costs nothing.
+- The numbers are the attract sequence's. A fight played by hand, a
+  replay, the win poses were not measured.
+- A fade to black or to white is no cut here; nothing moves in one.
+- The Windows game builds with it; not run there for this.

@@ -53,6 +53,15 @@ void gpu_render_occlusion(int on);
  * gpu_render_motion_stats: the frames that had vectors; over them, the strip records and those found
  * in the frame before; and the frames that had no frame before. */
 void gpu_render_motion(int mode);
+/* Section 120. With the vectors on, each frame handed to gpu_render_frame is asked whether it is a cut: a
+ * frame the picture before says nothing about (no frame before; another scene: under half of its strip
+ * records were in the frame before; another camera: over half of the 3D scene's vertices moved more than an
+ * eighth of the picture's width). A frame drawn is a cut too when the frame its vectors point back to was
+ * never drawn (one was dropped between). An upscaler that gathers frames is to drop what it gathered at one.
+ * gpu_render_cut_last: not 0 when the frame drawn last was a cut; cuts and gaps (each may be NULL): how many
+ * of the frames drawn so far were cuts, and how many of those only for a frame not drawn.
+ * Without the vectors no frame is one. */
+int gpu_render_cut_last(unsigned *cuts, unsigned *gaps);
 /* Section 118. With the vectors (mode 1) comes a second target: each pixel's depth by a scale that is
  * the same every frame (1 at the nearest the game draws, 0 where the 3D scene is not). Mode 3, for a
  * test: that depth as the picture (red its 256ths, green what is left of one).
