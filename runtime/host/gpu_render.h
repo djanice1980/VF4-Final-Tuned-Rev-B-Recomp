@@ -44,6 +44,39 @@ SDL_GPUTexture *gpu_render_frame(SDL_GPUCommandBuffer *cmd, Uint32 *w, Uint32 *h
 void gpu_render_occlusion(int on);
 
 /* on the window's thread, at any time (before gpu_render_init too; it stays over a start again):
+ * motion vectors (docs/design.md section 117). 1: each frame's solid 3D scene is drawn once more
+ * into a target of floats, each pixel with how far its point of the model has come since the frame
+ * before (where it was, less where it is, in the game's pixels): what a temporal upscaler asks for.
+ * 2, for a test: that, as a picture (red and green: 128 and 8 steps a pixel of motion; blue: full
+ * where a vector was written), handed on by gpu_render_frame in the frame's place. 0 (the default):
+ * none, and a frame costs what it did. A device that cannot draws as with 0.
+ * gpu_render_motion_stats: the frames that had vectors; over them, the strip records and those found
+ * in the frame before; and the frames that had no frame before. */
+void gpu_render_motion(int mode);
+/* Section 118. With the vectors (mode 1) comes a second target: each pixel's depth by a scale that is
+ * the same every frame (1 at the nearest the game draws, 0 where the 3D scene is not). Mode 3, for a
+ * test: that depth as the picture (red its 256ths, green what is left of one).
+ * gpu_render_jitter, on the window's thread at any time: each frame's 3D scene is drawn shifted by
+ * part of a pixel of the picture, as a temporal upscaler asks (mode 1: a sequence of 16 places; 2, for
+ * a test: by x, y pixels of the picture every frame; 0, the default: not at all). The 2D layer is not
+ * shifted; the ray tracing and the ambient occlusion follow the shift. gpu_render_jitter_last: the
+ * shift of the frame last drawn, in the picture's pixels. Without an upscaler that takes the shift
+ * out again the picture trembles: nothing turns mode 1 on yet. */
+void gpu_render_jitter(int mode, float x, float y);
+void gpu_render_jitter_last(float *x, float *y);
+void gpu_render_motion_stats(unsigned *frames, Uint64 *jobs, Uint64 *found, unsigned *first);
+/* Section 119, on the window's thread at any time (before gpu_render_init too; it stays over a start
+ * again). On: the picture is drawn at ratio (0.25 to 1) of the width and height it is shown at, brought
+ * to that size, and the game's 2D layer over the 3D scene is drawn onto it there, at the shown size:
+ * what an upscaler needs around it. The bringing up is a plain one so far (each pixel between the
+ * smaller picture's four). The 2D that lies behind or among the 3D stays the scene's. With it on, the
+ * shift (gpu_render_jitter) is in pixels of the picture as drawn, and that 2D is shifted with the 3D.
+ * Off (the default): one picture at the shown size, as ever. gpu_render_upscale_stats: the frames drawn
+ * this way; over those with a 3D scene, the 2D triangles drawn over it afterwards, and the others. */
+void gpu_render_upscale(int on, float ratio);
+void gpu_render_upscale_stats(unsigned *frames, Uint64 *over, Uint64 *under);
+
+/* on the window's thread, at any time (before gpu_render_init too; it stays over a start again):
  * ray traced light (docs/design.md section 74) by this backend (rt.h), or NULL for none, the
  * default. The backend is started on the renderer's GPU with the next frame; one that cannot
  * start (no ray tracing on the GPU) is said in the log, and the picture is drawn as without.

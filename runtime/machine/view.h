@@ -108,6 +108,8 @@ typedef struct view_gpu_draw {
     u32 shadow;                         /* the polygons take shadows (opaque, punch-through) */
     u32 solid;                          /* a model's strips, the 3D scene (opaque, punch-through); 0: what the game
                                          * sends straight to the chips, its 2D layer (docs/design.md section 73) */
+    u32 strip;                          /* recomp (section 118): a model's strips, in any of the three lists (the
+                                         * translucent one too): the 3D scene; 0: the 2D layer */
 } view_gpu_draw;
 typedef struct view_gpu_volume {
     u32 first, count;                   /* in vol_xyz: triangles' corners, 3 floats each */
@@ -217,6 +219,24 @@ typedef struct view_gpu_frame {
      * (0..255), its color (r, g, b: 0..255), its density, and 1 when the fog is on */
     u32 rt_fog_at;
 #define VIEW_RT_FOG_FLOATS 134
+    /* recomp (motion vectors, docs/design.md section 117): with view_host_motion on, where each of v's
+     * vertices was in the frame before: mv has three floats a vertex, (x w, y w, w) with x and y that
+     * frame's pixels of this target and w that frame's depth before the eye (its Z). They are whole
+     * numbers' worth of a place in the model, so they go across a triangle as its texture coordinates
+     * do, and x w / w, y w / w is where a point of it was. A vertex with nothing known of the frame
+     * before (a polygon of the 2D layer, a strip record that was not in that frame) has its own place
+     * of this frame. mv_from: the vertical blank of the frame they point back to (0: there was none
+     * and every vertex has its own place); mv_jobs: the strip records, mv_found: those of them that
+     * were found in that frame */
+    const float *mv;
+    u32 nmv;                            /* vertices: nv, or 0 */
+    unsigned mv_from;
+    u32 mv_jobs, mv_found;
+    /* recomp (section 118): the host's own, 0 as the frame comes: how far the host shifts the 3D
+     * scene on the target for this frame, in the target's pixels (a temporal upscaler's jitter).
+     * Whoever goes from a pixel back to a place before the eye by proj adds it to proj[1] and
+     * proj[3]; v's own pixels, and the volumes', are without it */
+    float jitter[2];
     /* the texel arena (0xAARRGGBB): the ranges that changed since the last frame; reset: drop everything */
     const u32 *arena;
     u32 arena_texels;
@@ -246,6 +266,9 @@ void view_host_rt(int on);
  * three numbers as the game's bytes give them (-128..127 each, not of length 1). Writes at most
  * the job's count of them to out, and returns how many. Any thread: it reads f alone */
 u32 view_rt_job_tris(const view_gpu_frame *f, u32 job, int model, view_rt_tri *out);
+/* recomp (section 117): the GPU path's frames to the screen say where each vertex was in the frame
+ * before (on), or do not (off, the default). Any thread; the next pass to the screen takes it */
+void view_host_motion(int on);
 /* recomp (traced water): while it is on and view_host_gpu_passes is off, a pass into a texture of
  * the kind the host could draw is neither drawn here nor handed on: the states that use its
  * picture are marked as with a pass the host draws (their target), and the frame says so

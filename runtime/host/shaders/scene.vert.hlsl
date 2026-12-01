@@ -26,6 +26,7 @@ ByteAddressBuffer lights_buf : register(t1, space0);
 
 cbuffer VU : register(b0, space1) {
     float4 vu_screen;       // target width, height (pixels), depth scale (1 / largest z), 0
+    float4 vu_jit;          // x, y: this frame's shift of the 3D scene, in the target's pixels (section 118); 0 for the 2D layer
 };
 
 struct VIn {
@@ -153,7 +154,8 @@ VOut main(VIn v)
 {
     VOut o;
     float w = v.a_pos.z > 1e-30 ? 1.0 / v.a_pos.z : 1.0;
-    float2 ndc = float2(v.a_pos.x / vu_screen.x * 2.0 - 1.0, 1.0 - v.a_pos.y / vu_screen.y * 2.0);
+    float2 at = v.a_pos.xy + vu_jit.xy;
+    float2 ndc = float2(at.x / vu_screen.x * 2.0 - 1.0, 1.0 - at.y / vu_screen.y * 2.0);
     o.pos = float4(ndc * w, clamp(v.a_pos.z * vu_screen.z, 0.0, 1.0) * w, w);
     if (v.a_lit != 0u) {
         light(v, o.v_col, o.v_ofs);

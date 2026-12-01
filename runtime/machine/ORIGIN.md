@@ -244,6 +244,25 @@ What the recomp changed:
   as the eye sees them, or as the model has them); with `view_host_rt(1)`
   `rt_export` calls it for every record, and the triangles are what they
   were. Off (the default), nothing changes.
+- Where each vertex was in the frame before (2026-11-30, docs/design.md
+  section 117). `view.h`, `view.c`: `view_host_motion`; while it is on, a
+  frame to the screen for the host carries three floats a vertex
+  (`view_gpu_frame.mv`): the frame before's pixel times its depth before
+  the eye, and that depth. `motion_begin` looks each strip record up in
+  the frame before (by its vertices' fingerprint, or by its make where
+  the game worked the vertices out anew), `strip_job` takes each vertex
+  through that frame's matrix and projection (`rv` and `vv` have three
+  more floats, which go through the near plane's cut and the guard
+  band's with the rest), `gpu_tri` hands them on, and `motion_end` keeps
+  the frame for the next. The rasterizers here do not read the new
+  floats. Off (the default), the frame has none and nothing is looked up.
+- Which draws are the 3D scene (2026-11-30, docs/design.md section 118;
+  `recomp:` markers): a triangle in the scene's lists says whether it
+  came from a model's strips (`dtri.mdl`: `tri_fill` 1, `emit` 0), and
+  `gpu_tri` hands that on as `view_gpu_draw.strip` (draws of the two
+  kinds are not merged). `view_gpu_frame.jitter` is the host's own: the
+  machine leaves it 0. The host shifts the draws with `strip` set by
+  part of a pixel and leaves the 2D layer where it is.
 - `runtime/headless/main.c` (M4): `--sound chip|mailbox`, `--arm-budget N`
   and `--wav FILE`. (M6) It keeps the power-on state for test mode
   (`rt_native_power_on`) and reports the program switches.

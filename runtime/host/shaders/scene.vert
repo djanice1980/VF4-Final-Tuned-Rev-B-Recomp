@@ -37,6 +37,7 @@ layout(std430, set = 0, binding = 1) readonly buffer Lights {
 
 layout(set = 1, binding = 0) uniform VU {
     vec4 screen;        // target width, height (pixels), depth scale (1 / largest z), 0
+    vec4 jit;           // x, y: this frame's shift of the 3D scene, in the target's pixels (section 118); 0 for the 2D layer
 } vu;
 
 layout(location = 0) out vec4 v_col;
@@ -137,7 +138,8 @@ void light(out vec4 col, out vec4 ofs)
 void main()
 {
     float w = a_pos.z > 1e-30 ? 1.0 / a_pos.z : 1.0;
-    vec2 ndc = vec2(a_pos.x / vu.screen.x * 2.0 - 1.0, 1.0 - a_pos.y / vu.screen.y * 2.0);
+    vec2 at = a_pos.xy + vu.jit.xy;
+    vec2 ndc = vec2(at.x / vu.screen.x * 2.0 - 1.0, 1.0 - at.y / vu.screen.y * 2.0);
     gl_Position = vec4(ndc * w, clamp(a_pos.z * vu.screen.z, 0.0, 1.0) * w, w);
     if (a_lit != 0u) {
         light(v_col, v_ofs);

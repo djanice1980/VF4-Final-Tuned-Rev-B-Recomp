@@ -87,6 +87,12 @@
  *                     graphics card (1, as without the option), sends every triangle every frame
  *                     (0), or keeps them and has a fault of the test's own at its 100th traced
  *                     frame, after which the game is to go on as with 0 (2) (section 116)
+ *   --motion N        for tests: the GPU renderer makes motion vectors (1), or makes them and shows
+ *                     them in the picture's place (2: red and green are 128 and 8 steps a pixel
+ *                     since the frame before, blue is full where one was written) (section 117)
+ *                     (3: the depth made beside them, as the picture: section 118)
+ *   --jitter X,Y|seq  for tests: the GPU renderer draws the 3D scene shifted by X, Y pixels of the
+ *                     picture every frame, or by a sequence of places within a pixel (section 118)
  *   --hash-every N    for tests: logs the machine's fingerprint (main RAM and the registers) every N
  *                     vertical blanks, to compare two runs (docs/design.md section 45)
  *   --snapshot-at N FILE  for tests: the whole machine at the end of vertical blank N into FILE
@@ -2373,6 +2379,10 @@ static int draw_first_test = -1;        /* --draw-first */
 static Uint64 link_ns_test;             /* --link-ms: the next buffer no sooner than this after a present */
 static int no_share_test;               /* --no-share: the ray tracing on a device of its own, as before section 114 */
 static int rt_keep_test = -1;           /* --rt-keep: kept meshes off (0), on (1), on with a test's fault (2); without it on */
+static int motion_test;                 /* --motion: motion vectors made (1), made and shown (2) (section 117) */
+static int jitter_test;                 /* --jitter: the 3D scene shifted by a sequence (1) or by jitter_xy (2) (section 118) */
+static float jitter_xy[2];
+static float upscale_test;              /* --upscale R: the picture drawn at R of the shown size, the 2D layer after (section 119) */
 static Uint64 present_end;              /* when the latest present was handed over (0: none yet) */
 static int idle_turn;                   /* section 112: the turn before made no present (the frame limiter) */
 static int ov_shown;                    /* the menu, the bar or a note was on the picture in the latest present */
@@ -4275,6 +4285,14 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--link-ms") && v) link_ns_test = (Uint64)(SDL_atof(argv[++i]) * 1e6);
         else if (!strcmp(a, "--no-share")) no_share_test = 1;
         else if (!strcmp(a, "--rt-keep") && v) rt_keep_test = atoi(argv[++i]);
+        else if (!strcmp(a, "--motion") && v) motion_test = atoi(argv[++i]);
+        else if (!strcmp(a, "--jitter") && v) {
+            const char *s = argv[++i];
+            jitter_test = !strcmp(s, "seq") ? 1 : 2;
+            if (jitter_test == 2 && SDL_sscanf(s, "%f,%f", &jitter_xy[0], &jitter_xy[1]) != 2)
+                jitter_test = 0;
+        }
+        else if (!strcmp(a, "--upscale") && v) upscale_test = (float)SDL_atof(argv[++i]);
         else if (!strcmp(a, "--refresh-first") && v) vsync_test_first(SDL_atof(argv[++i]));
         else if (!strcmp(a, "--pace-ppm") && v)
             frame_ns = (Uint64)((double)FRAME_NS / (1.0 + SDL_atof(argv[++i]) / 1e6));
@@ -4581,6 +4599,9 @@ int main(int argc, char **argv)
     rt_keep_set(rt_keep_test != 0);
     if (rt_keep_test == 2)
         rt_keep_fail_at(100);
+    gpu_render_motion(motion_test);     /* motion vectors (section 117): a test's switch so far */
+    gpu_render_jitter(jitter_test, jitter_xy[0], jitter_xy[1]);     /* section 118: likewise */
+    gpu_render_upscale(upscale_test > 0, upscale_test);             /* section 119: likewise */
 #ifndef _WIN32
     {
         /* One Vulkan device for the picture and the rays (section 114): the pass-through beside the game
@@ -5710,6 +5731,20 @@ int main(int argc, char **argv)
         if (kf)     /* section 116 */
             logf_("ray tracing: %u frames traced with meshes kept on the graphics card: %.1f%% of their triangles were "
                   "kept ones on average; %u strip records kept in all, everything dropped %u times", kf, ks * 100, km, kd);
+        unsigned mf, m1;
+        Uint64 mj, mfound;
+        gpu_render_motion_stats(&mf, &mj, &mfound, &m1);
+        if (mf)     /* section 117 */
+            logf_("motion vectors: %u frames with them; %.1f%% of their strip records were found in the frame before "
+                  "(%.0f a frame); %u frames had no frame before", mf, mj ? 100.0 * (double)mfound / (double)mj : 0.0,
+                  (double)mj / mf, m1);
+        unsigned uf;
+        Uint64 uo, uu;
+        gpu_render_upscale_stats(&uf, &uo, &uu);
+        if (uf)     /* section 119 */
+            logf_("drawn smaller: %u frames drawn at %.0f%% of the shown size; of the 2D layer's triangles in frames with a "
+                  "3D scene, %llu were drawn over it afterwards and %llu with it", uf, 100.0 * (double)upscale_test,
+                  (unsigned long long)uo, (unsigned long long)uu);
     }
     /* the compositor has gone: the window is not closed (gone_close; section 54) */
     if (display_gone()) {

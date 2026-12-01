@@ -11697,3 +11697,333 @@ polygon would show in it as whole areas, not as single steps.
   turns them to the eye.
 - Movement from frame to frame for DLSS: a kept record has its matrix
   of this frame; last frame's is not kept yet.
+
+## 117. Motion vectors (2026-11-30)
+
+**Why.** DLSS and FSR are temporal upscalers: each takes the picture at
+a smaller size, its depth, and for every pixel where that pixel's
+surface was in the frame before, and builds the full picture out of
+several frames. The routes to them are decided (the Vulkan renderer
+reaches under SDL as section 114 does; the DirectX path gets a Direct3D
+12 renderer of its own), and both need the same groundwork first:
+motion vectors, a projection that shifts by part of a pixel each frame,
+a picture drawn smaller than it is shown, and the 2D layer drawn after
+the upscale. This section is the first of the four. Nothing uses the
+vectors yet, and without a test's switch (`--motion 1` or `2`) none are
+made.
+
+**Where a vertex was.** The renderer gets its triangles on the screen
+already: the game's side takes each strip record's vertices through the
+matrix and the projection, cuts at the near plane and hands pixels
+over. So that side also says where each vertex was
+(`runtime/machine/view.c`, `view.h`; `ORIGIN.md`):
+
+- `motion_begin` looks each strip record of a frame to the screen up in
+  the frame before. First by the fingerprint of its vertices' bytes
+  (section 116's `rt_name`): the same bytes mean a model the game moved
+  only by its matrix, which is nearly all of a stage and a fighter's
+  rigid pieces. Where that frame had the same model several times (a
+  row of posts, two fighters of one kind), the one whose first vertex
+  was nearest before the eye. Failing that the game has worked the
+  vertices out anew (a fighter's skin), and the record takes one of the
+  same make (as many vertices in the same format, the same material and
+  texture) that no other record has taken, again the nearest; for those
+  the frame before's vertices are kept (`motion_end`).
+- `strip_job` takes each vertex through that frame's matrix and
+  projection as well. What goes on is not a pixel but three numbers:
+  the pixel times the depth before the eye, and that depth
+  (`view_gpu_frame.mv`). They are linear in the model's space, so the
+  near plane's cut and the guard band's go between two vertices' as
+  they do for a color, and the graphics chip takes them across a
+  triangle with the perspective; a pixel's quotient is where its point
+  was.
+- A record that was not in the frame before, and every polygon of the
+  2D layer, gets its own place of this frame: no motion.
+
+**The pass** (`runtime/host/gpu_render.c`, `motion.vert`, `motion.frag`
+and their twins in DirectX's language). After a frame's lists the solid
+3D scene's triangles are drawn once more into a target of four 16 bit
+floats, with a second vertex buffer of three floats a vertex. The depth
+buffer is read, not drawn into: a pixel takes the triangle whose depth
+it holds (to 3 parts in 100,000), so a pixel that a punch-through
+polygon left open gets the vector of what lies behind. Red and green
+are where the point was less where it is, in the game's pixels; blue is
+1 where a vector was written. The picture's own passes are untouched.
+
+**Checked** (the Linux dev game on a hidden screen, the attract
+sequence with the board's clock fixed, internal resolution 2x, no ray
+tracing; `work/sync-kit/s117.sh`, `mvcheck.py`).
+
+- With the vectors made, the eight pictures looked at are the pictures
+  without, byte for byte.
+- Over 3,330 frames 99.5% of the strip records (491 a frame) were found
+  in the frame before; one frame had none before it.
+- At four moments the frame before was moved by the vectors and laid
+  against the frame itself. Mean difference in steps of 255 a color,
+  moved / not moved: 13.3 / 33.7, 7.7 / 21.5, 6.6 / 26.3, 16.1 / 40.5.
+  The camera turns in all four (the largest vector 9 to 20 of the
+  game's pixels a frame), and at 1:1 the moved picture's floor and
+  fighter stand where the frame's do; what is left is what vectors
+  cannot give: surfaces that came into view, the translucent list, and
+  light that changed.
+- The Windows dev game under Proton, one stage's fight with ray tracing
+  at Medium, the vectors shown as a picture at two moments: through
+  DirectX 12 they are Vulkan's but for 49 and 136 pixels of 1.2
+  million, each by one step (an eighth of a pixel). 99.4% of the strip
+  records were found; the kept scene (section 116) took the
+  fingerprints the look-up had made and kept 94.3% as before.
+
+Not run: Windows itself, the Radeon, the software renderer's speed with
+the larger vertex, a fight played by hand.
+
+**Known, and left.**
+
+- The translucent list (hair, glass, effects) and the 2D layer write no
+  vector: their pixels keep that of the solid surface behind, or none.
+- A frame the renderer passed over (two came before the screen took
+  one) still counts as the frame before: the vectors are then one game
+  frame's, and the picture shown before is two back.
+- A record matched by its make alone can take the wrong one of two
+  alike that lie close (two sleeves); nothing checks that yet.
+- A cut to another camera gives vectors without meaning for one frame;
+  the upscaler will have to be told (the frame says what it was
+  matched against: `mv_from`, `mv_found` of `mv_jobs`).
+- The depth buffer's scale changes from frame to frame (1 over the
+  largest z drawn): an upscaler needs a depth it can compare across
+  frames, which is the next step's.
+- A screen vertex grew by three floats for every path, the software
+  rasterizer's too (it does not read them): 36 bytes a triangle more in
+  the scene's lists.
+
+## 118. A depth to compare across frames, and the shifted scene (2026-11-30)
+
+The second piece of what a temporal upscaler asks of the renderer
+(section 117 was the first): a depth that means the same in every
+frame, and the 3D scene drawn shifted by part of a pixel, a different
+part each frame. Nothing turns either on yet outside tests.
+
+### The depth
+
+The depth buffer's scale is the frame's own (1 over the largest z it
+draws), so two frames' depths cannot be compared. The pass that writes
+the motion vectors (section 117) now writes a second target beside
+them, one float a pixel: z (1 over the distance) times a constant
+(`MO_DEPTH_NEAR`, 0.05), cut to 0..1. 1 is the nearest the game draws,
+0 is where the 3D scene is not. It is written by the same test as the
+vectors (the pixel's depth is the depth buffer's), so it holds what the
+picture shows of the solid 3D scene; the translucent list and the 2D
+layer write none, as with the vectors.
+
+### The shift
+
+`gpu_render_jitter` (0, the default: none). Mode 1 takes a place out of
+16 each frame (Halton, bases 2 and 3, around the pixel's middle); mode
+2, for tests, takes the same shift every frame. The shift is in pixels
+of the picture; the renderer turns it into the game's pixels (over the
+scale) and puts it in the frame (`view_gpu_frame.jitter`).
+
+- The vertex shaders (scene, volume, motion) add it to the position.
+  Only draws of the 3D scene get it: view.c marks each draw
+  (`view_gpu_draw.strip`: a model's strips, in any list), and the
+  renderer pushes zeros for the others, so the 2D layer stays where it
+  is.
+- What turns a pixel back into a point of the scene adds it to the
+  projection's center: the ray tracing (`rt_scene_fill`, so both
+  backends), the ambient occlusion, and the pass that lays the traced
+  light over the picture.
+- The motion vectors are without the shift: where the point was less
+  where it is, both unshifted, which is what the upscalers ask for.
+- The passes into textures (a stage's water) are not shifted.
+
+### Checked
+
+Linux, attract sequence, hidden screen, scale 2, NVIDIA 615.78.08, two
+frames of twelve runs each compared (shift: one pixel of the picture to
+the right, every frame):
+
+- No shift: the pictures are the build before's, byte for byte.
+- Shifted, plain picture: 97.0% and 99.5% of the pixels are the
+  unshifted picture's pixel from one to the left. Of the rest, one
+  cluster is translucent 2D lettering over the scene (the lettering
+  stays, the scene behind it moves: neither picture, as it should be);
+  the others lie scattered along lines of the floor's texture and are 1
+  step off, which I take for rounding after the shift and have not
+  proven.
+- Shifted, vectors shown: all but 195 and 165 pixels are the unshifted
+  vectors moved, those 1 step off.
+- Shifted, ambient occlusion: 88.3% and 98.9% moved exactly; nine in
+  ten of the rest are 1 or 2 steps off, on surfaces the occlusion
+  shades. Shifted, ray tracing High and Medium, to 2 steps: 94.8 to
+  99.0% and 92.7 to 98.4%; the rest in patches of 3 to 8 steps on lit
+  surfaces. Both lay a pattern that belongs to the screen's pixels over
+  the scene, so they cannot move exactly; a light that did not follow
+  the shift by one pixel would not show in this check either, so for
+  those two it says only that nothing breaks.
+- The depth shown: the fighter before the floor, the floor rising
+  toward the eye without a seam.
+- Vectors, the sequence of shifts and ray tracing together: ran to the
+  end, 99.5% of the strip records found in the frame before.
+
+The Windows game under Proton, ray tracing Medium: DirectX's depth
+picture is Vulkan's byte for byte (two frames); the vectors with the
+shift differ in 53 and 151 of 1.2 million pixels by 1 step; the shifted
+picture against the unshifted is 99.26% and 96.05% moved in both.
+
+### Known and left
+
+- The first three tries at this check each lost the external card
+  15 s into the ambient occlusion run (the Thunderbolt link went down,
+  NVIDIA Xid 79), on NVIDIA 620.73.04. On 615.78.08 the same build ran
+  all twelve. It was neither that run nor that driver: section 119's
+  "The lost link" has what it was.
+- Mode 1 without an upscaler makes the picture tremble: it is for the
+  upscaler's step.
+- The shift's sign and size as an upscaler wants them are that step's
+  to settle (`gpu_render_jitter_last` gives the frame's).
+- The picture is still drawn at the size it is shown; a draw size of
+  its own, and the 2D layer drawn after the upscale, come next.
+- Not run: a Radeon, Windows itself, a fight played by hand.
+
+## 119. A draw size of its own, and the 2D layer after (2026-11-30)
+
+The third piece of what an upscaler needs around it (sections 117 and
+118 were the first two): the picture drawn at a size that is not the
+one it is shown at, and the game's 2D layer drawn after the picture has
+been brought to the shown size, so that lettering and bars are as sharp
+as ever over a 3D scene drawn smaller. Off by default; `--upscale R`
+turns it on for tests (R: the drawn width over the shown one).
+
+### What is drawn when
+
+`gpu_render_upscale(on, ratio)`. With it on a frame goes in three
+steps:
+
+1. The scene at the draw size, as ever (lists, shadows, ambient
+   occlusion or traced light, the vectors and the depth), but without
+   the 2D triangles that lie over the 3D.
+2. That picture onto a target of the shown size. Here it is a plain
+   one (`upscale.frag`: each pixel between the smaller picture's four
+   texels); this pass is the place DLSS or FSR goes.
+3. The 2D triangles left out, onto that target at the shown size, in
+   the lists' order, with a depth buffer of their own.
+
+The scale the shaders take (the target's pixels a pixel of the game's)
+is the draw size's in step 1 and the shown size's in step 3; nothing in
+them needed a whole number. The shift (section 118) is now in pixels of
+the picture as drawn, and with this on everything of step 1 is shifted,
+the 2D that stays there too: the upscaler takes the shift out of all it
+is given.
+
+### Which 2D is over the 3D
+
+Not all of it: a backdrop behind the fighters is 2D, and so is a spark
+that an arm can hide. Those must stay in step 1, where the depth buffer
+sorts them. So `over_sort` asks of every 2D triangle whether it is
+nearer than everything of the 3D scene where it lies.
+
+The first rule tried was by the whole frame (nearer than the nearest
+point of the 3D scene) and it was measured before anything was built on
+it: through the demo scenes it held for every 2D draw, and on the
+ranking screen it failed for the lettering, because a piece of the 3D
+backdrop cut off at the near plane is nearer than any lettering,
+elsewhere on the screen.
+
+The rule taken is by place. The picture is cut into cells of 8 of the
+game's pixels. Each 3D triangle puts into the cells its corners span
+the nearest it comes there (1 over the distance is a plane over the
+picture, so it is worked out at the cell from the triangle's slope, and
+held between its corners' values). A 2D triangle is over when its
+farthest corner is no farther than that in every cell its corners span.
+A draw whose triangles fall on both sides is drawn in runs, part in
+step 1 and part in step 3.
+
+### Checked
+
+Linux, attract sequence to vertical blank 8700 on a hidden screen,
+scale 2, four frames compared (two demo scenes, two of the ranking
+screen):
+
+- On at ratio 1 against off: the same picture byte for byte, plain and
+  with ambient occlusion and with ray tracing Medium. So the three
+  steps put together what one pass drew.
+- Every 2D triangle in a frame with a 3D scene went to step 3 (695,997
+  of them, none left in step 1), the ranking screen's included.
+- Ratio 0.5: at 1:1 the lettering is as sharp as at full size and the
+  3D behind it softer, as a plain upscale leaves it.
+- Ratio 0.5 with the vectors, the sequence of shifts and ray tracing
+  together: ran to the end, 99.7% of the strip records found.
+
+The Windows game under Proton, ray tracing Medium, Vulkan and DirectX:
+on at ratio 1 is the plain picture byte for byte in both; DirectX
+against Vulkan differs in 48 and 576 of 1.2 million pixels by at most
+2 steps, as without; ratio 0.5 with the vectors ran in both.
+
+Which graphics chip: both. The first round's plain picture and both
+ratios without ray tracing ran on the NVIDIA card; then the external
+card fell off its link and the rest of that round (ambient occlusion,
+ray tracing, all of Proton's) was the Radeon 8060S's, which is where
+the numbers above come from. Pictures of the two chips differ by a
+step or two in a tenth of the pixels with ambient occlusion or traced
+light, which looked like a fault of this section's until the logs said
+which chip drew.
+
+The whole round again on the NVIDIA card (2026-12-01, driver
+620.73.04, the hidden compositor kept off that card, see below):
+
+- Linux, on at ratio 1 against off: byte for byte on four frames, with
+  ray tracing Medium and with ambient occlusion. 695,997 2D triangles
+  to step 3, none left.
+- Linux, ratio 0.5 with the vectors, the shifts and ray tracing: ran
+  to the end, 99.7% of the strip records found.
+- Proton, Vulkan and DirectX: on at ratio 1 is the plain picture byte
+  for byte in both. DirectX against Vulkan differs in 1,485 and 4,014
+  of 1.2 million pixels by at most 4 steps, the same with this on and
+  off (more than on the Radeon; not this section's). Ratio 0.5 with
+  the vectors ran in both, 99.4% and 99.6% found.
+- The plain pictures against section 118's from the same card on
+  driver 615.78.08: 0 to 5 pixels differ by 1 step. Taken for the
+  driver; not looked into.
+
+### The lost link (2026-11-30 and 12-01)
+
+Through these checks the external card kept falling off its
+Thunderbolt link (the kernel: "Link Down", then NVIDIA Xid 79), and a
+day went into looking for the cause in the game: its version (0.5.23
+to 0.5.30, one commit, pieces of it), ambient occlusion, the test's
+screen captures, one scene's camera cut. Each looked right for a boot
+or two and failed a control. None of them separates a run that loses
+the link from one that does not.
+
+What does: the hidden screen's compositor being on that card. Both
+kinds took it by themselves when it was attached (gamescope's log
+names it; `kwin_wayland --virtual` stood in the card's process list
+beside the game). All the losses on record came within 221 s of such a
+compositor's start; with the hidden KWin kept off the card, 30
+sessions of 8 runs each drew on it with no loss, and the same 30 with
+KWin left its choice lost the link in the 19th. (Those two halves
+alone could be luck about one time in five; it is the whole record
+that carries it.) That KWin cannot draw on this card across the
+Thunderbolt link was known since September and not looked up.
+
+The test kit's hidden screens (`work/sync-kit`, not in the repository)
+now keep their compositor on the internal chip and stop a session in
+which one is on the external card all the same. For gamescope its own
+option to prefer a device was not enough: it then composed on the
+Radeon and still held a context on the other card.
+
+### Known and left
+
+- No frame checked has a fight's life bars: the attract sequence to
+  8700 has demo scenes and the ranking screen.
+- A fade or flash the game draws as 2D over everything is taken for
+  step 3 when it is nearer than the 3D; one drawn farther than some 3D
+  would stay in step 1 and leave the bars unfaded. Not seen, not looked
+  for.
+- A 2D triangle can change sides from frame to frame (a spark passing
+  an arm): sharp one frame, upscaled the next.
+- The vectors and the depth are the draw size's, as upscalers take
+  them. The traced water's passes into textures keep their own size.
+- The draw size's height is rounded on its own; a ratio that does not
+  give whole pixels both ways is off by under a pixel at the lower
+  edge.
+- Windows itself, and a fight played by hand, were not run.

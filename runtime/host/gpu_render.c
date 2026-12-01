@@ -98,6 +98,8 @@ typedef struct packet {
     size_t rt_v_cap;
     view_rt_xf *rt_x;
     size_t rt_x_cap;
+    float *mv;          /* motion vectors (section 117): where each vertex was, three floats each */
+    size_t mv_cap;
     Uint64 pts;         /* when it is to be shown, by the game's clock (0: as it comes) */
     size_t up_end;      /* the texel uploads up to here are this frame's and those before it */
     struct held *pass;  /* the passes into textures made for it (section 78), in their order: VIEW_GPU_TARGETS */
@@ -193,6 +195,8 @@ static int hold(held *h, const view_gpu_frame *f)
     h->f.rt_verts = NULL;
     h->f.rt_xf = NULL;
     h->f.nrt_tris = h->f.nrt_strips = h->f.nrt_verts = h->f.nrt_xf = 0;
+    h->f.mv = NULL;
+    h->f.nmv = 0;
     h->f.dirty = NULL;
     h->f.ndirty = 0;
     h->f.arena = NULL;
@@ -250,6 +254,7 @@ void gpu_render_submit_at(const view_gpu_frame *f, Uint64 pts)
         GROW(p->vol, p->vol_cap, (size_t)f->nvol_xyz * 3) || GROW(p->vols, p->vols_cap, f->nvols) ||
         GROW(p->lit, p->lit_cap, (size_t)f->nlit + 1) || GROW(p->lights, p->lights_cap, (size_t)f->nlights + 1) ||
         GROW(p->rt_s, p->rt_s_cap, (size_t)f->nrt_strips + 1) || GROW(p->rt_t, p->rt_t_cap, (size_t)f->nrt_tris + 1) ||
+        GROW(p->mv, p->mv_cap, (size_t)f->nmv * 3 + 1) ||
         (!f->rt_tris && (GROW(p->rt_j, p->rt_j_cap, (size_t)f->nrt_strips + 1) ||
                          GROW(p->rt_v, p->rt_v_cap, (size_t)f->nrt_verts + 1) || GROW(p->rt_x, p->rt_x_cap, (size_t)f->nrt_xf + 1)))) {
         SDL_UnlockMutex(lock);
@@ -289,6 +294,13 @@ void gpu_render_submit_at(const view_gpu_frame *f, Uint64 pts)
         p->f.nrt_tris = p->f.nrt_strips = p->f.nrt_verts = p->f.nrt_xf = 0;
     }
     p->f.rt_strips = p->rt_s;
+    if (f->mv && f->nmv == f->nv) {     /* section 117 */
+        SDL_memcpy(p->mv, f->mv, (size_t)f->nmv * 3 * sizeof(float));
+        p->f.mv = p->mv;
+    } else {
+        p->f.mv = NULL;
+        p->f.nmv = 0;
+    }
     p->f.lit = p->lit;
     p->f.lights = p->lights;
     p->f.v = p->v;
@@ -411,6 +423,152 @@ static SDL_GPUSampler *smp_texel;
 #define AO_RADIUS 0.45f         /* in the scene's units: a fighter is about 1.7 tall */
 #define AO_STRENGTH 1.0f
 
+/* Motion vectors (section 117): asked for (0 off, 1 on, 2 on and the picture handed on is theirs, for a
+ * test); what this device can do; the target as it was last made (0 none, 1 the numbers, 2 a test's
+ * picture). After a frame's lists the solid 3D scene is drawn once more, into t_motion: each pixel
+ * whose depth is the triangle's gets how far its point has come since the frame before, in the game's
+ * pixels (red and green; blue 1 where one was written) */
+static int mo_want, mo_can, t_mo_made;
+static SDL_GPUShader *sh_mo_v, *sh_mo_f;
+static SDL_GPUGraphicsPipeline *pl_motion[2];   /* into the numbers' format; into the picture's */
+static SDL_GPUBuffer *b_mv;
+static Uint32 b_mv_size;
+static SDL_GPUTexture *t_motion;
+/* Section 118. The motion vectors' pass has a second target, t_mdepth: each pixel's depth by a scale
+ * that is the same every frame (MO_DEPTH_NEAR over its distance before the eye: 1 at the nearest the
+ * game draws, 0 where nothing of the 3D scene is), for an upscaler to lay against the frame before's.
+ * And the jitter: how far the 3D scene is shifted on the target this frame, in the target's pixels
+ * (jit_mode 0 none, 1 a sequence of JIT_PHASES places within a pixel, 2 jit_fixed every frame, for a
+ * test); jit_last: the frame last drawn's */
+static SDL_GPUTexture *t_mdepth;
+#define MO_DEPTH_FORMAT SDL_GPU_TEXTUREFORMAT_R32_FLOAT
+#define MO_DEPTH_NEAR 0.05f
+#define JIT_PHASES 16
+static int jit_mode;
+static float jit_fixed[2], jit_last[2];
+static unsigned jit_n;
+static unsigned stat_mo_frames, stat_mo_first;  /* frames with vectors; those of them with no frame before */
+static Uint64 stat_mo_jobs, stat_mo_found;      /* their strip records; those found in the frame before */
+#define MO_FORMAT SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+#define MO_SHOW_STEPS 8.0f      /* a test's picture: steps of 255 a pixel of motion, 128 none */
+
+/* Section 119. The picture drawn at a size of its own and brought to the size it is shown at, with the
+ * 2D layer drawn after that, at the shown size: what an upscaler needs around it. up_want: asked for
+ * (gpu_render_upscale); up_ratio: the drawn picture's width over the shown one's. Here the bringing up
+ * is a plain one (upscale.frag: each pixel between the smaller picture's four texels), which is where
+ * an upscaler's work goes.
+ *
+ * Which triangles are the 2D layer over the 3D scene (over_tri: a byte a triangle, by its first vertex
+ * over 3): not a model's strips, and nearer than everything of the 3D scene where they lie. "Where
+ * they lie" is by cells of OVER_CELL of the game's pixels: near3 holds the nearest the 3D scene comes
+ * in each (a 3D triangle's plane at the cell, no nearer than its nearest corner; all the cells its
+ * corners span), and a 2D triangle is over when its farthest corner is no farther than that in every
+ * cell its corners span. The game's own order by depth is kept that way: 2D that lies behind or among
+ * the 3D (a backdrop, a spark behind a fighter) stays the scene's and is drawn with it. The frame as
+ * a whole would not do: in a fight a piece of the floor cut off at the near plane is nearer than the
+ * life bars, elsewhere on the screen. over_n: a draw's triangles that are over */
+#define OVER_CELL 8
+static int up_want, up_can;
+static float up_ratio = 1.0f;
+static SDL_GPUShader *sh_up_f;
+static SDL_GPUGraphicsPipeline *pl_up;
+static SDL_GPUSampler *smp_linear;
+static SDL_GPUTexture *t_out, *t_ods;           /* the shown size's picture, and a depth buffer for the 2D layer */
+static Uint32 t_ow, t_oh, fin_w, fin_h;         /* their size; the size of the picture last handed on */
+static Uint8 *over_tri;
+static Uint32 *over_n;
+static float *near3;
+static size_t over_tri_cap, over_n_cap, near3_cap;
+static unsigned stat_up_frames;                 /* frames drawn this way */
+static Uint64 stat_over, stat_under;            /* over those with a 3D scene: 2D triangles over it; the others */
+
+static void over_sort(const view_gpu_frame *f)
+{
+    int gw = ((int)f->w + OVER_CELL - 1) / OVER_CELL, gh = ((int)f->h + OVER_CELL - 1) / OVER_CELL;
+    size_t cells = (size_t)gw * (size_t)gh;
+    if (gw < 1 || gh < 1 || GROW(over_tri, over_tri_cap, (size_t)f->nv / 3 + 1) || GROW(over_n, over_n_cap, (size_t)f->ndraws + 1) ||
+        GROW(near3, near3_cap, cells))
+        return;
+    SDL_memset(over_tri, 0, (size_t)f->nv / 3 + 1);
+    SDL_memset(near3, 0, cells * sizeof *near3);
+    const float inv = 1.0f / (float)OVER_CELL, half = 0.5f * (float)OVER_CELL + 1.0f;   /* (a pixel more: the shift) */
+    int have3 = 0;
+    for (int kind = 1; kind >= 0; kind--)       /* the 3D scene's triangles first, then the 2D against them */
+        for (Uint32 i = 0; i < f->ndraws; i++) {
+            const view_gpu_draw *d = &f->draws[i];
+            if ((d->strip != 0) != kind)
+                continue;
+            if (!kind)
+                over_n[i] = 0;
+            for (Uint32 k = d->first; k + 2 < d->first + d->count && k + 2 < f->nv; k += 3) {
+                const view_gpu_vertex *v = &f->v[k];
+                float x0 = v[0].x, x1 = x0, y0 = v[0].y, y1 = y0, zn = v[0].z, zf = zn;
+                for (int c = 1; c < 3; c++) {
+                    x0 = SDL_min(x0, v[c].x);
+                    x1 = SDL_max(x1, v[c].x);
+                    y0 = SDL_min(y0, v[c].y);
+                    y1 = SDL_max(y1, v[c].y);
+                    zn = SDL_max(zn, v[c].z);
+                    zf = SDL_min(zf, v[c].z);
+                }
+                /* (corners that are not numbers: no comparison with them holds, and the triangle is left out) */
+                if (!(x1 - x0 >= 0 && y1 - y0 >= 0 && zn - zf >= 0 && x1 - x0 < 1e9f && y1 - y0 < 1e9f))
+                    continue;
+                if (x1 < -1 || y1 < -1 || x0 > (float)f->w + 1 || y0 > (float)f->h + 1) {
+                    if (!kind) {                /* off the picture: nothing of it is seen, and it can go with either */
+                        over_tri[k / 3] = 1;
+                        over_n[i]++;
+                    }
+                    continue;
+                }
+                int cx0 = (int)SDL_floorf((SDL_max(x0, 0.0f) - 1.0f) * inv), cx1 = (int)SDL_floorf((SDL_min(x1, (float)f->w) + 1.0f) * inv);
+                int cy0 = (int)SDL_floorf((SDL_max(y0, 0.0f) - 1.0f) * inv), cy1 = (int)SDL_floorf((SDL_min(y1, (float)f->h) + 1.0f) * inv);
+                cx0 = SDL_clamp(cx0, 0, gw - 1);
+                cx1 = SDL_clamp(cx1, 0, gw - 1);
+                cy0 = SDL_clamp(cy0, 0, gh - 1);
+                cy1 = SDL_clamp(cy1, 0, gh - 1);
+                if (kind) {
+                    have3 = 1;
+                    /* z is a plane over the picture (1 over the distance is): its slope from the corners */
+                    float ax = v[1].x - v[0].x, ay = v[1].y - v[0].y, bx = v[2].x - v[0].x, by = v[2].y - v[0].y;
+                    float det = ax * by - bx * ay, ga = 0, gb = 0;
+                    int plane = det > 1e-6f || det < -1e-6f;
+                    if (plane) {
+                        ga = ((v[1].z - v[0].z) * by - (v[2].z - v[0].z) * ay) / det;
+                        gb = ((v[2].z - v[0].z) * ax - (v[1].z - v[0].z) * bx) / det;
+                    }
+                    float reach = (SDL_fabsf(ga) + SDL_fabsf(gb)) * half;
+                    for (int cy = cy0; cy <= cy1; cy++)
+                        for (int cx = cx0; cx <= cx1; cx++) {
+                            float z = zn;
+                            if (plane) {
+                                z = v[0].z + ga * (((float)cx + 0.5f) * (float)OVER_CELL - v[0].x) +
+                                    gb * (((float)cy + 0.5f) * (float)OVER_CELL - v[0].y) + reach;
+                                z = z > zn ? zn : z < zf ? zf : z;
+                            }
+                            float *n = &near3[(size_t)cy * (size_t)gw + (size_t)cx];
+                            if (z > *n)
+                                *n = z;
+                        }
+                } else {
+                    int over = 1;
+                    for (int cy = cy0; over && cy <= cy1; cy++)
+                        for (int cx = cx0; cx <= cx1; cx++)
+                            if (!(zf >= near3[(size_t)cy * (size_t)gw + (size_t)cx])) {
+                                over = 0;
+                                break;
+                            }
+                    over_tri[k / 3] = (Uint8)over;
+                    over_n[i] += (Uint32)over;
+                    if (have3) {
+                        stat_over += (Uint64)over;
+                        stat_under += (Uint64)!over;
+                    }
+                }
+            }
+        }
+}
+
 static int shader_dxil;         /* the device takes no SPIR-V: Direct3D 12, and the shaders go to it as DXIL */
 
 static SDL_GPUShader *shader(const unsigned char *spv, size_t spv_n, const unsigned char *dxil, size_t dxil_n,
@@ -466,6 +624,8 @@ typedef struct pipe_desc {
     Uint8 st_cmask, st_wmask;
     int occlusion_target;       /* one channel of 8 bits and no depth: the occlusion's own targets */
     int no_depth;               /* the picture's format and no depth: a pass that reads the depth buffer */
+    int motion_input;           /* section 117: a vertex's place from the scene's buffer, where it was from a second */
+    int motion_target;          /* the target is the motion vectors' own format */
 } pipe_desc;
 
 static SDL_GPUGraphicsPipeline *pipeline(const pipe_desc *p)
@@ -474,11 +634,25 @@ static SDL_GPUGraphicsPipeline *pipeline(const pipe_desc *p)
     SDL_zero(ci);
     ci.vertex_shader = p->vs;
     ci.fragment_shader = p->fs;
-    SDL_GPUVertexBufferDescription vb;
+    SDL_GPUVertexBufferDescription vb, vb2[2];
     SDL_zero(vb);
     SDL_GPUVertexAttribute va[8];
     SDL_zero(va);
-    if (p->scene_input) {
+    if (p->motion_input) {
+        SDL_zeroa(vb2);
+        vb2[0].slot = 0;
+        vb2[0].pitch = sizeof(view_gpu_vertex);
+        vb2[0].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+        vb2[1].slot = 1;
+        vb2[1].pitch = 3 * sizeof(float);
+        vb2[1].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+        va[0] = (SDL_GPUVertexAttribute){ 0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0 };
+        va[1] = (SDL_GPUVertexAttribute){ 1, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0 };
+        ci.vertex_input_state.vertex_buffer_descriptions = vb2;
+        ci.vertex_input_state.num_vertex_buffers = 2;
+        ci.vertex_input_state.vertex_attributes = va;
+        ci.vertex_input_state.num_vertex_attributes = 2;
+    } else if (p->scene_input) {
         vb.pitch = sizeof(view_gpu_vertex);
         va[0] = (SDL_GPUVertexAttribute){ 0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0 };
         va[1] = (SDL_GPUVertexAttribute){ 1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 12 };
@@ -517,7 +691,7 @@ static SDL_GPUGraphicsPipeline *pipeline(const pipe_desc *p)
     }
     SDL_GPUColorTargetDescription ct;
     SDL_zero(ct);
-    ct.format = p->occlusion_target ? SDL_GPU_TEXTUREFORMAT_R8_UNORM : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    ct.format = p->occlusion_target ? SDL_GPU_TEXTUREFORMAT_R8_UNORM : p->motion_target ? MO_FORMAT : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     if (p->blend) {
         ct.blend_state.enable_blend = true;
         ct.blend_state.src_color_blendfactor = ct.blend_state.src_alpha_blendfactor = p->src;
@@ -528,8 +702,16 @@ static SDL_GPUGraphicsPipeline *pipeline(const pipe_desc *p)
         ct.blend_state.enable_color_write_mask = true;
         ct.blend_state.color_write_mask = 0;
     }
+    SDL_GPUColorTargetDescription ct2[2];
     ci.target_info.color_target_descriptions = &ct;
     ci.target_info.num_color_targets = 1;
+    if (p->motion_target) {             /* section 118: the vectors, and the depth beside them */
+        SDL_zeroa(ct2);
+        ct2[0] = ct;
+        ct2[1].format = MO_DEPTH_FORMAT;
+        ci.target_info.color_target_descriptions = ct2;
+        ci.target_info.num_color_targets = 2;
+    }
     if (!p->occlusion_target && !p->no_depth) {
         ci.target_info.depth_stencil_format = ds_format;
         ci.target_info.has_depth_stencil_target = true;
@@ -747,6 +929,50 @@ int gpu_render_init(SDL_GPUDevice *dev, int scale_)
             pl_rt_fill = pipeline(&p);
         }
     }
+    /* motion vectors (section 117): the depth buffer read, and a target of floats */
+    mo_can = ds_sampled && SDL_GPUTextureSupportsFormat(gpu, MO_FORMAT, SDL_GPU_TEXTURETYPE_2D,
+                                                        SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER) &&
+             SDL_GPUTextureSupportsFormat(gpu, MO_DEPTH_FORMAT, SDL_GPU_TEXTURETYPE_2D,
+                                          SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    if (mo_can) {
+        sh_mo_v = shader(SH(motion_vert), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 0);
+        sh_mo_f = shader(SH(motion_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1, 1);
+        if (sh_mo_v && sh_mo_f) {
+            SDL_zero(p);
+            p.vs = sh_mo_v;
+            p.fs = sh_mo_f;
+            p.motion_input = 1;
+            p.no_depth = 1;
+            p.motion_target = 1;
+            pl_motion[0] = pipeline(&p);
+            p.motion_target = 0;
+            pl_motion[1] = pipeline(&p);
+        }
+        if (!pl_motion[0] || !pl_motion[1]) {
+            SDL_Log("gpu_render: no motion vectors on this device: %s", SDL_GetError());
+            mo_can = 0;
+        }
+    }
+    /* section 119: the picture brought to the shown size (a sampler between the texels, a pass with no depth) */
+    {
+        SDL_GPUSamplerCreateInfo li;
+        SDL_zero(li);
+        li.min_filter = li.mag_filter = SDL_GPU_FILTER_LINEAR;
+        li.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        li.address_mode_u = li.address_mode_v = li.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        smp_linear = SDL_CreateGPUSampler(gpu, &li);
+        sh_up_f = shader(SH(upscale_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1, 1);
+        if (sh_up_f && smp_linear) {
+            SDL_zero(p);
+            p.vs = sh_rect_v;
+            p.fs = sh_up_f;
+            p.no_depth = 1;
+            pl_up = pipeline(&p);
+        }
+        up_can = pl_up != NULL;
+        if (!up_can)
+            SDL_Log("gpu_render: no picture drawn smaller than shown on this device: %s", SDL_GetError());
+    }
     SDL_GPUBufferCreateInfo bi;
     SDL_zero(bi);
     bi.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
@@ -791,11 +1017,57 @@ static int buffer_room(SDL_GPUBuffer **b, Uint32 *size, Uint32 need, SDL_GPUBuff
 /* ao: the depth buffer is one a shader can read, and the occlusion's two targets are there. rt: 0,
  * or the traced picture's divisor: the second color target and the traced pictures' textures
  * (w / rt x h / rt, rounded up) are there, and past 1 the depth buffer is one a shader can read */
-static int targets(Uint32 w, Uint32 h, int ao, int rt)
+/* section 119: the shown size's picture and the 2D layer's depth buffer. 0, or -1 */
+static int out_targets(Uint32 w, Uint32 h)
 {
-    if (t_color && w == t_w && h == t_h && ao == t_ao_made && rt == t_rt_made && !t_remake && (!rt || t_shared_made == rt_on_share))
+    if (t_out && t_ods && w == t_ow && h == t_oh)
+        return 0;
+    if (t_out)
+        SDL_ReleaseGPUTexture(gpu, t_out);
+    if (t_ods)
+        SDL_ReleaseGPUTexture(gpu, t_ods);
+    SDL_GPUTextureCreateInfo ti;
+    SDL_zero(ti);
+    ti.type = SDL_GPU_TEXTURETYPE_2D;
+    ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    ti.width = w;
+    ti.height = h;
+    ti.layer_count_or_depth = 1;
+    ti.num_levels = 1;
+    t_out = SDL_CreateGPUTexture(gpu, &ti);
+    ti.format = ds_format;
+    ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    t_ods = SDL_CreateGPUTexture(gpu, &ti);
+    t_ow = w;
+    t_oh = h;
+    return t_out && t_ods ? 0 : -1;
+}
+
+void gpu_render_upscale(int on, float ratio)
+{
+    up_want = on != 0;
+    up_ratio = ratio < 0.25f ? 0.25f : ratio > 1.0f ? 1.0f : ratio;
+}
+
+void gpu_render_upscale_stats(unsigned *frames, Uint64 *over, Uint64 *under)
+{
+    *frames = stat_up_frames;
+    *over = stat_over;
+    *under = stat_under;
+}
+
+static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo)
+{
+    if (t_color && w == t_w && h == t_h && ao == t_ao_made && rt == t_rt_made && mo == t_mo_made && !t_remake &&
+        (!rt || t_shared_made == rt_on_share))
         return 0;
     t_remake = 0;
+    if (t_motion)
+        SDL_ReleaseGPUTexture(gpu, t_motion);
+    if (t_mdepth)
+        SDL_ReleaseGPUTexture(gpu, t_mdepth);
+    t_motion = t_mdepth = NULL;
     t_slot[0] = t_slot[1] = t_slot[2] = -1;     /* (the old textures' slots empty when SDL destroys their images) */
     SDL_GPUTexture **more[] = { &t_color2, &t_light, &t_refl, &t_reach };
     for (int i = 0; i < 4; i++) {
@@ -824,8 +1096,17 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt)
     ti.num_levels = 1;
     t_color = SDL_CreateGPUTexture(gpu, &ti);
     ti.format = ds_format;
-    ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | (ao || rt > 1 ? SDL_GPU_TEXTUREUSAGE_SAMPLER : 0);
+    ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | (ao || rt > 1 || mo ? SDL_GPU_TEXTUREUSAGE_SAMPLER : 0);
     t_ds = SDL_CreateGPUTexture(gpu, &ti);
+    if (mo) {           /* section 117: the vectors as numbers, or as a picture for a test */
+        ti.format = mo >= 2 ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM : MO_FORMAT;
+        ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        t_motion = SDL_CreateGPUTexture(gpu, &ti);
+        if (mo == 1) {
+            ti.format = MO_DEPTH_FORMAT;
+            t_mdepth = SDL_CreateGPUTexture(gpu, &ti);
+        }
+    }
     if (ao) {
         ti.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
         ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
@@ -854,8 +1135,9 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt)
     t_h = h;
     t_ao_made = ao;
     t_rt_made = rt;
-    return t_color && t_ds && (!ao || (t_ao && t_ao_smooth)) && (!rt || (t_color2 && t_light && t_refl)) && (rt <= 1 || t_reach)
-               ? 0 : -1;
+    t_mo_made = mo;
+    return t_color && t_ds && (!ao || (t_ao && t_ao_smooth)) && (!rt || (t_color2 && t_light && t_refl)) && (rt <= 1 || t_reach) &&
+           (!mo || t_motion) && (mo != 1 || t_mdepth) ? 0 : -1;
 }
 
 void gpu_render_raytracing(const rt_backend *backend, int quality)
@@ -958,6 +1240,35 @@ void gpu_render_occlusion(int on)
     ao_want = on;
 }
 
+/* gpu_render.h (section 117) */
+void gpu_render_motion(int mode)
+{
+    mo_want = mode < 0 ? 0 : mode > 3 ? 3 : mode;
+    view_host_motion(mo_want != 0);
+}
+
+/* gpu_render.h (section 118) */
+void gpu_render_jitter(int mode, float x, float y)
+{
+    jit_fixed[0] = x;
+    jit_fixed[1] = y;
+    jit_mode = mode < 0 ? 0 : mode > 2 ? 2 : mode;
+}
+
+void gpu_render_jitter_last(float *x, float *y)
+{
+    *x = jit_last[0];
+    *y = jit_last[1];
+}
+
+void gpu_render_motion_stats(unsigned *frames, Uint64 *jobs, Uint64 *found, unsigned *first)
+{
+    *frames = stat_mo_frames;
+    *jobs = stat_mo_jobs;
+    *found = stat_mo_found;
+    *first = stat_mo_first;
+}
+
 typedef struct { float rect[4], screen[4]; } rect_u;
 
 static void rect(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *rp, float x0, float y0, float x1, float y1,
@@ -1007,8 +1318,14 @@ static void scene_background(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *rp, c
 
 /* 2. the opaque and punch-through lists (phase 0), or 4. the translucent list (phase 1) */
 static void scene_lists(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *rp, const view_gpu_frame *f, int phase,
-                        const scene_bufs *b, scene_fu *fu, const float vu[4])
+                        const scene_bufs *b, scene_fu *fu, const float vu[8], int part)
 {
+    /* (section 118: vu's second four are the 3D scene's shift, which a draw of the 2D layer does not take)
+     * Section 119, part: 0 every draw; 1 the scene of a picture brought up afterwards: all but the 2D
+     * triangles over the 3D (over_sort), and all of it shifted, the 2D that stays too (the upscaler takes
+     * the shift out of everything it is given); 2 those 2D triangles alone, not shifted */
+    float flat[8] = { vu[0], vu[1], vu[2], vu[3], 0, 0, 0, 0 };
+    int jit_pushed = -1;
     SDL_GPUBuffer *storage[2] = { b->state, b_tex };
     SDL_GPUBuffer *vstorage[2] = { b->lit, b->lights };     /* the vertex shader's: lighting on the GPU */
     SDL_GPUBufferBinding vbind = { b->vert, 0 };
@@ -1017,6 +1334,9 @@ static void scene_lists(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *rp, const 
     for (Uint32 i = 0; i < f->ndraws; i++) {
         const view_gpu_draw *d = &f->draws[i];
         if ((d->list == 2) != phase)
+            continue;
+        Uint32 tris = d->count / 3, mine = part == 0 || d->strip ? (part == 2 ? 0 : tris) : part == 2 ? over_n[i] : tris - over_n[i];
+        if (!mine)
             continue;
         SDL_GPUGraphicsPipeline *pl = scene_pipeline(d);
         if (!pl)
@@ -1027,8 +1347,13 @@ static void scene_lists(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *rp, const 
             SDL_BindGPUFragmentSamplers(rp, 0, b->pass, VIEW_GPU_TARGETS);
             SDL_BindGPUFragmentStorageBuffers(rp, 0, storage, 2);
             SDL_BindGPUVertexStorageBuffers(rp, 0, vstorage, 2);
-            SDL_PushGPUVertexUniformData(cmd, 0, vu, 4 * sizeof(float));
             bound = pl;
+            jit_pushed = -1;
+        }
+        int shifted = part == 1 || (part == 0 && d->strip != 0);
+        if (shifted != jit_pushed) {
+            jit_pushed = shifted;
+            SDL_PushGPUVertexUniformData(cmd, 0, jit_pushed ? vu : flat, 8 * sizeof(float));
         }
         if ((int)d->list != list_pushed) {
             fu->p0[3] = (float)d->list;
@@ -1037,13 +1362,29 @@ static void scene_lists(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *rp, const 
         }
         if (d->list != 2)
             SDL_SetGPUStencilReference(rp, (Uint8)((d->shadow ? 1 : 0) | (d->solid ? 8 : 0)));
-        SDL_DrawGPUPrimitives(rp, d->count, 1, d->first, 0);
+        if (mine == tris) {
+            SDL_DrawGPUPrimitives(rp, d->count, 1, d->first, 0);
+            continue;
+        }
+        /* some of the draw's triangles: each run of them, in their order */
+        const Uint8 *o = over_tri + d->first / 3, want = part == 2;
+        for (Uint32 t = 0; t < tris;) {
+            if (o[t] != want) {
+                t++;
+                continue;
+            }
+            Uint32 e = t + 1;
+            while (e < tris && o[e] == want)
+                e++;
+            SDL_DrawGPUPrimitives(rp, (e - t) * 3, 1, d->first + t * 3, 0);
+            t = e;
+        }
     }
 }
 
 /* 3. the opaque list's volumes, then the shadow */
 static void scene_shadows(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *rp, const view_gpu_frame *f, const scene_bufs *b,
-                          const float vu[4])
+                          const float vu[8])
 {
     SDL_GPUBufferBinding volbind = { b->vol, 0 };
     float zero[4] = { 0, 0, 0, 0 };
@@ -1053,7 +1394,7 @@ static void scene_shadows(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *rp, cons
             continue;
         SDL_BindGPUGraphicsPipeline(rp, pl_vol);
         SDL_BindGPUVertexBuffers(rp, 0, &volbind, 1);
-        SDL_PushGPUVertexUniformData(cmd, 0, vu, 4 * sizeof(float));
+        SDL_PushGPUVertexUniformData(cmd, 0, vu, 8 * sizeof(float));
         SDL_PushGPUFragmentUniformData(cmd, 0, zero, sizeof zero);
         SDL_DrawGPUPrimitives(rp, v->count, 1, v->first, 0);
         SDL_BindGPUGraphicsPipeline(rp, pl_resolve);
@@ -1333,16 +1674,16 @@ static unsigned draw_pass(SDL_GPUCommandBuffer *cmd, const held *h, unsigned dra
     dt.clear_stencil = 0;
     SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
     float zs = f->zmax > 0 ? 1.0f / (f->zmax * 1.0001f) : 1.0f;
-    float vu[4] = { (float)f->w, (float)f->h, zs, 0 };
+    float vu[8] = { (float)f->w, (float)f->h, zs, 0, 0, 0, 0, 0 };
     scene_bufs b = { bp_vert, bp_state, bp_vol, bp_lit, bp_lights, { { NULL, NULL } }, 1.0f };
     scene_pass_pictures(&b, k, 0);
     scene_fu fu;
     scene_fu_set(&fu, f, 1.0f);
     scene_background(cmd, rp, f, 1.0f);
-    scene_lists(cmd, rp, f, 0, &b, &fu, vu);
+    scene_lists(cmd, rp, f, 0, &b, &fu, vu, 0);
     if (f->nvols && f->shadow_scale < 256)
         scene_shadows(cmd, rp, f, &b, vu);
-    scene_lists(cmd, rp, f, 1, &b, &fu, vu);
+    scene_lists(cmd, rp, f, 1, &b, &fu, vu, 0);
     SDL_EndGPURenderPass(rp);
     stat_passes++;
     t_pass_new[k] = 0;
@@ -1394,7 +1735,10 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
     Uint32 vb = f->nv * (Uint32)sizeof(view_gpu_vertex), sb = f->nst * (Uint32)sizeof(view_gpu_state);
     Uint32 volb = f->nvol_xyz * 3 * (Uint32)sizeof(float);
     Uint32 litb = f->nlit * (Uint32)sizeof(float), lsb = f->nlights * (Uint32)sizeof(float);
-    Uint32 need = (Uint32)up_bytes + vb + sb + volb + litb + lsb + 256;
+    /* motion vectors (section 117): wanted, the device can, and the frame says where its vertices were */
+    int mo = mo_can && f->mv && f->nmv == f->nv && f->nv ? mo_want : 0;
+    Uint32 mvb = mo ? f->nmv * 3 * (Uint32)sizeof(float) : 0;
+    Uint32 need = (Uint32)up_bytes + vb + sb + volb + litb + lsb + mvb + 256;
     if (need > xfer_size) {
         if (xfer)
             SDL_ReleaseGPUTransferBuffer(gpu, xfer);
@@ -1414,7 +1758,8 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
         buffer_room(&b_state, &b_state_size, sb + 64, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ) ||
         buffer_room(&b_vol, &b_vol_size, volb + 16, SDL_GPU_BUFFERUSAGE_VERTEX) ||
         buffer_room(&b_lit, &b_lit_size, litb + 64, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ) ||
-        buffer_room(&b_lights, &b_lights_size, lsb + 64, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ)) {
+        buffer_room(&b_lights, &b_lights_size, lsb + 64, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ) ||
+        (mvb && buffer_room(&b_mv, &b_mv_size, mvb + 16, SDL_GPU_BUFFERUSAGE_VERTEX))) {
         if (m)
             SDL_UnmapGPUTransferBuffer(gpu, xfer);
         SDL_UnlockMutex(lock);
@@ -1445,6 +1790,9 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
         pk[pk_wait[i]].up_end = pk[pk_wait[i]].up_end > up_take ? pk[pk_wait[i]].up_end - up_take : 0;
     SDL_UnlockMutex(lock);
     Uint32 o_v = (Uint32)up_bytes, o_s = o_v + vb, o_vol = o_s + sb, o_lit = o_vol + volb, o_ls = o_lit + litb;
+    Uint32 o_mv = o_ls + lsb;
+    if (mvb)
+        SDL_memcpy(m + o_mv, f->mv, mvb);
     SDL_memcpy(m + o_v, f->v, vb);
     SDL_memcpy(m + o_s, f->st, sb);
     /* the target pictures this frame's passes into textures are drawn into below (section 78): made
@@ -1497,6 +1845,11 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
         SDL_GPUBufferRegion dst = { b_lights, 0, lsb };
         SDL_UploadToGPUBuffer(cp, &src, &dst, true);
     }
+    if (mvb) {
+        SDL_GPUTransferBufferLocation src = { xfer, o_mv };
+        SDL_GPUBufferRegion dst = { b_mv, 0, mvb };
+        SDL_UploadToGPUBuffer(cp, &src, &dst, true);
+    }
     SDL_EndGPUCopyPass(cp);
 
     /* the passes into textures made for this frame (section 78), before anything of the frame's is drawn */
@@ -1507,6 +1860,19 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
     /* ambient occlusion: asked for, the device can, and the frame has a 3D scene whose projection is known */
     int ao = ao_want && ao_can && f->proj[0] != 0 && f->proj[2] != 0;
     Uint32 tw = (Uint32)f->w * (Uint32)scale, th = (Uint32)f->h * (Uint32)scale;
+    /* Section 119: the picture drawn at a size of its own (tw, th from here on), brought to the shown
+     * size (ow, oh) after everything, and the 2D layer over the 3D drawn onto that. ds: the drawn
+     * picture's pixels a pixel of the game's */
+    const Uint32 ow = tw, oh = th;
+    int up = up_want && up_can && out_targets(ow, oh) == 0;
+    if (up) {
+        tw = (Uint32)((float)ow * up_ratio + 0.5f);
+        th = (Uint32)((float)oh * up_ratio + 0.5f);
+        tw = tw < 1 ? 1 : tw > ow ? ow : tw;
+        th = th < 1 ? 1 : th > oh ? oh : th;
+        over_sort(f);
+    }
+    const float ds = (float)tw / (float)f->w;
     /* Ray tracing quality: the traced picture's size. A smaller one needs the depth buffer read
      * (the fill); a device that cannot traces every pixel, with the level's rays. */
     const rt_quality *rq = &rt_levels[rt_level];
@@ -1524,7 +1890,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
                     SDL_Log("gpu_render: a traced picture's texture lost its image (vertical blank %u): the targets are "
                             "made anew; said once", f->frame);
             }
-    if (targets(tw, th, ao_want && ao_can, (int)rdiv))
+    if (targets(tw, th, ao_want && ao_can, (int)rdiv, mo))
         return;
     /* into: this frame's traced pictures go straight into the textures (the tracer is on this device and
      * each texture has its image) */
@@ -1689,26 +2055,30 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
     dt.texture = t_ds;
     dt.clear_depth = 0;
     dt.load_op = SDL_GPU_LOADOP_CLEAR;
-    dt.store_op = ao || rt ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
+    dt.store_op = ao || rt || mo ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
     dt.stencil_load_op = SDL_GPU_LOADOP_CLEAR;
     dt.stencil_store_op = ao || rt ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
     dt.clear_stencil = 0;
+    /* (section 117: the motion vectors' pass reads the depth after everything) */
+    const SDL_GPUStoreOp ds_after = mo ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
     SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
     float zs = f->zmax > 0 ? 1.0f / (f->zmax * 1.0001f) : 1.0f;
-    float vu[4] = { (float)f->w, (float)f->h, zs, 0 };
+    /* (section 118: and this frame's shift of the 3D scene, and the projection that goes with it) */
+    float vu[8] = { (float)f->w, (float)f->h, zs, 0, f->jitter[0], f->jitter[1], 0, 0 };
+    const float jproj[4] = { f->proj[0], f->proj[1] + f->jitter[0], f->proj[2], f->proj[3] + f->jitter[1] };
 
     /* 1. the background plane */
-    scene_background(cmd, rp, f, (float)scale);
+    scene_background(cmd, rp, f, ds);
 
     /* the scene's uniforms, its buffers, and the target pictures its states may name */
     scene_fu fu;
-    scene_fu_set(&fu, f, (float)scale);
-    scene_bufs sb_ = { b_vert, b_state, b_vol, b_lit, b_lights, { { NULL, NULL } }, (float)scale };
+    scene_fu_set(&fu, f, ds);
+    scene_bufs sb_ = { b_vert, b_state, b_vol, b_lit, b_lights, { { NULL, NULL } }, ds };
     scene_pass_pictures(&sb_, -1, under);
 
     /* 2. opaque and punch-through; 4. translucent (after the volumes) */
     for (int phase = 0; phase < 2; phase++) {
-        scene_lists(cmd, rp, f, phase, &sb_, &fu, vu);
+        scene_lists(cmd, rp, f, phase, &sb_, &fu, vu, up ? 1 : 0);
         if (phase == 0 && f->nvols && f->shadow_scale < 256 && !rt)
             scene_shadows(cmd, rp, f, &sb_, vu);        /* 3. the opaque list's volumes, then the shadow */
         if (phase == 0 && rt) {
@@ -1720,7 +2090,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
             ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
             dt.load_op = SDL_GPU_LOADOP_LOAD;
             dt.stencil_load_op = SDL_GPU_LOADOP_LOAD;
-            dt.store_op = SDL_GPU_STOREOP_DONT_CARE;
+            dt.store_op = ds_after;
             dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
             SDL_GPUTextureSamplerBinding five[5] = { { t_color, smp_texel }, { t_light, smp_texel }, { t_refl, smp_texel },
                                                      { t_reach, smp_texel }, { t_ds, smp_texel } };
@@ -1732,7 +2102,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
                 rp = SDL_BeginGPURenderPass(cmd, &ct, 1, NULL);
                 SDL_BindGPUGraphicsPipeline(rp, pl_rt_fill);
                 SDL_BindGPUFragmentSamplers(rp, 0, five, 5);
-                float fu[8] = { f->proj[0], f->proj[1], f->proj[2], f->proj[3], (float)scale, zs, (float)rw / (float)tw,
+                float fu[8] = { jproj[0], jproj[1], jproj[2], jproj[3], ds, zs, (float)rw / (float)tw,
                                 (float)rh / (float)th };
                 SDL_PushGPUFragmentUniformData(cmd, 0, fu, sizeof fu);
                 rect(cmd, rp, 0, 0, (float)f->w, (float)f->h, f);
@@ -1768,7 +2138,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
             SDL_BindGPUGraphicsPipeline(rp, pl_ao);
             SDL_GPUTextureSamplerBinding depth = { t_ds, smp_texel };
             SDL_BindGPUFragmentSamplers(rp, 0, &depth, 1);
-            float au[8] = { f->proj[0], f->proj[1], f->proj[2], f->proj[3], (float)scale, zs, AO_RADIUS, AO_STRENGTH };
+            float au[8] = { jproj[0], jproj[1], jproj[2], jproj[3], ds, zs, AO_RADIUS, AO_STRENGTH };
             SDL_PushGPUFragmentUniformData(cmd, 0, au, sizeof au);
             rect(cmd, rp, 0, 0, (float)f->w, (float)f->h, f);
             SDL_EndGPURenderPass(rp);
@@ -1782,7 +2152,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
             ct.load_op = SDL_GPU_LOADOP_LOAD;
             dt.load_op = SDL_GPU_LOADOP_LOAD;
             dt.stencil_load_op = SDL_GPU_LOADOP_LOAD;
-            dt.store_op = SDL_GPU_STOREOP_DONT_CARE;
+            dt.store_op = ds_after;
             dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
             rp = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
             SDL_BindGPUGraphicsPipeline(rp, pl_ao_apply);
@@ -1794,6 +2164,84 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
     }
     SDL_EndGPURenderPass(rp);
     t_final = rt ? t_color2 : t_color;
+    if (mo && t_motion) {
+        /* Motion vectors (section 117): the solid lists' 3D scene once more, with where each vertex was.
+         * The depth buffer is read, not drawn into: a pixel takes the triangle whose depth it holds */
+        SDL_GPUColorTargetInfo mt[2];
+        SDL_zeroa(mt);
+        mt[0].texture = t_motion;
+        mt[0].load_op = SDL_GPU_LOADOP_CLEAR;
+        mt[0].store_op = SDL_GPU_STOREOP_STORE;
+        if (mo == 2)
+            mt[0].clear_color = (SDL_FColor){ 128.0f / 255.0f, 128.0f / 255.0f, 0, 1 };
+        if (mo == 3)
+            mt[0].clear_color = (SDL_FColor){ 0, 0, 0, 1 };
+        mt[1] = mt[0];                  /* section 118: the depth beside them (a test's picture has the one target) */
+        mt[1].texture = t_mdepth;
+        mt[1].clear_color = (SDL_FColor){ 0, 0, 0, 0 };
+        rp = SDL_BeginGPURenderPass(cmd, mt, mo == 1 ? 2 : 1, NULL);
+        SDL_BindGPUGraphicsPipeline(rp, pl_motion[mo >= 2]);
+        SDL_GPUBufferBinding two[2] = { { b_vert, 0 }, { b_mv, 0 } };
+        SDL_BindGPUVertexBuffers(rp, 0, two, 2);
+        SDL_GPUTextureSamplerBinding depth = { t_ds, smp_texel };
+        SDL_BindGPUFragmentSamplers(rp, 0, &depth, 1);
+        SDL_PushGPUVertexUniformData(cmd, 0, vu, sizeof vu);
+        float mu[4] = { zs, mo == 2 ? MO_SHOW_STEPS : mo == 3 ? -1.0f : 0.0f, MO_DEPTH_NEAR, 0 };
+        SDL_PushGPUFragmentUniformData(cmd, 0, mu, sizeof mu);
+        for (Uint32 i = 0; i < f->ndraws; i++)
+            if (f->draws[i].list != 2 && f->draws[i].solid)
+                SDL_DrawGPUPrimitives(rp, f->draws[i].count, 1, f->draws[i].first, 0);
+        SDL_EndGPURenderPass(rp);
+        if (mo >= 2)
+            t_final = t_motion;
+        stat_mo_frames++;
+        stat_mo_jobs += f->mv_jobs;
+        stat_mo_found += f->mv_found;
+        if (!f->mv_from)
+            stat_mo_first++;
+    }
+    fin_w = tw;
+    fin_h = th;
+    if (up) {
+        /* Section 119: the picture as drawn, onto the shown size's target (here an upscaler's work goes);
+         * then the 2D layer over the 3D, at that size, by the lists' order and with a depth buffer of
+         * its own (those triangles are nearer than what is under them: over_sort) */
+        SDL_GPUColorTargetInfo ot;
+        SDL_zero(ot);
+        ot.texture = t_out;
+        ot.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        ot.store_op = SDL_GPU_STOREOP_STORE;
+        rp = SDL_BeginGPURenderPass(cmd, &ot, 1, NULL);
+        SDL_BindGPUGraphicsPipeline(rp, pl_up);
+        SDL_GPUTextureSamplerBinding from = { t_final, smp_linear };
+        SDL_BindGPUFragmentSamplers(rp, 0, &from, 1);
+        float uu[4] = { 1.0f / (float)ow, 1.0f / (float)oh, 0, 0 };
+        SDL_PushGPUFragmentUniformData(cmd, 0, uu, sizeof uu);
+        rect(cmd, rp, 0, 0, (float)f->w, (float)f->h, f);
+        SDL_EndGPURenderPass(rp);
+        ot.load_op = SDL_GPU_LOADOP_LOAD;
+        SDL_GPUDepthStencilTargetInfo od;
+        SDL_zero(od);
+        od.texture = t_ods;
+        od.clear_depth = 0;
+        od.load_op = SDL_GPU_LOADOP_CLEAR;
+        od.store_op = SDL_GPU_STOREOP_DONT_CARE;
+        od.stencil_load_op = SDL_GPU_LOADOP_CLEAR;
+        od.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+        rp = SDL_BeginGPURenderPass(cmd, &ot, 1, &od);
+        const float os = (float)ow / (float)f->w;
+        scene_fu ofu;
+        scene_fu_set(&ofu, f, os);
+        scene_bufs ob = sb_;
+        ob.scale = os;
+        scene_lists(cmd, rp, f, 0, &ob, &ofu, vu, 2);
+        scene_lists(cmd, rp, f, 1, &ob, &ofu, vu, 2);
+        SDL_EndGPURenderPass(rp);
+        t_final = t_out;
+        fin_w = ow;
+        fin_h = oh;
+        stat_up_frames++;
+    }
     have_picture = 1;
     last_frame = f->frame;
     stat_frames++;
@@ -1819,13 +2267,33 @@ SDL_GPUTexture *gpu_render_frame(SDL_GPUCommandBuffer *cmd, Uint32 *w, Uint32 *h
     }
     SDL_UnlockMutex(lock);
     if (r >= 0) {
+        /* section 118: this frame's shift of the 3D scene, in the target's pixels: none, the next of a
+         * sequence's places within a pixel of the picture (Halton's, bases 2 and 3), or a test's own */
+        float j[2] = { 0, 0 };
+        if (jit_mode == 1) {
+            unsigned n = jit_n++ % JIT_PHASES + 1;
+            float a = 0, b = 0, fa = 0.5f, fb = 1.0f / 3.0f;
+            for (unsigned k = n; k; k /= 2, fa *= 0.5f)
+                a += fa * (float)(k % 2);
+            for (unsigned k = n; k; k /= 3, fb /= 3.0f)
+                b += fb * (float)(k % 3);
+            j[0] = (a - 0.5f);
+            j[1] = (b - 0.5f);
+        } else if (jit_mode == 2) {
+            j[0] = jit_fixed[0];
+            j[1] = jit_fixed[1];
+        }
+        /* (section 119: the places are within a pixel of the picture as drawn, which can be smaller than the one shown) */
+        const float dsc = (float)scale * (up_want && up_can ? up_ratio : 1.0f);
+        pk[r].f.jitter[0] = (jit_last[0] = j[0]) / dsc;
+        pk[r].f.jitter[1] = (jit_last[1] = j[1]) / dsc;
         draw(cmd, &pk[r]);
         SDL_LockMutex(lock);
         pk_reading = -1;
         SDL_UnlockMutex(lock);
     }
-    *w = t_w;
-    *h = t_h;
+    *w = fin_w;
+    *h = fin_h;
     *frame = last_frame;
     return have_picture ? t_final : NULL;
 }
@@ -1899,6 +2367,44 @@ void gpu_render_quit(void)
     if (t_none)
         SDL_ReleaseGPUTexture(gpu, t_none);
     t_none = NULL;
+    /* motion vectors (section 117; the wish stays) */
+    for (int i = 0; i < 2; i++) {
+        if (pl_motion[i])
+            SDL_ReleaseGPUGraphicsPipeline(gpu, pl_motion[i]);
+        pl_motion[i] = NULL;
+    }
+    if (sh_mo_v)
+        SDL_ReleaseGPUShader(gpu, sh_mo_v);
+    if (sh_mo_f)
+        SDL_ReleaseGPUShader(gpu, sh_mo_f);
+    if (b_mv)
+        SDL_ReleaseGPUBuffer(gpu, b_mv);
+    if (t_motion)
+        SDL_ReleaseGPUTexture(gpu, t_motion);
+    if (t_mdepth)
+        SDL_ReleaseGPUTexture(gpu, t_mdepth);
+    /* section 119 (the wish stays) */
+    if (pl_up)
+        SDL_ReleaseGPUGraphicsPipeline(gpu, pl_up);
+    if (sh_up_f)
+        SDL_ReleaseGPUShader(gpu, sh_up_f);
+    if (smp_linear)
+        SDL_ReleaseGPUSampler(gpu, smp_linear);
+    if (t_out)
+        SDL_ReleaseGPUTexture(gpu, t_out);
+    if (t_ods)
+        SDL_ReleaseGPUTexture(gpu, t_ods);
+    pl_up = NULL;
+    sh_up_f = NULL;
+    smp_linear = NULL;
+    t_out = t_ods = NULL;
+    t_ow = t_oh = fin_w = fin_h = 0;
+    up_can = 0;
+    sh_mo_v = sh_mo_f = NULL;
+    b_mv = NULL;
+    t_motion = t_mdepth = NULL;
+    b_mv_size = 0;
+    mo_can = t_mo_made = 0;
     SDL_GPUBuffer *pbs[] = { bp_vert, bp_state, bp_vol, bp_lit, bp_lights };
     for (int i = 0; i < 5; i++)
         if (pbs[i])

@@ -260,6 +260,8 @@ void rt_scene_fill(const view_gpu_frame *f, rt_scene *s, rt_tri *tris, float *po
     rt_consts *u = &s->consts;
     SDL_zerop(u);
     memcpy(u->proj, f->proj, sizeof u->proj);
+    u->proj[1] += f->jitter[0];         /* section 118: the eye's rays through the pixels the renderer draws at */
+    u->proj[3] += f->jitter[1];
     u->misc[0] = f->rt_near;
     u->misc[1] = (float)w / (float)f->w;
     u->misc[2] = (float)f->alpha_ref;

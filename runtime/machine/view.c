@@ -262,12 +262,18 @@ typedef struct light {
  * coordinates, base colour and offset colour 0..255 */
 typedef struct rv {
     float x, y, z, u, v, r, g, b, a, or_, og, ob, oa;
+    /* recomp (motion vectors, docs/design.md section 117): where it was in the frame before, for the
+     * host: that frame's pixel times its depth before the eye (mx, my), and that depth (mw); mw 0:
+     * not known (view.h, view_gpu_frame.mv). They go through the near plane's cut and the guard
+     * band's with the rest; the rasterizers here do not read them */
+    float mx, my, mw;
 } rv;
-#define RV_FLOATS 13
+#define RV_FLOATS 16
 
 /* a vertex in the ELAN's view space */
 typedef struct vv {
     float X, Y, Z, u, v, r, g, b, a, or_, og, ob, oa;
+    float mx, my, mw;                   /* recomp (section 117): as rv's */
 } vv;
 
 struct tex;
@@ -289,6 +295,8 @@ typedef struct dtri {
     float key;
     s16 ylo, yhi;                       /* the rows it can touch */
     u32 spr;                            /* recomp (section 104): 1: one of a sprite's two triangles */
+    u32 mdl;                            /* recomp (section 118): 1: of a model's strip (the 3D scene), 0: sent
+                                         * to the chips already transformed (the 2D layer) */
 } dtri;
 
 typedef struct run {                    /* a stretch of a list's triangles */
@@ -1480,6 +1488,7 @@ static inline int tri_fill(dtri *d, const rv *a, const rv *b, const rv *c, u32 s
     d->st = st;
     d->gl = gl;
     d->spr = 0;
+    d->mdl = 1;                         /* recomp (section 118): emit says otherwise */
     d->key = (a->z + b->z + c->z) * (1.0f / 3);
     d->ylo = (s16)(loy < 0 ? 0 : (int)loy);
     d->yhi = (s16)(hiy > FBH - 1 ? FBH - 1 : (int)hiy);
@@ -1582,6 +1591,15 @@ static void tri_view(tlctx *c, const vv *a, const vv *b, const vv *cc, int keep)
         c->n += (u32)tri_fill(&c->out[c->n], &o[0], &o[i - 1], &o[i], c->st, c->gl);
 }
 
+/* recomp (motion vectors, docs/design.md section 117): a strip record's place in the frame before,
+ * found before the strips are worked through (motion_begin) */
+typedef struct mjob {
+    const float *m;         /* that frame's vertex matrix for it (12) and its projection (sx, cx, sy, cy); NULL: none */
+    const u8 *v;            /* its vertices as they were then; NULL: the same bytes as now */
+} mjob;
+static mjob *mo_use;        /* a strip record's, while mo_live */
+static int mo_live;         /* the scene being drawn is given them */
+
 static int vertex_bytes(u32 format)
 {
     if (bytes_lo && bytes_hi)
@@ -1634,6 +1652,10 @@ static void strip_job(scene *sc, sjob *j)
         rec[11] = 0;
         c.gl = (u32)(j - sc->jobs) + 1;
     }
+    /* recomp (section 117): the frame before's matrix and projection for this strip record, and its
+     * vertices then where the game has moved them since */
+    const float *pm = mo_live ? mo_use[j - sc->jobs].m : NULL;
+    const u8 *pv = mo_live ? mo_use[j - sc->jobs].v : NULL;
 again:;
     int keep = j->keep, odd = 0;
     vv first, before, prev;             /* the strip's first vertex, and the last two */
@@ -1647,6 +1669,18 @@ again:;
         v.X = f[0] * m[0] + f[1] * m[3] + f[2] * m[6] + m[9];
         v.Y = f[0] * m[1] + f[1] * m[4] + f[2] * m[7] + m[10];
         v.Z = f[0] * m[2] + f[1] * m[5] + f[2] * m[8] + m[11];
+        if (pm) {                       /* recomp (section 117) */
+            const float *g = pv ? (const float *)(pv + (size_t)i * (size_t)size + 4) : f;
+            float PX = g[0] * pm[0] + g[1] * pm[3] + g[2] * pm[6] + pm[9];
+            float PY = g[0] * pm[1] + g[1] * pm[4] + g[2] * pm[7] + pm[10];
+            float PZ = g[0] * pm[2] + g[1] * pm[5] + g[2] * pm[8] + pm[11];
+            v.mx = pm[13] * PZ + pm[12] * PX;
+            v.my = pm[15] * PZ + pm[14] * PY;
+            v.mw = PZ;
+            if (!(fabsf(v.mx) < 1e30f && fabsf(v.my) < 1e30f && fabsf(v.mw) < 1e30f))
+                v.mx = v.my = v.mw = 0;
+        } else
+            v.mx = v.my = v.mw = 0;
         if (has_uv) {
             v.u = *(const float *)(p + uv_at);
             v.v = *(const float *)(p + uv_at + 4);
@@ -2034,7 +2068,10 @@ static void emit(const rv *a, const rv *b, const rv *c, const rstate *st)
     }
     if (!tri_fill(d, a, b, c, state_add(sc, st), 0))
         return;
-    d->spr = es.kind == 2;              /* recomp (section 104): gpu_tri marks its corners for the host */
+    for (int i = 0; i < 3; i++)         /* recomp (section 117): nothing is known of where it was */
+        d->v[i].mx = d->v[i].my = d->v[i].mw = 0;
+    d->mdl = 0;                         /* recomp (section 118) */
+    d->spr = es.kind == 2;             /* recomp (section 104): gpu_tri marks its corners for the host */
     /* recomp: the wide screen: a 2D triangle that reaches a side of the
      * game's screen (edge_mark says which of them scene_shift takes on to
      * the target's side). One side is enough here (section 104): a bar
@@ -3750,6 +3787,9 @@ static inline u32 gpu_rgba(float r, float g, float b, float a)
 #undef B8
 }
 
+static float *gpu_mv;                   /* recomp (section 117): where each of gpu_v's vertices was (view.h) */
+static u32 gpu_mv_cap;
+
 static void gpu_tri(const scene *sc, const dtri *d, u32 list, float *zmax, u32 solid)
 {
     const rstate *st = &sc->st[d->st];
@@ -3760,19 +3800,37 @@ static void gpu_tri(const scene *sc, const dtri *d, u32 list, float *zmax, u32 s
     if (list == 2 && (st->tsp >> 13 & 3) == 3 && (st->tsp >> 8 & 15) && st->t && st->t->levels > 1 && (st->tcw >> 27 & 7) != 4)
         depth |= 2;
     view_gpu_draw k = { gpu_v_n, 3, list, depth, list != 2 && !(st->isp >> 26 & 1), list == 2 ? st->tsp >> 29 : 1,
-                        list == 2 ? st->tsp >> 26 & 7 : 0, list != 2 && (st->pcw >> 7 & 1), solid };
+                        list == 2 ? st->tsp >> 26 & 7 : 0, list != 2 && (st->pcw >> 7 & 1), solid, d->mdl };
     view_gpu_draw *last = gpu_d_n ? &gpu_d[gpu_d_n - 1] : NULL;
     if (last && last->first + last->count == gpu_v_n && last->list == k.list && last->depth == k.depth &&
         last->zwrite == k.zwrite && last->src == k.src && last->dst == k.dst && last->shadow == k.shadow &&
-        last->solid == k.solid) {
+        last->solid == k.solid && last->strip == k.strip) {
         last->count += 3;
     } else {
         GROW(gpu_d, gpu_d_cap, gpu_d_n + 1);
         gpu_d[gpu_d_n++] = k;
     }
     GROW(gpu_v, gpu_v_cap, gpu_v_n + 3);
+    if (mo_live)
+        GROW(gpu_mv, gpu_mv_cap, (gpu_v_n + 3) * 3);
     for (int i = 0; i < 3; i++) {
         const rv *p = &d->v[i];
+        if (mo_live) {
+            /* recomp (section 117): where it was in the frame before (the wide picture's shift is in
+             * this frame's pixels already, and goes into that frame's the same); its own place where
+             * that is not known */
+            float *q = &gpu_mv[gpu_v_n * 3];
+            if (p->mw != 0) {
+                q[0] = p->mx + (float)draw_ox * p->mw;
+                q[1] = p->my;
+                q[2] = p->mw;
+            } else {
+                float w = p->z > 1e-30f ? 1.0f / p->z : 1.0f;
+                q[0] = p->x * w;
+                q[1] = p->y * w;
+                q[2] = w;
+            }
+        }
         view_gpu_vertex *o = &gpu_v[gpu_v_n++];
         o->x = p->x;
         o->y = p->y;
@@ -3830,6 +3888,160 @@ static u64 rt_name(const u8 *p, u32 n, u32 format)
     return h ^ h >> 32;
 }
 
+/* recomp (motion vectors, docs/design.md section 117). A temporal upscaler (DLSS, FSR) wants to know
+ * where each pixel's surface was in the frame before. The host makes that from where each vertex was,
+ * and a vertex's place then is its strip record's vertices of that frame through that frame's matrix
+ * and projection. So each strip record of a frame to the screen is looked up in the frame before:
+ *   - by its vertices' fingerprint (rt_name: the same bytes, so a model the game only moves by its
+ *     matrix: nearly all of a stage, and a fighter's rigid pieces). Where the frame before had the
+ *     same model several times (a row of posts, two fighters of one kind), the one whose first vertex
+ *     was nearest before the eye;
+ *   - failing that (the game worked the vertices out anew: a fighter's skin), a record of the same
+ *     make (as many vertices of the same format, the same material and texture) that no other record
+ *     of this frame has taken, again the nearest; that one's vertices of then are kept for it.
+ * A record found neither way gets nothing, and its vertices their own places of this frame: no
+ * motion. The frame before is the one drawn before, eight vertical blanks back at most. */
+static int mo_on;
+
+void view_host_motion(int on)
+{
+    __atomic_store_n(&mo_on, on != 0, __ATOMIC_RELAXED);
+}
+
+typedef struct hjob {                   /* a strip record of the frame before */
+    u64 name;                           /* its vertices' fingerprint */
+    u32 key, count;                     /* its make's (motion_item), and its vertices */
+    u32 voff;                           /* its vertices in mo_bytes; ~0: not kept (they were the frame before's own) */
+    u32 next;                           /* 1 + the next of its bucket; 0: none */
+    u16 size, format;
+    u8 taken;
+    float m[16], at[3];                 /* the vertex matrix and sx, cx, sy, cy; its first vertex before the eye */
+} hjob;
+#define MO_BUCKETS 4096u
+static hjob *mo_hist;
+static u32 mo_hist_n, mo_hist_cap, mo_head[MO_BUCKETS];
+static u8 *mo_bytes;
+static u32 mo_bytes_n, mo_bytes_cap;
+static u32 mo_hist_frame, mo_from;      /* the frame before's vertical blank; the one this frame's places are of (0: none) */
+static int mo_hist_have;
+/* the scene's strip records: fingerprint, make, first vertex before the eye, found by fingerprint */
+static u64 *mo_name;
+static u32 *mo_key;
+static float *mo_at;
+static u8 *mo_same;
+static u32 mo_name_cap, mo_key_cap, mo_at_cap, mo_same_cap, mo_use_cap, mo_found;
+
+static void motion_item(int i, void *arg)
+{
+    const scene *sc = arg;
+    const sjob *j = &sc->jobs[i];
+    const u8 *p = sc->vcopy + j->voff;
+    const rstate *st = &sc->st[j->st];
+    mo_name[i] = rt_name(p, j->count * (u32)j->size, j->format);
+    u32 make[8] = { j->count, j->size, j->format, j->base, j->offset, j->k, st->tsp, st->tcw };
+    mo_key[i] = (u32)rt_name((const u8 *)make, sizeof make, 0);
+    float *at = mo_at + 3 * (size_t)i;
+    at[0] = at[1] = at[2] = 0;
+    if (j->count && j->size >= 16) {
+        const float *f = (const float *)(p + 4), *m = sc->xf[j->xf].m;
+        at[0] = f[0] * m[0] + f[1] * m[3] + f[2] * m[6] + m[9];
+        at[1] = f[0] * m[1] + f[1] * m[4] + f[2] * m[7] + m[10];
+        at[2] = f[0] * m[2] + f[1] * m[5] + f[2] * m[8] + m[11];
+    }
+}
+
+/* before a scene to the screen's strips are worked through: each strip record's place in the frame before */
+static void motion_begin(scene *sc)
+{
+    u32 n = sc->jobs_n;
+    GROW(mo_name, mo_name_cap, n + 1);
+    GROW(mo_key, mo_key_cap, n + 1);
+    GROW(mo_at, mo_at_cap, 3 * (n + 1));
+    GROW(mo_same, mo_same_cap, n + 1);
+    GROW(mo_use, mo_use_cap, n + 1);
+    pool_run(motion_item, (int)n, sc);
+    int have = mo_hist_have && machine_frame - mo_hist_frame <= 8u;
+    mo_from = have ? mo_hist_frame : 0;
+    mo_found = 0;
+    for (u32 i = 0; i < mo_hist_n; i++)
+        mo_hist[i].taken = 0;
+    for (u32 i = 0; i < n; i++) {
+        const sjob *j = &sc->jobs[i];
+        const float *at = mo_at + 3 * (size_t)i;
+        hjob *same = NULL, *other = NULL;
+        float ds = 0, dn = 0;
+        mo_use[i].m = NULL;
+        mo_use[i].v = NULL;
+        mo_same[i] = 0;
+        for (u32 h = have ? mo_head[mo_key[i] % MO_BUCKETS] : 0; h; h = mo_hist[h - 1].next) {
+            hjob *c = &mo_hist[h - 1];
+            if (c->key != mo_key[i] || c->count != j->count || c->size != j->size || c->format != j->format)
+                continue;
+            float dx = c->at[0] - at[0], dy = c->at[1] - at[1], dz = c->at[2] - at[2], d = dx * dx + dy * dy + dz * dz;
+            if (c->name == mo_name[i]) {
+                if (!same || d < ds) {
+                    same = c;
+                    ds = d;
+                }
+            } else if (!c->taken && (!other || d < dn)) {
+                other = c;
+                dn = d;
+            }
+        }
+        if (same) {
+            mo_use[i].m = same->m;
+            mo_same[i] = 1;
+            mo_found++;
+        } else if (other) {
+            other->taken = 1;
+            mo_use[i].m = other->m;
+            mo_use[i].v = other->voff != ~0u ? mo_bytes + other->voff : NULL;
+            mo_found++;
+        }
+    }
+    mo_live = 1;
+}
+
+/* after it was handed over: this scene is the frame before from now on */
+static void motion_end(const scene *sc)
+{
+    u32 n = sc->jobs_n;
+    mo_live = 0;
+    GROW(mo_hist, mo_hist_cap, n + 1);
+    memset(mo_head, 0, sizeof mo_head);
+    mo_bytes_n = 0;
+    for (u32 i = 0; i < n; i++) {
+        const sjob *j = &sc->jobs[i];
+        const xform *xf = &sc->xf[j->xf];
+        hjob *h = &mo_hist[i];
+        h->name = mo_name[i];
+        h->key = mo_key[i];
+        h->count = j->count;
+        h->size = j->size;
+        h->format = j->format;
+        h->taken = 0;
+        memcpy(h->m, xf->m, 12 * sizeof(float));
+        h->m[12] = xf->sx;
+        h->m[13] = xf->cx;
+        h->m[14] = xf->sy;
+        h->m[15] = xf->cy;
+        memcpy(h->at, mo_at + 3 * (size_t)i, sizeof h->at);
+        h->voff = ~0u;
+        if (!mo_same[i]) {              /* vertices that were not the frame before's: the next frame may ask for them */
+            u32 bytes = j->count * (u32)j->size;
+            GROW(mo_bytes, mo_bytes_cap, mo_bytes_n + bytes + 1);
+            memcpy(mo_bytes + mo_bytes_n, sc->vcopy + j->voff, bytes);
+            h->voff = mo_bytes_n;
+            mo_bytes_n += bytes;
+        }
+        h->next = mo_head[h->key % MO_BUCKETS];
+        mo_head[h->key % MO_BUCKETS] = i + 1;
+    }
+    mo_hist_n = n;
+    mo_hist_frame = machine_frame;
+    mo_hist_have = 1;
+}
+
 static void rt_export(const scene *sc, view_gpu_frame *f, int triangles)
 {
     /* recomp (section 116): the strip records, their vertices as the game sent them (the scene's
@@ -3865,7 +4077,8 @@ static void rt_export(const scene *sc, view_gpu_frame *f, int triangles)
         o->format = j->format;
         o->xf = j->xf;
         /* (a host that gets the triangles made here keeps nothing, and asks for no fingerprint) */
-        o->name = triangles ? 0 : rt_name(sc->vcopy + j->voff, j->count * (u32)j->size, j->format);
+        /* (recomp, section 117: the motion vectors' look-up has made it already) */
+        o->name = triangles ? 0 : mo_live ? mo_name[ji] : rt_name(sc->vcopy + j->voff, j->count * (u32)j->size, j->format);
     }
     f->rt_tris = NULL;
     f->nrt_tris = 0;
@@ -4157,6 +4370,13 @@ static void gpu_export(scene *sc)
     }
     if (rt)
         rt_export(sc, &f, rt == 1);
+    if (mo_live) {                      /* recomp (section 117) */
+        f.mv = gpu_mv;
+        f.nmv = gpu_v_n;
+        f.mv_from = mo_from;
+        f.mv_jobs = sc->jobs_n;
+        f.mv_found = mo_found;
+    }
     memcpy(f.rt_mirror_bg, rt_mirror_bg, sizeof f.rt_mirror_bg);    /* recomp (traced water) */
     f.arena = gpu_arena;
     f.arena_texels = gpu_arena_top;
@@ -4542,6 +4762,10 @@ static void scene_draw(scene *sc, int to_texture)
     if (sc->gl_on)
         GROW(sc->gl_rec, sc->gl_cap, (sc->jobs_n + 1) * VIEW_GPU_LIT_FLOATS);
     double t0 = now_seconds();
+    /* recomp (section 117): a frame to the screen for the host says where its vertices were */
+    int mo = gpu && !to_texture && __atomic_load_n(&mo_on, __ATOMIC_RELAXED);
+    if (mo)
+        motion_begin(sc);
     pool_run(strip_job_item, (int)sc->jobs_n, sc);
     /* the translucent list from the back to the front */
     sc->order_n = 0;
@@ -4572,6 +4796,8 @@ static void scene_draw(scene *sc, int to_texture)
     double t1 = now_seconds();
     if (gpu) {
         gpu_export(sc);
+        if (mo)
+            motion_end(sc);
         raster_seconds += now_seconds() - t1;
         tl_seconds += t1 - t0;
         return;
