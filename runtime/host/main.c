@@ -93,6 +93,11 @@
  *                     (3: the depth made beside them, as the picture: section 118)
  *   --jitter X,Y|seq  for tests: the GPU renderer draws the 3D scene shifted by X, Y pixels of the
  *                     picture every frame, or by a sequence of places within a pixel (section 118)
+ *   --dlss FOLDER     for tests (the Linux game): NVIDIA's upscaler, DLSS Super Resolution, brings the
+ *                     picture to the shown size; FOLDER holds NVIDIA's model (libnvidia-ngx-dlss.so.*).
+ *                     It switches on the vectors, the sequence of shifts and, unless --upscale names
+ *                     another, a draw size of half the shown one (section 121)
+ *   --dlss-mv X       for tests: the motion vectors handed to that upscaler times X (-1, 0: wrong ones)
  *   --hash-every N    for tests: logs the machine's fingerprint (main RAM and the registers) every N
  *                     vertical blanks, to compare two runs (docs/design.md section 45)
  *   --snapshot-at N FILE  for tests: the whole machine at the end of vertical blank N into FILE
@@ -2382,6 +2387,7 @@ static int rt_keep_test = -1;           /* --rt-keep: kept meshes off (0), on (1
 static int motion_test;                 /* --motion: motion vectors made (1), made and shown (2) (section 117) */
 static int jitter_test;                 /* --jitter: the 3D scene shifted by a sequence (1) or by jitter_xy (2) (section 118) */
 static float jitter_xy[2];
+static const char *dlss_test;           /* --dlss FOLDER: NVIDIA's upscaler, its model in FOLDER (section 121) */
 static float upscale_test;              /* --upscale R: the picture drawn at R of the shown size, the 2D layer after (section 119) */
 static Uint64 present_end;              /* when the latest present was handed over (0: none yet) */
 static int idle_turn;                   /* section 112: the turn before made no present (the frame limiter) */
@@ -4293,6 +4299,8 @@ int main(int argc, char **argv)
                 jitter_test = 0;
         }
         else if (!strcmp(a, "--upscale") && v) upscale_test = (float)SDL_atof(argv[++i]);
+        else if (!strcmp(a, "--dlss") && v) dlss_test = argv[++i];
+        else if (!strcmp(a, "--dlss-mv") && v) gpu_render_dlss_mv((float)SDL_atof(argv[++i]));
         else if (!strcmp(a, "--refresh-first") && v) vsync_test_first(SDL_atof(argv[++i]));
         else if (!strcmp(a, "--pace-ppm") && v)
             frame_ns = (Uint64)((double)FRAME_NS / (1.0 + SDL_atof(argv[++i]) / 1e6));
@@ -4599,6 +4607,16 @@ int main(int argc, char **argv)
     rt_keep_set(rt_keep_test != 0);
     if (rt_keep_test == 2)
         rt_keep_fail_at(100);
+    if (dlss_test) {        /* section 121: the upscaler works on the vectors, the shifts and a draw size */
+        motion_test = 1;
+        jitter_test = 1;
+        if (upscale_test <= 0)
+            upscale_test = 0.5f;
+        char data[4200];
+        SDL_snprintf(data, sizeof data, "%sngx", user_dir);
+        SDL_CreateDirectory(data);
+        gpu_render_dlss(dlss_test, data);
+    }
     gpu_render_motion(motion_test);     /* motion vectors (section 117): a test's switch so far */
     gpu_render_jitter(jitter_test, jitter_xy[0], jitter_xy[1]);     /* section 118: likewise */
     gpu_render_upscale(upscale_test > 0, upscale_test);             /* section 119: likewise */
@@ -5749,6 +5767,11 @@ int main(int argc, char **argv)
             logf_("drawn smaller: %u frames drawn at %.0f%% of the shown size; of the 2D layer's triangles in frames with a "
                   "3D scene, %llu were drawn over it afterwards and %llu with it", uf, 100.0 * (double)upscale_test,
                   (unsigned long long)uo, (unsigned long long)uu);
+        unsigned df, dp, dm;
+        gpu_render_dlss_stats(&df, &dp, &dm);
+        if (dlss_test)      /* section 121 */
+            logf_("upscaler: NVIDIA's DLSS Super Resolution brought %u frames to the shown size; %u were brought up the plain "
+                  "way; it was made %u times", df, dp, dm);
     }
     /* the compositor has gone: the window is not closed (gone_close; section 54) */
     if (display_gone()) {

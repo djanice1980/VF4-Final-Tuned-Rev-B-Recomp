@@ -1,0 +1,463 @@
+/* NVIDIA's upscaler on the renderer's own device: dlss.h, docs/design.md section 121. */
+#include "dlss.h"
+
+#ifdef _WIN32
+
+int dlss_start(const vkshare_dev *dev, const char *models, const char *data, char *why, size_t n)
+{
+    (void)dev;
+    (void)models;
+    (void)data;
+    SDL_snprintf(why, n, "not in the Windows game");
+    return 0;
+}
+int dlss_ready(void)
+{
+    return 0;
+}
+int dlss_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw, Uint32 rh, Uint32 ow, Uint32 oh,
+               float jx, float jy, float mv_x, float mv_y, int reset, char *why, size_t n)
+{
+    (void)color; (void)depth; (void)motion; (void)out; (void)rw; (void)rh; (void)ow; (void)oh;
+    (void)jx; (void)jy; (void)mv_x; (void)mv_y; (void)reset;
+    SDL_snprintf(why, n, "not in the Windows game");
+    return 0;
+}
+void dlss_forget(void)
+{
+}
+void dlss_stop(void)
+{
+}
+void dlss_counts(unsigned *frames, unsigned *made)
+{
+    *frames = *made = 0;
+}
+
+#else
+
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan_core.h>
+
+#include <dlfcn.h>
+#include <string.h>
+#include <wchar.h>
+
+/* ---- NGX's interface, in our own words. Nothing here is copied from NVIDIA's SDK: the names, the orders
+ * and the numbers are the interface's published facts, and the functions are found by name in the driver's
+ * library at run time. ---- */
+typedef unsigned ngx_result;            /* 1: success; 0xBAD0xxxx: a failure */
+#define NGX_OK(r) (((r) & 0xFFF00000u) != 0xBAD00000u)
+#define NGX_SUPER_SAMPLING 1            /* the feature's number */
+#define NGX_API_VERSION 0x15
+#define NGX_APP_ID 231313132ull         /* the number NVIDIA's own samples use for a program that has none */
+/* the feature's flags as it is made */
+#define NGX_MV_LOW_RES 2                /* the vectors are of the drawn picture's size */
+#define NGX_DEPTH_INVERTED 8            /* the depth grows toward the eye */
+#define NGX_PERFORMANCE 0               /* PerfQualityValue: which of its models; the sizes are ours */
+
+/* The parameters are a C++ object with virtual functions and no destructor: its first word points at a
+ * table of functions, each taking the object first. The slots used (found by trying, noted in the
+ * prototype's notes): 1 Set(float), 3 Set(unsigned), 4 Set(int), 7 Set(void *), 12 Get(int *) */
+typedef struct ngx_param {
+    void **vtbl;
+} ngx_param;
+static void set_f(ngx_param *p, const char *name, float v)
+{
+    ((void (*)(ngx_param *, const char *, float))p->vtbl[1])(p, name, v);
+}
+static void set_u(ngx_param *p, const char *name, unsigned v)
+{
+    ((void (*)(ngx_param *, const char *, unsigned))p->vtbl[3])(p, name, v);
+}
+static void set_i(ngx_param *p, const char *name, int v)
+{
+    ((void (*)(ngx_param *, const char *, int))p->vtbl[4])(p, name, v);
+}
+static void set_p(ngx_param *p, const char *name, void *v)
+{
+    ((void (*)(ngx_param *, const char *, void *))p->vtbl[7])(p, name, v);
+}
+static ngx_result get_i(ngx_param *p, const char *name, int *v)
+{
+    return ((ngx_result (*)(ngx_param *, const char *, int *))p->vtbl[12])(p, name, v);
+}
+
+typedef void (*ngx_log_fn)(const char *message, int level, int feature);
+typedef struct ngx_common_info {
+    struct { const wchar_t *const *path; unsigned length; } paths;      /* folders its models are looked for in */
+    void *internal;
+    struct { ngx_log_fn callback; int min_level; unsigned char only_callback; } logging;
+} ngx_common_info;
+
+/* a picture handed to the feature */
+typedef struct ngx_resource {
+    union {
+        struct {
+            VkImageView view;
+            VkImage image;
+            VkImageSubresourceRange range;
+            VkFormat format;
+            unsigned width, height;
+        } image;
+        struct { VkBuffer buffer; unsigned size; } buffer;
+    } r;
+    int type;                           /* 0: an image view */
+    unsigned char written;              /* 1: the feature writes it */
+} ngx_resource;
+
+/* ---- state (the thread that draws) ---- */
+static void *lib;
+static ngx_result (*ngx_evaluate)(VkCommandBuffer, const void *, const ngx_param *, void *);
+static ngx_result (*ngx_create)(VkDevice, VkCommandBuffer, int, ngx_param *, void **);
+static ngx_result (*ngx_release)(void *);
+static ngx_result (*ngx_stop)(void);
+static int ready, started;      /* started: NGX is up on the device, and has to be stopped before the device goes */
+static VkDevice dev;
+static VkQueue queue;
+static ngx_param *par;
+static void *feature;
+static Uint32 f_rw, f_rh, f_ow, f_oh;   /* the sizes the feature was made for */
+static unsigned stat_frames, stat_made;
+
+#define RING 4
+static VkCommandPool pool;
+static VkCommandBuffer ring_cmd[RING];
+static VkFence ring_fence[RING];
+static int ring_sent[RING];
+static unsigned ring_at;
+
+/* the four pictures' views, each for the image it was made for */
+static struct { VkImage image; VkImageView view; } views[4];
+
+static PFN_vkCreateCommandPool vkCreateCommandPool;
+static PFN_vkDestroyCommandPool vkDestroyCommandPool;
+static PFN_vkAllocateCommandBuffers vkAllocateCommandBuffers;
+static PFN_vkBeginCommandBuffer vkBeginCommandBuffer;
+static PFN_vkEndCommandBuffer vkEndCommandBuffer;
+static PFN_vkResetCommandBuffer vkResetCommandBuffer;
+static PFN_vkCreateFence vkCreateFence;
+static PFN_vkDestroyFence vkDestroyFence;
+static PFN_vkWaitForFences vkWaitForFences;
+static PFN_vkResetFences vkResetFences;
+static PFN_vkQueueSubmit vkQueueSubmit;
+static PFN_vkQueueWaitIdle vkQueueWaitIdle;
+static PFN_vkCreateImageView vkCreateImageView;
+static PFN_vkDestroyImageView vkDestroyImageView;
+static PFN_vkCmdPipelineBarrier vkCmdPipelineBarrier;
+
+static void on_log(const char *message, int level, int feature_)
+{
+    (void)message;      /* (NGX says a great deal as it starts; none of it is the game's to repeat) */
+    (void)level;
+    (void)feature_;
+}
+
+/* a path as NGX takes one: wide characters, from UTF-8 */
+static void wide(wchar_t *to, size_t cap, const char *from)
+{
+    size_t n = 0;
+    const unsigned char *s = (const unsigned char *)from;
+    while (*s && n + 1 < cap) {
+        unsigned c = *s++;
+        int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+        if (more)
+            c &= 0x3Fu >> more;
+        while (more-- && (*s & 0xC0) == 0x80)
+            c = c << 6 | (*s++ & 0x3F);
+        to[n++] = (wchar_t)c;
+    }
+    to[n] = 0;
+}
+
+int dlss_ready(void)
+{
+    return ready;
+}
+
+void dlss_counts(unsigned *frames, unsigned *made)
+{
+    *frames = stat_frames;
+    *made = stat_made;
+}
+
+int dlss_start(const vkshare_dev *on, const char *models, const char *data, char *why, size_t n)
+{
+    why[0] = 0;
+    if (ready)
+        return 1;
+    if (lib)
+        return SDL_snprintf(why, n, "it could not be started before"), 0;      /* (NGX is started once a run) */
+    if (!on || !on->device || !on->upscale)
+        return SDL_snprintf(why, n, "the renderer's device was not made with what the upscaler asks of one"), 0;
+    lib = dlopen("libnvidia-ngx.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!lib)
+        return SDL_snprintf(why, n, "the graphics driver brings no libnvidia-ngx.so.1"), 0;
+    ngx_result (*init)(unsigned long long, const wchar_t *, VkInstance, VkPhysicalDevice, VkDevice, PFN_vkGetInstanceProcAddr,
+                       PFN_vkGetDeviceProcAddr, unsigned, const ngx_common_info *) =
+        (ngx_result (*)(unsigned long long, const wchar_t *, VkInstance, VkPhysicalDevice, VkDevice, PFN_vkGetInstanceProcAddr,
+                        PFN_vkGetDeviceProcAddr, unsigned, const ngx_common_info *))dlsym(lib, "NVSDK_NGX_VULKAN_Init_Ext2");
+    ngx_result (*capability)(ngx_param **) = (ngx_result (*)(ngx_param **))dlsym(lib, "NVSDK_NGX_VULKAN_GetCapabilityParameters");
+    ngx_result (*allocate)(ngx_param **) = (ngx_result (*)(ngx_param **))dlsym(lib, "NVSDK_NGX_VULKAN_AllocateParameters");
+    ngx_create = (ngx_result (*)(VkDevice, VkCommandBuffer, int, ngx_param *, void **))dlsym(lib, "NVSDK_NGX_VULKAN_CreateFeature1");
+    ngx_evaluate = (ngx_result (*)(VkCommandBuffer, const void *, const ngx_param *, void *))dlsym(lib, "NVSDK_NGX_VULKAN_EvaluateFeature");
+    ngx_release = (ngx_result (*)(void *))dlsym(lib, "NVSDK_NGX_VULKAN_ReleaseFeature");
+    ngx_stop = (ngx_result (*)(void))dlsym(lib, "NVSDK_NGX_VULKAN_Shutdown");
+    if (!init || !capability || !allocate || !ngx_create || !ngx_evaluate || !ngx_release || !ngx_stop)
+        return SDL_snprintf(why, n, "libnvidia-ngx.so.1 lacks a function this was written for"), 0;
+
+    dev = (VkDevice)on->device;
+    queue = (VkQueue)on->queue;
+    PFN_vkGetDeviceProcAddr gdpa = (PFN_vkGetDeviceProcAddr)on->gdpa;
+#define DEV(f) vk##f = (PFN_vk##f)gdpa(dev, "vk" #f)
+    DEV(CreateCommandPool); DEV(DestroyCommandPool); DEV(AllocateCommandBuffers); DEV(BeginCommandBuffer); DEV(EndCommandBuffer);
+    DEV(ResetCommandBuffer); DEV(CreateFence); DEV(DestroyFence); DEV(WaitForFences); DEV(ResetFences); DEV(QueueSubmit);
+    DEV(QueueWaitIdle); DEV(CreateImageView); DEV(DestroyImageView); DEV(CmdPipelineBarrier);
+#undef DEV
+    if (!vkCreateCommandPool || !vkDestroyCommandPool || !vkAllocateCommandBuffers || !vkBeginCommandBuffer || !vkEndCommandBuffer ||
+        !vkResetCommandBuffer || !vkCreateFence || !vkDestroyFence || !vkWaitForFences || !vkResetFences || !vkQueueSubmit ||
+        !vkQueueWaitIdle || !vkCreateImageView || !vkDestroyImageView || !vkCmdPipelineBarrier)
+        return SDL_snprintf(why, n, "a Vulkan function is missing"), 0;
+
+    static wchar_t data_w[1024], models_w[1024];
+    static const wchar_t *model_dirs[1] = { models_w };
+    wide(data_w, 1024, data);
+    wide(models_w, 1024, models);
+    static ngx_common_info common;      /* (NGX keeps the pointer) */
+    SDL_zero(common);
+    common.paths.path = model_dirs;
+    common.paths.length = 1;
+    common.logging.callback = on_log;
+    common.logging.min_level = 1;
+    common.logging.only_callback = 1;
+    ngx_result r = init(NGX_APP_ID, data_w, (VkInstance)on->instance, (VkPhysicalDevice)on->physical, dev,
+                        (PFN_vkGetInstanceProcAddr)on->gipa, gdpa, NGX_API_VERSION, &common);
+    if (!NGX_OK(r))
+        return SDL_snprintf(why, n, "NGX did not start (its answer 0x%x)", r), 0;
+    started = 1;
+    ngx_param *cap = NULL;
+    int avail = 0;
+    r = capability(&cap);       /* (NGX's own object: not ours to destroy) */
+    if (NGX_OK(r) && cap)
+        get_i(cap, "SuperSampling.Available", &avail);
+    if (!avail)
+        return SDL_snprintf(why, n, "NGX has no Super Resolution: no model of NVIDIA's (libnvidia-ngx-dlss.so.*) in %s", models), 0;
+    r = allocate(&par);
+    if (!NGX_OK(r) || !par)
+        return SDL_snprintf(why, n, "NGX gave no parameters (its answer 0x%x)", r), 0;
+
+    VkCommandPoolCreateInfo pci = { .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+                                    .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = on->family };
+    VkResult vr = vkCreateCommandPool(dev, &pci, NULL, &pool);
+    VkCommandBufferAllocateInfo cai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool,
+                                        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = RING };
+    if (vr == VK_SUCCESS)
+        vr = vkAllocateCommandBuffers(dev, &cai, ring_cmd);
+    VkFenceCreateInfo fci = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+    for (int i = 0; i < RING && vr == VK_SUCCESS; i++)
+        vr = vkCreateFence(dev, &fci, NULL, &ring_fence[i]);
+    if (vr != VK_SUCCESS)
+        return SDL_snprintf(why, n, "no command buffers of our own on the device (Vulkan's answer %d)", (int)vr), 0;
+    ready = 1;
+    return 1;
+}
+
+/* everything our own commands used is free again */
+static void idle(void)
+{
+    if (!dev)
+        return;
+    for (int i = 0; i < RING; i++)
+        if (ring_sent[i]) {
+            vkWaitForFences(dev, 1, &ring_fence[i], VK_TRUE, 5000000000ull);
+            ring_sent[i] = 0;
+        }
+}
+
+void dlss_forget(void)
+{
+    if (!dev || !pool)
+        return;
+    idle();
+    if (feature) {
+        ngx_release(feature);
+        feature = NULL;
+    }
+    for (int i = 0; i < 4; i++) {
+        if (views[i].view)
+            vkDestroyImageView(dev, views[i].view, NULL);
+        views[i].view = VK_NULL_HANDLE;
+        views[i].image = VK_NULL_HANDLE;
+    }
+}
+
+void dlss_stop(void)
+{
+    /* NGX is stopped before its device goes. Left up, the process ended in a crash once the device was
+     * destroyed (seen in the game and in the prototype); of its two stops the one that names the device
+     * crashed in the prototype, the one without did not */
+    if (started) {
+        if (dev && pool)
+            dlss_forget();
+        else if (dev && vkQueueWaitIdle)
+            vkQueueWaitIdle(queue);
+        ngx_stop();
+        started = 0;
+        par = NULL;
+    }
+    if (!dev || !pool)
+        return;
+    dlss_forget();
+    for (int i = 0; i < RING; i++)
+        if (ring_fence[i])
+            vkDestroyFence(dev, ring_fence[i], NULL);
+    vkDestroyCommandPool(dev, pool, NULL);
+    pool = VK_NULL_HANDLE;
+    SDL_zeroa(ring_fence);
+    SDL_zeroa(ring_cmd);
+    ready = 0;
+    /* (NGX is started once a run: a renderer started again draws without) */
+}
+
+static VkImageView view_of(int which, Uint64 image, VkFormat format)
+{
+    VkImage img = (VkImage)(uintptr_t)image;
+    if (views[which].view && views[which].image == img)
+        return views[which].view;
+    if (views[which].view) {
+        idle();
+        vkDestroyImageView(dev, views[which].view, NULL);
+        views[which].view = VK_NULL_HANDLE;
+    }
+    VkImageViewCreateInfo vci = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = img, .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                                  .format = format, .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
+    if (vkCreateImageView(dev, &vci, NULL, &views[which].view) != VK_SUCCESS)
+        views[which].view = VK_NULL_HANDLE;
+    views[which].image = img;
+    return views[which].view;
+}
+
+static ngx_resource resource(VkImageView view, Uint64 image, VkFormat format, Uint32 w, Uint32 h, int written)
+{
+    ngx_resource r;
+    SDL_zero(r);
+    r.r.image.view = view;
+    r.r.image.image = (VkImage)(uintptr_t)image;
+    r.r.image.range = (VkImageSubresourceRange){ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+    r.r.image.format = format;
+    r.r.image.width = w;
+    r.r.image.height = h;
+    r.written = (unsigned char)written;
+    return r;
+}
+
+static void layout(VkCommandBuffer cmd, Uint64 image, VkImageLayout from, VkImageLayout to)
+{
+    VkImageMemoryBarrier b = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                               .srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+                               .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, .oldLayout = from, .newLayout = to,
+                               .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                               .image = (VkImage)(uintptr_t)image, .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+}
+
+int dlss_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw, Uint32 rh, Uint32 ow, Uint32 oh,
+               float jx, float jy, float mv_x, float mv_y, int reset, char *why, size_t n)
+{
+    why[0] = 0;
+    if (!ready)
+        return SDL_snprintf(why, n, "not started"), 0;
+    if (!color || !depth || !motion || !out)
+        return SDL_snprintf(why, n, "a picture's image is not known"), 0;     /* (this frame only: SDL moved a texture) */
+    if (feature && (rw != f_rw || rh != f_rh || ow != f_ow || oh != f_oh)) {
+        idle();
+        ngx_release(feature);
+        feature = NULL;
+    }
+    VkImageView vc = view_of(0, color, VK_FORMAT_R8G8B8A8_UNORM), vd = view_of(1, depth, VK_FORMAT_R32_SFLOAT),
+                vm = view_of(2, motion, VK_FORMAT_R16G16B16A16_SFLOAT), vo = view_of(3, out, VK_FORMAT_R8G8B8A8_UNORM);
+    if (!vc || !vd || !vm || !vo) {
+        ready = 0;
+        return SDL_snprintf(why, n, "no view of a picture's image"), 0;
+    }
+    unsigned at = ring_at++ % RING;
+    VkCommandBuffer cmd = ring_cmd[at];
+    if (ring_sent[at]) {        /* (four frames back: long done) */
+        vkWaitForFences(dev, 1, &ring_fence[at], VK_TRUE, 5000000000ull);
+        ring_sent[at] = 0;
+    }
+    vkResetFences(dev, 1, &ring_fence[at]);
+    vkResetCommandBuffer(cmd, 0);
+    VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+    VkResult vr = vkBeginCommandBuffer(cmd, &bi);
+    if (vr != VK_SUCCESS) {
+        ready = 0;
+        return SDL_snprintf(why, n, "a command buffer of our own did not open (Vulkan's answer %d)", (int)vr), 0;
+    }
+    ngx_result r = 1;
+    int fresh = 0;
+    if (!feature) {
+        set_u(par, "CreationNodeMask", 1);
+        set_u(par, "VisibilityNodeMask", 1);
+        set_u(par, "Width", rw);
+        set_u(par, "Height", rh);
+        set_u(par, "OutWidth", ow);
+        set_u(par, "OutHeight", oh);
+        set_i(par, "PerfQualityValue", NGX_PERFORMANCE);
+        set_i(par, "DLSS.Feature.Create.Flags", NGX_MV_LOW_RES | NGX_DEPTH_INVERTED);
+        set_i(par, "DLSS.Enable.Output.Subrects", 0);
+        r = ngx_create(dev, cmd, NGX_SUPER_SAMPLING, par, &feature);
+        if (NGX_OK(r) && feature) {
+            f_rw = rw;
+            f_rh = rh;
+            f_ow = ow;
+            f_oh = oh;
+            stat_made++;
+            fresh = 1;
+        } else {
+            feature = NULL;
+        }
+    }
+    static ngx_resource rc, rd, rm, ro;         /* (NGX reads them through the parameters, during the call) */
+    if (feature) {
+        rc = resource(vc, color, VK_FORMAT_R8G8B8A8_UNORM, rw, rh, 0);
+        rd = resource(vd, depth, VK_FORMAT_R32_SFLOAT, rw, rh, 0);
+        rm = resource(vm, motion, VK_FORMAT_R16G16B16A16_SFLOAT, rw, rh, 0);
+        ro = resource(vo, out, VK_FORMAT_R8G8B8A8_UNORM, ow, oh, 1);
+        layout(cmd, out, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
+        set_p(par, "Color", &rc);
+        set_p(par, "Output", &ro);
+        set_p(par, "Depth", &rd);
+        set_p(par, "MotionVectors", &rm);
+        set_f(par, "Jitter.Offset.X", jx);
+        set_f(par, "Jitter.Offset.Y", jy);
+        set_f(par, "MV.Scale.X", mv_x);
+        set_f(par, "MV.Scale.Y", mv_y);
+        set_f(par, "Sharpness", 0.0f);
+        set_i(par, "Reset", reset || fresh);
+        set_u(par, "DLSS.Render.Subrect.Dimensions.Width", rw);
+        set_u(par, "DLSS.Render.Subrect.Dimensions.Height", rh);
+        set_f(par, "DLSS.Pre.Exposure", 1.0f);
+        set_f(par, "DLSS.Exposure.Scale", 1.0f);
+        r = ngx_evaluate(cmd, feature, par, NULL);
+        layout(cmd, out, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
+    vr = vkEndCommandBuffer(cmd);
+    VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd };
+    if (vr == VK_SUCCESS)
+        vr = vkQueueSubmit(queue, 1, &si, ring_fence[at]);
+    if (vr == VK_SUCCESS)
+        ring_sent[at] = 1;
+    if (vr != VK_SUCCESS || !NGX_OK(r) || !feature) {
+        ready = 0;
+        if (vr != VK_SUCCESS)
+            SDL_snprintf(why, n, "our own commands did not go to the device (Vulkan's answer %d)", (int)vr);
+        else
+            SDL_snprintf(why, n, "%s (NGX's answer 0x%x)", feature ? "the upscaler did not run" : "the upscaler was not made", r);
+        return 0;
+    }
+    stat_frames++;
+    return 1;
+}
+
+#endif

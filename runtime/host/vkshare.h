@@ -10,8 +10,9 @@
  * the one this was made with (the Linux game runs on the system's), or when the check fails, every call
  * here says no and the game goes on as before: the tracer on its own device.
  *
- * The Linux game's alone. The Windows game has no pass-through and is to have none (section 114): there
- * every call here says no. */
+ * The Linux game's alone so far. The Windows game has no pass-through yet: there every call here says no.
+ * (Section 114 had it "is to have none"; decided otherwise on 2026-12-01, section 121: its Vulkan renderer
+ * is to get one too, so that an upscaler can run on it. Not built.) */
 #ifndef VF4FT_VKSHARE_H
 #define VF4FT_VKSHARE_H
 
@@ -27,6 +28,7 @@ typedef struct vkshare_dev {
     Uint32 family;                      /* the queue's */
     SDL_FunctionPointer gipa, gdpa;     /* the real loader's vkGetInstanceProcAddr and vkGetDeviceProcAddr */
     int rays;                           /* made with ray queries and acceleration structures on */
+    int upscale;                        /* made with what NVIDIA's upscaler asks of a device (section 121) */
 } vkshare_dev;
 
 /* The Vulkan device behind SDL's device gpu, after a check that it is that one and that the game's own

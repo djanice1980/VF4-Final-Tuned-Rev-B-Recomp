@@ -233,6 +233,35 @@ static int chip_traces(VkPhysicalDevice pd)
     return bda.bufferDeviceAddress && as.accelerationStructure && rq.rayQuery;
 }
 
+/* What NVIDIA's upscaler (DLSS, through the driver's NGX library; docs/design.md section 121) asks of a
+ * device beside buffer device addresses, which the ray tracing's list has: three extensions, and Vulkan
+ * 1.0's "a shader writes a picture whose format it does not name". 1 when the graphics chip has them all
+ * (NVIDIA's chips; no other has the two of NVIDIA's own) */
+static const char *const upscale_names[3] = { "VK_NVX_binary_import", "VK_NVX_image_view_handle", VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME };
+static int chip_upscales(VkPhysicalDevice pd)
+{
+    PFN_vkEnumerateDeviceExtensionProperties exts =
+        (PFN_vkEnumerateDeviceExtensionProperties)dlsym(lib, "vkEnumerateDeviceExtensionProperties");
+    PFN_vkGetPhysicalDeviceFeatures features = (PFN_vkGetPhysicalDeviceFeatures)dlsym(lib, "vkGetPhysicalDeviceFeatures");
+    if (!exts || !features)
+        return 0;
+    uint32_t n = 0;
+    if (exts(pd, NULL, &n, NULL) < 0 || !n)
+        return 0;
+    VkExtensionProperties have[n];
+    if (exts(pd, NULL, &n, have) < 0)
+        return 0;
+    int found = 0;
+    for (uint32_t i = 0; i < n; i++)
+        for (int k = 0; k < 3; k++)
+            found += !strcmp(have[i].extensionName, upscale_names[k]);
+    if (found != 3)
+        return 0;
+    VkPhysicalDeviceFeatures f;
+    features(pd, &f);
+    return f.shaderStorageImageWriteWithoutFormat != 0;
+}
+
 static VkResult VKAPI_CALL shim_create_device(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci, const VkAllocationCallbacks *a,
                                               VkDevice *out)
 {
@@ -243,7 +272,7 @@ static VkResult VKAPI_CALL shim_create_device(VkPhysicalDevice pd, const VkDevic
     int plain = !asked && !chained(ci->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) &&
                 !chained(ci->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES) &&
                 !chained(ci->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES);
-    int rays = asked;
+    int rays = asked, upscale = 0;
     VkResult r = VK_ERROR_FEATURE_NOT_PRESENT;
     if (plain && ci->enabledExtensionCount < 60 && chip_traces(pd)) {
         const char *names[64];
@@ -265,7 +294,25 @@ static VkResult VKAPI_CALL shim_create_device(VkPhysicalDevice pd, const VkDevic
         with.pNext = &rq;
         with.enabledExtensionCount = n;
         with.ppEnabledExtensionNames = names;
-        r = real_create_device(pd, &with, a, out);
+        /* and what the upscaler asks, where the chip has it (section 121): first with, then without */
+        if (n + 3 <= 64 && chip_upscales(pd)) {
+            VkDeviceCreateInfo more_ci = with;
+            uint32_t m = n;
+            for (int i = 0; i < 3; i++)
+                if (!has(names, m, upscale_names[i]))
+                    names[m++] = upscale_names[i];
+            VkPhysicalDeviceFeatures core;
+            memset(&core, 0, sizeof core);
+            if (ci->pEnabledFeatures)
+                core = *ci->pEnabledFeatures;
+            core.shaderStorageImageWriteWithoutFormat = VK_TRUE;
+            more_ci.enabledExtensionCount = m;
+            more_ci.pEnabledFeatures = &core;
+            r = real_create_device(pd, &more_ci, a, out);
+            upscale = r == VK_SUCCESS;
+        }
+        if (r != VK_SUCCESS)
+            r = real_create_device(pd, &with, a, out);
         rays = r == VK_SUCCESS;
     }
     if (r != VK_SUCCESS)
@@ -284,6 +331,7 @@ static VkResult VKAPI_CALL shim_create_device(VkPhysicalDevice pd, const VkDevic
         d->family = ci->queueCreateInfoCount ? ci->pQueueCreateInfos[0].queueFamilyIndex : 0;
         d->queue = VK_NULL_HANDLE;
         d->rays = rays;
+        d->upscale = upscale;
     }
     pthread_mutex_unlock(&lock);
     return r;

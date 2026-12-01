@@ -5,7 +5,7 @@
 
 #include <vulkan/vulkan_core.h>
 
-#define VKSHIM_VERSION 2
+#define VKSHIM_VERSION 3
 #define VKSHIM_DEVICES 8
 #define VKSHIM_WATCH 16
 
@@ -16,6 +16,7 @@ typedef struct vkshim_device {
     uint32_t family;                /* its first queue's family */
     VkQueue queue;                  /* and that queue (index 0), once the device's maker asked for it */
     int rays;                       /* made with buffer device addresses, acceleration structures and ray queries on */
+    int upscale;                    /* and with what NVIDIA's upscaler asks of a device (docs/design.md section 121) */
 } vkshim_device;
 
 typedef struct vkshim_state {

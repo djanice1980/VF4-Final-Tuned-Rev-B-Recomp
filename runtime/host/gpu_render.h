@@ -84,6 +84,19 @@ void gpu_render_motion_stats(unsigned *frames, Uint64 *jobs, Uint64 *found, unsi
  * this way; over those with a 3D scene, the 2D triangles drawn over it afterwards, and the others. */
 void gpu_render_upscale(int on, float ratio);
 void gpu_render_upscale_stats(unsigned *frames, Uint64 *over, Uint64 *under);
+/* Section 121, on the window's thread, before the first frame: NVIDIA's upscaler (DLSS Super Resolution;
+ * dlss.h) in the plain one's place, where it can be had: the Linux game, the renderer's device shared
+ * through the pass-through and made with what the upscaler asks, NVIDIA's NGX library from the graphics
+ * driver, and NVIDIA's model in the folder models (data: a folder NGX may write its own files into). It
+ * works on what sections 117 to 120 make, so those are to be on: the vectors (gpu_render_motion(1)), the
+ * shifts (gpu_render_jitter(1, ...)) and a draw size (gpu_render_upscale). models NULL or empty (the
+ * default): none. Where it cannot be had, or a frame it cannot do, the picture is brought up the plain way
+ * and the log says why. gpu_render_dlss_stats: frames it upscaled, frames brought up the plain way while
+ * it was wanted, and how often it was made (once, and again for another size). */
+void gpu_render_dlss(const char *models, const char *data);
+void gpu_render_dlss_stats(unsigned *frames, unsigned *plain, unsigned *made);
+/* for a test: the vectors handed to the upscaler times this (1: as they are; -1, 0: to see what wrong ones do) */
+void gpu_render_dlss_mv(float times);
 
 /* on the window's thread, at any time (before gpu_render_init too; it stays over a start again):
  * ray traced light (docs/design.md section 74) by this backend (rt.h), or NULL for none, the

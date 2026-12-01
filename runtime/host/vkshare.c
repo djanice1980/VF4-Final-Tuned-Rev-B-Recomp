@@ -3,10 +3,9 @@
 
 #ifdef _WIN32
 
-/* The Windows game has none of this, and is to have none (the maintainer's decision; docs/design.md section
- * 114): a pass-through in front of the loader is what the Linux game needs to get at SDL's device, and such
- * means stay on the Linux side. What wants one device on Windows is made there the way Windows programs
- * make it. Every call says no */
+/* The Windows game has none of this yet: every call says no. (docs/design.md section 114 had it "is to have
+ * none"; the maintainer decided otherwise on 2026-12-01, section 121: the Windows game's Vulkan renderer is
+ * to get a pass-through too, so that an upscaler can run on it. Not built.) */
 int vkshare_load(const char *path, char *why, size_t n)
 {
     (void)path;
@@ -311,6 +310,7 @@ int vkshare_open(SDL_GPUDevice *gpu, vkshare_dev *dev, char *why, size_t n)
     dev->gipa = (SDL_FunctionPointer)shim->gipa;
     dev->gdpa = (SDL_FunctionPointer)shim->gdpa;
     dev->rays = d.rays;
+    dev->upscale = d.upscale;
     checked = d.device;
     return 1;
 }

@@ -12099,3 +12099,131 @@ Linux, attract sequence to 10100, on a hidden screen (the Radeon):
   replay, the win poses were not measured.
 - A fade to black or to white is no cut here; nothing moves in one.
 - The Windows game builds with it; not run there for this.
+
+## 121. NVIDIA's upscaler in the Linux game (2026-12-01)
+
+DLSS Super Resolution, in the place section 119 left for an upscaler:
+the scene drawn at a size of its own, brought to the shown size by
+NVIDIA's model instead of the plain pass, and the 2D layer drawn over
+it there. A test's option so far (`--dlss FOLDER`); no setting, nothing
+on by default. The Linux game's alone: the Windows game says no to
+every call (`dlss.c`), until its own way is built.
+
+### What it stands on
+
+- The device. DLSS runs on the renderer's own Vulkan device, which SDL
+  keeps to itself; the pass-through of section 114 has it. The
+  pass-through now also switches on what the upscaler asks of a
+  device where the chip has it: `VK_NVX_binary_import`,
+  `VK_NVX_image_view_handle`, `VK_KHR_push_descriptor`, and Vulkan
+  1.0's "a shader writes a picture whose format it does not name"
+  (buffer device addresses it has from the ray tracing's list). Tried
+  first with these, then without, then as SDL asked.
+- NVIDIA's library. The graphics driver brings NGX
+  (`libnvidia-ngx.so.1`); it is loaded at run time. Nothing of
+  NVIDIA's SDK is in the tree: the declarations in `dlss.c` are our
+  own, from the interface's published facts, and what those leave open
+  was found by trying in a prototype outside the tree (which start
+  function takes the folder of models; which slot of the parameters
+  object sets what; the jitter's sign).
+- NVIDIA's model (`libnvidia-ngx-dlss.so.*`). NVIDIA's file, never
+  this project's: the game is told the folder it lies in. How a player
+  comes by it is not decided.
+- Sections 117 to 120: the vectors, the depth beside them, the shifts,
+  the draw size with the 2D layer after, the cut. `--dlss` switches
+  them on.
+
+### A frame in two parts
+
+The upscaler reads pictures the renderer has just drawn, and its
+commands are our own on SDL's queue, so they have to come between
+SDL's. With it on a frame is sent in two parts: the scene, the vectors
+and their depth in a command buffer of the renderer's own, sent at
+once; then the upscaler's commands; then, in the caller's command
+buffer, the rest. (The tracer's sharing went the other way only: it
+writes pictures SDL then samples.)
+
+The pictures it reads are textures whose images are known
+(`vkshare_texture`): the drawn picture, the ray traced one that takes
+its place, the vectors, their depth. SDL keeps such a texture in the
+layout "a shader reads it" between passes, which is what the upscaler
+takes. The picture it writes is one more such texture, made with the
+usage "a compute shader writes it"; our commands move it to the
+general layout and back. A texture whose image the game writes is
+never a pass's target, so that picture is copied pixel for pixel onto
+the shown size's target (the plain pass, sampling nearest), and the 2D
+layer is drawn over it as before.
+
+What it is told each frame: the shift, in the drawn picture's pixels,
+with the scene's own sign; the vectors' scale (they are in the game's
+pixels; times the draw scale they are the drawn picture's); and a
+reset at a cut (section 120) and when it has just been made. It is
+made for a pair of sizes and made anew for another.
+
+Where it cannot be had (no pass-through, another chip, no NGX in the
+driver, no model in the folder) the log says why and the picture is
+brought up the plain way. A frame it cannot do likewise.
+
+### Measured in the prototype, before the game was touched
+
+A still pattern that is known everywhere, drawn 640 x 480 with a shift
+each frame and upscaled to 1280 x 960, against the pattern itself:
+
+| Shift told to the upscaler | Off the pattern (steps of 255, mean) |
+|---|---|
+| the scene's own, both signs kept | 18.3 |
+| one sign turned | 21.0, 25.9 |
+| both turned | 28.4 |
+| none told | 23.6 |
+| (one frame doubled the plain way) | 22.3 |
+
+At 1:1 only the first is clean. The upscale cost 0.83 ms a frame at
+those sizes on the RTX 5070 Ti.
+
+### Checked in the game
+
+Linux, RTX 5070 Ti (driver 620.73.04), attract sequence to vertical
+blank 4400 at the game's pace on a hidden screen, shown 1280 x 960,
+drawn 640 x 480:
+
+- 1,902 frames upscaled, none brought up the plain way; made once.
+  Also with ray tracing Medium and with ambient occlusion.
+- At 1:1 against the same frame drawn at the shown size: as sharp, and
+  the edges the full picture leaves stepped come out smooth. The plain
+  pass's picture of the same frame is soft with stepped edges.
+- The vectors' way, on five frames in motion, each against the frame
+  drawn at the shown size (steps of 255, mean): as they are 4.0, 2.4,
+  1.3, 4.1, 5.4; turned round 5.3, 2.9, 2.3, 5.0, 8.0; left out 4.8,
+  2.5, 2.5, 4.9, 6.3; the plain pass 7.9, 3.4, 5.4, 6.6, 6.8. As they
+  are is the nearest in all five.
+- The end: with NGX left up when its device was destroyed, the game
+  crashed after its last log line. The prototype showed the same, and
+  which stop helps: NGX's stop that names no device (the one that
+  names it crashed there). The game stops NGX before the renderer's
+  textures and device go; it ends clean.
+
+The game ran with no network in these tests: NGX has an updater.
+
+### Known and left
+
+- No setting, no menu row, no quality levels: one draw size, one of
+  NVIDIA's models (the one its "performance" level picks).
+- NGX is started once a run. A renderer started again (another GPU
+  chosen in the menu) draws without it.
+- What NGX's updater does when the game has a network was not looked
+  at; nor whether it can be told not to.
+- How long a frame's upscale takes in the game was not measured.
+- Translucent polygons and the 2D that stays in the scene have no
+  vectors (section 117 draws the solid lists): the upscaler takes them
+  for standing still. Not looked at closely.
+- The depth's direction was not tried the other way round.
+- A fight played by hand, and Windows, were not run.
+
+### The Windows game (decided 2026-12-01, not built)
+
+Section 114 said the Windows game is to have no pass-through. That is
+changed: its Vulkan renderer is to get one too, because an upscaler
+on the default renderer needs the device, and without it a Windows
+player on Vulkan has none (DirectX stays a choice, never the default).
+It serves more than NVIDIA's: an upscaler that runs on any chip needs
+the same. The Direct3D 12 renderer is still to be built as well.

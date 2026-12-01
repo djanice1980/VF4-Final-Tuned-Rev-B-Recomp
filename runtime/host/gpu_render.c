@@ -67,6 +67,7 @@
 #endif
 #include "rt.h"
 #include "vkshare.h"
+#include "dlss.h"
 
 #include <string.h>
 
@@ -466,6 +467,21 @@ static int rt_first;
 static vkshare_dev share;
 static int share_ok, rt_on_share, t_shared_made, t_remake;
 static int t_slot[3] = { -1, -1, -1 };  /* the light's, the reflections', the reach's */
+
+/* Section 121: NVIDIA's upscaler (dlss.h) in the place section 119 left for one. Wanted with a folder for
+ * its model (gpu_render_dlss); started once on the shared device (dl_on); with it the pictures it reads
+ * (the drawn one, the ray traced one that takes its place, the vectors, their depth) and the one it writes
+ * are textures whose images are known (vkshare.h), each with its slot. A frame is then sent in two parts:
+ * the scene in a command buffer of the renderer's own (dl_own), then the upscaler's commands, then the rest
+ * in the caller's */
+enum { DL_COLOR, DL_COLOR2, DL_MOTION, DL_DEPTH, DL_OUT, DL_SLOTS };
+static char dl_models[1024], dl_data[1024];
+static int dl_want, dl_tried, dl_on, t_dl_made, t_dlo_made;
+static int dl_slot[DL_SLOTS] = { -1, -1, -1, -1, -1 };
+static SDL_GPUTexture *t_dlss;
+static SDL_GPUCommandBuffer *dl_own;
+static unsigned stat_dl_frames, stat_dl_plain;
+static float dl_mv_test = 1.0f;         /* a test's: the vectors' scale times this (gpu_render_dlss_mv) */
 static unsigned stat_share_frames, stat_share_lost;     /* frames traced into the textures; times a slot's image went */
 /* passes into textures (section 78): asked for (gpu_render_passes: on, but for a test); each
  * target picture with its depth buffer, as last made; a texture to bind where there is none; the
@@ -1086,10 +1102,16 @@ static int buffer_room(SDL_GPUBuffer **b, Uint32 *size, Uint32 need, SDL_GPUBuff
  * or the traced picture's divisor: the second color target and the traced pictures' textures
  * (w / rt x h / rt, rounded up) are there, and past 1 the depth buffer is one a shader can read */
 /* section 119: the shown size's picture and the 2D layer's depth buffer. 0, or -1 */
-static int out_targets(Uint32 w, Uint32 h)
+static int out_targets(Uint32 w, Uint32 h, int dl)
 {
-    if (t_out && t_ods && w == t_ow && h == t_oh)
+    if (t_out && t_ods && w == t_ow && h == t_oh && dl == t_dlo_made)
         return 0;
+    if (t_dlo_made || t_dl_made)
+        dlss_forget();          /* (its views of the images that go now) */
+    if (t_dlss)
+        SDL_ReleaseGPUTexture(gpu, t_dlss);
+    t_dlss = NULL;
+    dl_slot[DL_OUT] = -1;
     if (t_out)
         SDL_ReleaseGPUTexture(gpu, t_out);
     if (t_ods)
@@ -1107,9 +1129,38 @@ static int out_targets(Uint32 w, Uint32 h)
     ti.format = ds_format;
     ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
     t_ods = SDL_CreateGPUTexture(gpu, &ti);
+    if (dl) {
+        /* section 121: the upscaler's own picture, which it writes and the renderer only samples (a texture
+         * whose image the game writes is never a pass's target: vkshare.h) */
+        ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+        t_dlss = vkshare_texture(gpu, &ti, &dl_slot[DL_OUT]);
+    }
+    t_dlo_made = dl;
     t_ow = w;
     t_oh = h;
-    return t_out && t_ods ? 0 : -1;
+    return t_out && t_ods && (!dl || t_dlss) ? 0 : -1;
+}
+
+/* gpu_render.h (section 121) */
+void gpu_render_dlss(const char *models, const char *data)
+{
+    dl_want = models && models[0];
+    SDL_strlcpy(dl_models, models ? models : "", sizeof dl_models);
+    SDL_strlcpy(dl_data, data ? data : "", sizeof dl_data);
+}
+
+void gpu_render_dlss_mv(float times)
+{
+    dl_mv_test = times;
+}
+
+void gpu_render_dlss_stats(unsigned *frames, unsigned *plain, unsigned *made)
+{
+    unsigned n;
+    dlss_counts(&n, made);
+    *frames = stat_dl_frames;
+    *plain = stat_dl_plain;
 }
 
 void gpu_render_upscale(int on, float ratio)
@@ -1125,12 +1176,17 @@ void gpu_render_upscale_stats(unsigned *frames, Uint64 *over, Uint64 *under)
     *under = stat_under;
 }
 
-static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo)
+static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl)
 {
-    if (t_color && w == t_w && h == t_h && ao == t_ao_made && rt == t_rt_made && mo == t_mo_made && !t_remake &&
+    if (t_color && w == t_w && h == t_h && ao == t_ao_made && rt == t_rt_made && mo == t_mo_made && dl == t_dl_made && !t_remake &&
         (!rt || t_shared_made == rt_on_share))
         return 0;
     t_remake = 0;
+    if (t_dl_made || t_dlo_made)
+        dlss_forget();          /* (section 121: its views of the images that go now) */
+    dl_slot[DL_COLOR] = dl_slot[DL_COLOR2] = dl_slot[DL_MOTION] = dl_slot[DL_DEPTH] = -1;
+    /* section 121: with the upscaler, a picture it reads is a texture whose image is known */
+#define DL_TEXTURE(which) (dl ? vkshare_texture(gpu, &ti, &dl_slot[which]) : SDL_CreateGPUTexture(gpu, &ti))
     if (t_motion)
         SDL_ReleaseGPUTexture(gpu, t_motion);
     if (t_mdepth)
@@ -1162,17 +1218,17 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo)
     ti.height = h;
     ti.layer_count_or_depth = 1;
     ti.num_levels = 1;
-    t_color = SDL_CreateGPUTexture(gpu, &ti);
+    t_color = DL_TEXTURE(DL_COLOR);
     ti.format = ds_format;
     ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | (ao || rt > 1 || mo ? SDL_GPU_TEXTUREUSAGE_SAMPLER : 0);
     t_ds = SDL_CreateGPUTexture(gpu, &ti);
     if (mo) {           /* section 117: the vectors as numbers, or as a picture for a test */
         ti.format = mo >= 2 ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM : MO_FORMAT;
         ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        t_motion = SDL_CreateGPUTexture(gpu, &ti);
+        t_motion = mo == 1 ? DL_TEXTURE(DL_MOTION) : SDL_CreateGPUTexture(gpu, &ti);
         if (mo == 1) {
             ti.format = MO_DEPTH_FORMAT;
-            t_mdepth = SDL_CreateGPUTexture(gpu, &ti);
+            t_mdepth = DL_TEXTURE(DL_DEPTH);
         }
     }
     if (ao) {
@@ -1184,7 +1240,7 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo)
     if (rt) {
         ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        t_color2 = SDL_CreateGPUTexture(gpu, &ti);
+        t_color2 = DL_TEXTURE(DL_COLOR2);
         ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
         ti.width = (w + (Uint32)rt - 1) / (Uint32)rt;
         ti.height = (h + (Uint32)rt - 1) / (Uint32)rt;
@@ -1198,7 +1254,9 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo)
             t_reach = rt_on_share ? vkshare_texture(gpu, &ti, &t_slot[2]) : SDL_CreateGPUTexture(gpu, &ti);
         }
     }
+#undef DL_TEXTURE
     t_shared_made = rt_on_share;
+    t_dl_made = dl;
     t_w = w;
     t_h = h;
     t_ao_made = ao;
@@ -1797,7 +1855,7 @@ static const view_rt_tri *rt_triangles(const view_gpu_frame *f, Uint32 *n)
     return room;
 }
 
-static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
+static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const packet *pkt)
 {
     const view_gpu_frame *f = &pkt->f;
     rt_follow();
@@ -1942,7 +2000,10 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
      * size (ow, oh) after everything, and the 2D layer over the 3D drawn onto that. ds: the drawn
      * picture's pixels a pixel of the game's */
     const Uint32 ow = tw, oh = th;
-    int up = up_want && up_can && out_targets(ow, oh) == 0;
+    /* section 121: the upscaler takes the plain one's place where it is started, the vectors with their
+     * depth are drawn, and the frame can be sent in two parts (late: the caller's command buffer) */
+    const int dl = up_want && up_can && dl_on && dlss_ready() && mo == 1 && late != cmd;
+    int up = up_want && up_can && out_targets(ow, oh, dl) == 0;
     if (up) {
         tw = (Uint32)((float)ow * up_ratio + 0.5f);
         th = (Uint32)((float)oh * up_ratio + 0.5f);
@@ -1968,7 +2029,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
                     SDL_Log("gpu_render: a traced picture's texture lost its image (vertical blank %u): the targets are "
                             "made anew; said once", f->frame);
             }
-    if (targets(tw, th, ao_want && ao_can, (int)rdiv, mo))
+    if (targets(tw, th, ao_want && ao_can, (int)rdiv, mo, dl && up))
         return;
     /* into: this frame's traced pictures go straight into the textures (the tracer is on this device and
      * each texture has its image) */
@@ -2297,9 +2358,32 @@ static void draw(SDL_GPUCommandBuffer *cmd, const packet *pkt)
         ot.texture = t_out;
         ot.load_op = SDL_GPU_LOADOP_DONT_CARE;
         ot.store_op = SDL_GPU_STOREOP_STORE;
+        /* Section 121: the upscaler's turn. What was drawn so far is sent (the renderer's own command
+         * buffer), the upscaler's commands follow it on the queue and write its picture, and the rest of
+         * the frame goes into the caller's command buffer: that picture, copied pixel for pixel onto the
+         * shown size's target in the plain one's place. A frame it cannot do is brought up the plain way */
+        SDL_GPUTexture *shown = t_final;
+        if (cmd != late) {
+            Uint64 ic = dl ? vkshare_image(dl_slot[t_final == t_color2 ? DL_COLOR2 : DL_COLOR]) : 0, im = dl ? vkshare_image(dl_slot[DL_MOTION]) : 0,
+                   id = dl ? vkshare_image(dl_slot[DL_DEPTH]) : 0, io = dl ? vkshare_image(dl_slot[DL_OUT]) : 0;
+            SDL_SubmitGPUCommandBuffer(cmd);
+            dl_own = NULL;
+            cmd = late;
+            char why[160] = "";
+            if (dl && dlss_frame(ic, id, im, io, tw, th, ow, oh, f->jitter[0] * ds, f->jitter[1] * ds, ds * dl_mv_test, ds * dl_mv_test, cut_last, why,
+                                 sizeof why)) {
+                shown = t_dlss;
+                stat_dl_frames++;
+            } else {
+                if (dl && !stat_dl_plain)
+                    SDL_Log("gpu_render: the upscaler did not take a frame (vertical blank %u: %s): brought up the plain way%s",
+                            f->frame, why, dlss_ready() ? "; said once" : ", and so from here on");
+                stat_dl_plain++;
+            }
+        }
         rp = SDL_BeginGPURenderPass(cmd, &ot, 1, NULL);
         SDL_BindGPUGraphicsPipeline(rp, pl_up);
-        SDL_GPUTextureSamplerBinding from = { t_final, smp_linear };
+        SDL_GPUTextureSamplerBinding from = { shown, shown == t_dlss ? smp_texel : smp_linear };
         SDL_BindGPUFragmentSamplers(rp, 0, &from, 1);
         float uu[4] = { 1.0f / (float)ow, 1.0f / (float)oh, 0, 0 };
         SDL_PushGPUFragmentUniformData(cmd, 0, uu, sizeof uu);
@@ -2373,7 +2457,28 @@ SDL_GPUTexture *gpu_render_frame(SDL_GPUCommandBuffer *cmd, Uint32 *w, Uint32 *h
         const float dsc = (float)scale * (up_want && up_can ? up_ratio : 1.0f);
         pk[r].f.jitter[0] = (jit_last[0] = j[0]) / dsc;
         pk[r].f.jitter[1] = (jit_last[1] = j[1]) / dsc;
-        draw(cmd, &pk[r]);
+        /* section 121: the upscaler, started once, on the shared device */
+        if (dl_want && !dl_tried && share_ok) {
+            char why[240];
+            dl_tried = 1;
+            dl_on = dlss_start(&share, dl_models, dl_data, why, sizeof why);
+            if (dl_on)
+                SDL_Log("gpu_render: NVIDIA's upscaler (DLSS Super Resolution) started on the renderer's device; its model from %s", dl_models);
+            else
+                SDL_Log("gpu_render: no upscaler of NVIDIA's (%s): the picture is brought up the plain way", why);
+        } else if (dl_want && !dl_tried) {
+            dl_tried = 1;
+            SDL_Log("gpu_render: no upscaler of NVIDIA's (the renderer's device is not shared: the pass-through is not in place): "
+                    "the picture is brought up the plain way");
+        }
+        /* with it, the frame's first part goes into a command buffer of the renderer's own, sent before
+         * the upscaler's commands (draw); what is left of one draw did not send is sent here */
+        dl_own = dl_on && dlss_ready() && up_want && up_can && mo_want == 1 ? SDL_AcquireGPUCommandBuffer(gpu) : NULL;
+        draw(dl_own ? dl_own : cmd, cmd, &pk[r]);
+        if (dl_own) {
+            SDL_SubmitGPUCommandBuffer(dl_own);
+            dl_own = NULL;
+        }
         SDL_LockMutex(lock);
         pk_reading = -1;
         SDL_UnlockMutex(lock);
@@ -2403,6 +2508,15 @@ void gpu_render_quit(void)
 {
     if (!gpu)
         return;
+    /* section 121: the upscaler's own things first (its views of the textures released below). NGX is
+     * started once a run: a renderer started again draws without it */
+    dlss_stop();
+    if (t_dlss)
+        SDL_ReleaseGPUTexture(gpu, t_dlss);
+    t_dlss = NULL;
+    dl_on = t_dl_made = t_dlo_made = 0;
+    for (int i = 0; i < DL_SLOTS; i++)
+        dl_slot[i] = -1;
     for (int a = 0; a < 3; a++)
         for (int b = 0; b < 8; b++)
             for (int c = 0; c < 2; c++)
