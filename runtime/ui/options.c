@@ -144,6 +144,13 @@ const option_info options[OPT_COUNT] = {
                         "meet (a foot on the floor) are a little darker, which gives the picture more depth. It "
                         "needs a little more of the graphics chip. The scores and bars are not touched. A change "
                         "applies at once.", 0 },
+    /* section 122. (NVIDIA and DLSS are NVIDIA Corporation's names: said as plain words, no mark of theirs) */
+    /* nine lines in the launcher's panel */
+    [OPT_UPSCALER] = { "Upscaler",
+                       "Off: the picture is drawn at the size it is shown at. DLSS: the 3D scene is drawn at half "
+                       "that size and brought up by NVIDIA's DLSS Super Resolution; scores and bars stay sharp. "
+                       "It needs an NVIDIA RTX graphics chip and a file of NVIDIA's (59 MB) that the launcher "
+                       "fetches when you ask.", 0 },
     /* option_about has this text with DirectX 12's sentence where that is offered */
     [OPT_RAYTRACING] = { "Ray tracing", RT_ABOUT_1 RT_ABOUT_2, 0 },
     /* eight lines in the launcher's panel, for the note under it (docs/design.md section 107) */
@@ -405,6 +412,11 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
         SDL_strlcpy(buf, oc[s->occlusion], n);
         break;
     }
+    case OPT_UPSCALER: {
+        static const char *const up[UPSCALERS] = { "Off", "DLSS" };
+        SDL_strlcpy(buf, up[s->upscaler], n);
+        break;
+    }
     case OPT_RAYTRACING: {
         static const char *const rt[RAYTRACINGS] = { "Off", "Vulkan", "DirectX 12" };
         /* DirectX 12 where it is not offered: the game draws without (the hosts set it to off on reading) */
@@ -605,6 +617,7 @@ void option_change(settings *s, int o, int d)
     case OPT_SKIP: s->skip = wrap(s->skip, d, SKIPS); break;
     case OPT_STATS: s->stats = wrap(s->stats, d, STATS); break;
     case OPT_OCCLUSION: s->occlusion = wrap(s->occlusion, d, OCCLUSIONS); break;
+    case OPT_UPSCALER: s->upscaler = wrap(s->upscaler, d, UPSCALERS); break;
     case OPT_RAYTRACING:
         s->raytracing = wrap(s->raytracing, d, RAYTRACINGS);
         if (s->raytracing == RAYTRACING_DIRECTX && !directx_offered)    /* the Windows game's alone */

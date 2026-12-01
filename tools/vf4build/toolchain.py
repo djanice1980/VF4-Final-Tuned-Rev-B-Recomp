@@ -8,6 +8,14 @@ and checked by SHA-256 (docs/design.md, section 3).
 
 Both are freely redistributable. For the native Linux build the system's
 own C compiler and SDL3 are used instead (nothing is downloaded).
+
+And one file that is NOT this project's and not freely redistributable,
+fetched only when the player asks for it and has been told (docs/design.md
+section 122):
+
+  nvidia-dlss  NVIDIA's model for DLSS Super Resolution, from NVIDIA's own
+               repository, under NVIDIA's license (FILES has what the
+               player is told: its name, where from, how large, the license)
 """
 import hashlib
 import os
@@ -34,6 +42,25 @@ PINS = {
     "sdl3-mingw": (
         "%s/libsdl-org/SDL/releases/download/release-%s/SDL3-devel-%s-mingw.zip" % (_GH, SDL3_VER, SDL3_VER),
         "5d321d3d2d499cfabad3023921e4b56bbec03558060f4e195ce626d200126442", 5475969),
+}
+
+
+# Single files, kept as they come (fetch_file): name -> (url, SHA-256, size, the file's name, whose it is and
+# under what terms). THE ONE PLACE these facts are written: the launcher's note to the player is made from
+# them (tools/fetch_upscaler.py info), so a new version of NVIDIA's file is a change here and nowhere else. NVIDIA's model is pinned to a commit of NVIDIA's repository, so the address always gives
+# the same file; the SHA-256 is checked all the same.
+NVIDIA_DLSS_VER = "310.9.16"
+_NVIDIA_DLSS_COMMIT = "9981c6350dc58c0ce21f024fd65e31e851c31689"      # NVIDIA/DLSS, tag v310.9.16
+FILES = {
+    "nvidia-dlss-linux": (
+        "https://raw.githubusercontent.com/NVIDIA/DLSS/%s/lib/Linux_x86_64/rel/libnvidia-ngx-dlss.so.%s"
+        % (_NVIDIA_DLSS_COMMIT, NVIDIA_DLSS_VER),
+        "30982c937afed85c96b8d313323de9a650a2eec6de1bb0f714b21750f4ce98f6", 59481944,
+        "libnvidia-ngx-dlss.so.%s" % NVIDIA_DLSS_VER,
+        {"owner": "NVIDIA Corporation",
+         "version": NVIDIA_DLSS_VER,
+         "repo": "github.com/NVIDIA/DLSS",
+         "license": "github.com/NVIDIA/DLSS/blob/v%s/LICENSE.txt" % NVIDIA_DLSS_VER}),
 }
 
 
@@ -108,6 +135,27 @@ def fetch(name, log=print, cache=None):
     with open(stamp, "w") as f:
         f.write(sha256 + "\n")
     os.remove(archive)
+    return target
+
+
+def fetch_file(name, log=print, cache=None, url=None):
+    """The folder the single file `name` lies in, under its own name (downloaded and checked the first time).
+    url: another address for the same file (a test's: the SHA-256 is the pinned one all the same)."""
+    pinned, sha256, size, filename, _ = FILES[name]
+    cache = cache or cache_dir()
+    target = os.path.join(cache, name)
+    dest = os.path.join(target, filename)
+    stamp = os.path.join(target, ".vf4ft-sha256")
+    if os.path.isfile(stamp) and open(stamp).read().strip() == sha256 and os.path.isfile(dest) and os.path.getsize(dest) == size:
+        return target
+    os.makedirs(target, exist_ok=True)
+    if not (os.path.isfile(dest) and _sha256(dest) == sha256):
+        try:
+            _download(url or pinned, dest, sha256, size, log)
+        except OSError as e:
+            raise ToolchainError("cannot download %s: %s" % (url or pinned, e))
+    with open(stamp, "w") as f:
+        f.write(sha256 + "\n")
     return target
 
 

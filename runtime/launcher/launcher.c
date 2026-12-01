@@ -107,6 +107,9 @@ static char picked_path[1024];
 static SDL_AtomicInt picked_game;   /* the same for the install folder's dialog */
 static char picked_game_path[1024];
 static char game_file[1024];        /* launcher-game.txt */
+static char upf_asked_file[1024];   /* launcher-upscaler.txt: the main page's question about DLSS was answered */
+static int upf_asked;
+static int upf_seen = -1;           /* what the game's folder has of NVIDIA's file (upf_look); -1: to be looked at */
 static char found_path[1024];       /* a set find_set found: offered, used once the player says so */
 static char saves_from[1024];       /* the install before Change: its user/ goes into the new one at Build */
 static char game_note[400];         /* the Build page's line about the install folder */
@@ -217,6 +220,8 @@ static void find_paths(void)
     snprintf(game, sizeof game, "%sgame", base);
     snprintf(set_file, sizeof set_file, "%slauncher-set.txt", base);
     snprintf(game_file, sizeof game_file, "%slauncher-game.txt", base);
+    snprintf(upf_asked_file, sizeof upf_asked_file, "%slauncher-upscaler.txt", base);
+    upf_asked = exists(upf_asked_file);
     char *g = SDL_LoadFile(game_file, NULL);
     if (g) {
         g[strcspn(g, "\r\n")] = 0;
@@ -251,6 +256,7 @@ static void load_install(void)
     snprintf(p, sizeof p, "%s/build.json", game);
     char *s = SDL_LoadFile(p, &n);
     built = s != NULL;
+    upf_seen = -1;
     built_linux = 0;
     built_ver[0] = 0;
     if (s) {
@@ -340,7 +346,7 @@ static int found_set(const char *dir)
 static const char *const install_names[] = {
     "build", "data", "user", "build.log", "build.json", "build.json.part", "READ ME.txt", "Font license.txt",
     "vf4ft.exe", "vf4ft", "SDL3.dll", "vf4ft.log", "vkd3d-proton.cache", "vkd3d-proton.cache.write",
-    "vf4ft.dxvk-cache", "steam-art", "libvf4ft-vk.so", NULL};
+    "vf4ft.dxvk-cache", "steam-art", "libvf4ft-vk.so", "nvidia-dlss", NULL};
 
 typedef struct dir_look { int entries, others; char other[128]; } dir_look;
 
@@ -680,7 +686,7 @@ static void win_show(void);
 
 /* a note over the Play page (Add to Steam's, and Play's under plain Wine): only its buttons answer */
 enum { POP_NONE, POP_FROM_STEAM, POP_CLOSE_STEAM, POP_ADDED, POP_WINE, POP_RENAME, POP_DELETE, POP_RINGNAME, POP_TWO,
-       POP_JOIN, POP_CODE };
+       POP_JOIN, POP_CODE, POP_UPSCALER, POP_DLSS_ASK };
 static int pop;
 static int steam_proton;            /* the tool set Proton for the entry */
 static void pop_open(int kind);
@@ -1585,7 +1591,7 @@ enum {
     B_REBUILD, B_FILES, B_UPDATE, B_DONE, B_UPD_NOW, B_UPD_CLOSE, B_UPD_CANCEL, B_CHECK, B_USE_FOUND, B_GAME_DIR,
     B_DIRECT, B_POP_OK, B_POP_RETRY, B_POP_PLAY, B_POP_STEAM, B_POP_YES,
     B_CP_P1, B_CP_P2, B_CP_EDIT, B_CP_NEW, B_CP_COPY, B_CP_RENAME, B_CP_DELETE, B_ED_SAVE, B_ED_CANCEL,
-    B_TWO, B_POP_HOST, B_POP_HOST2, B_POP_JOIN, B_POP_JOIN_GO, B_POP_CODE_GO, B_COUNT
+    B_TWO, B_POP_HOST, B_POP_HOST2, B_POP_JOIN, B_POP_JOIN_GO, B_POP_CODE_GO, B_POP_FETCH, B_POP_DLSS_YES, B_COUNT
 };
 static int focus = -1;
 #define HITS 24
@@ -1666,6 +1672,293 @@ static int enabled(int b)
     }
 }
 
+/* ---- NVIDIA's file for the Upscaler row (docs/design.md section 122). DLSS needs NVIDIA's model, which is
+ * NVIDIA's file and no part of this project or of a release: tools/fetch_upscaler.py downloads it from
+ * NVIDIA's own repository into the game's folder, and only when the player has chosen to, on a note that says
+ * what it is, whose, where from, how large and under which license. The note is the place NVIDIA and DLSS are
+ * named and credited.
+ *
+ * Which file that is (its name, version, size, SHA-256, where from, the license's address) is written in one
+ * place, tools/vf4build/toolchain.py, and asked of the tool ("info") the first time it is needed: a release
+ * that pins another version of NVIDIA's file has a note that says so with no change here. With the pinned
+ * file known, a file in the game's folder is the pinned one, another version of it (an older release
+ * fetched it), or not there. ---- */
+typedef struct upf_facts {
+    int ok;                         /* the tool said them */
+    char file[96], version[32], sha[80], repo[96], license[200];
+    long long size;
+} upf_facts;
+static upf_facts uf;
+
+static void upf_info(void)
+{
+    static int done;
+    if (done)
+        return;
+    done = 1;
+    char script[1100];
+    snprintf(script, sizeof script, "%stools/fetch_upscaler.py", root);
+    const char *args[] = {python, "-I", script, "info", NULL};
+    SDL_Process *p = root[0] && python[0] ? SDL_CreateProcess(args, true) : NULL;
+    size_t n = 0;
+    int code = -1;
+    char *out = p ? SDL_ReadProcess(p, &n, &code) : NULL;
+    if (p)
+        SDL_DestroyProcess(p);
+    for (char *l = out; l && *l;) {
+        char *e = l + strcspn(l, "\r\n");
+        char *next = *e ? e + 1 : e;
+        *e = 0;
+        char key[24], val[200];
+        if (sscanf(l, "@info %23s %199[^\n]", key, val) == 2) {
+            if (!strcmp(key, "file")) SDL_strlcpy(uf.file, val, sizeof uf.file);
+            else if (!strcmp(key, "version")) SDL_strlcpy(uf.version, val, sizeof uf.version);
+            else if (!strcmp(key, "sha256")) SDL_strlcpy(uf.sha, val, sizeof uf.sha);
+            else if (!strcmp(key, "repo")) SDL_strlcpy(uf.repo, val, sizeof uf.repo);
+            else if (!strcmp(key, "license")) SDL_strlcpy(uf.license, val, sizeof uf.license);
+            else if (!strcmp(key, "size")) uf.size = SDL_strtoll(val, NULL, 10);
+        }
+        l = next;
+    }
+    SDL_free(out);
+    uf.ok = code == 0 && uf.file[0] && uf.version[0] && uf.sha[0] && uf.repo[0] && uf.license[0] && uf.size > 0;
+    if (uf.ok)
+        say("upscaler: NVIDIA's file as this release pins it: %s (%lld bytes)", uf.file, uf.size);
+    else
+        say("upscaler: the builder's tool did not say which file of NVIDIA's (%s)", p ? "its answer was not understood" : "it could not be started");
+}
+
+enum { UF_ASK, UF_RUNNING, UF_DONE, UF_FAILED };
+static int upf, upf_pct = -1;
+/* The question on the main page, asked once: "Do you plan on using DLSS?". Asked where it can matter: a Linux
+ * game is built, no file of NVIDIA's is beside it, and the graphics driver brings NVIDIA's NGX library (which
+ * is looked for by loading it: listing the graphics chips would wake every one of them). Yes goes on to the
+ * note that says what is fetched, and from it to the download; with the file in place the setting is switched
+ * to DLSS. Either answer is remembered (launcher-upscaler.txt beside the launcher): it is not asked again, and
+ * Settings, Picture, Upscaler stays the way to change one's mind.
+ * And once for each newer file a release pins: where the game's folder has another version of NVIDIA's file
+ * than the pinned one, the same note comes up on the main page, saying so (Download, Not now). Which pinned
+ * file was offered last is remembered in the same file's second line. */
+static int upf_main;                /* the note was opened from the main page */
+static char upf_answer[16], upf_offered[80];
+#define UPF_QUESTION \
+    "DLSS is NVIDIA's upscaler for its RTX graphics chips: the game draws the 3D scene at half the size and " \
+    "NVIDIA's model brings it up to the full picture, which asks less of the graphics chip and smooths edges.\n" \
+    "It needs one file of NVIDIA's, which the launcher would fetch. Yes shows what that file is and where it " \
+    "comes from before anything is downloaded.\n" \
+    "You can change this at any time: Settings, Picture, Upscaler."
+
+static int ngx_here(void)
+{
+#ifdef _WIN32
+    return 0;
+#else
+    static int known = -1;
+    if (known < 0) {
+        SDL_SharedObject *o = SDL_LoadObject("libnvidia-ngx.so.1");
+        known = o != NULL;
+        if (o)
+            SDL_UnloadObject(o);
+    }
+    return known;
+#endif
+}
+
+/* launcher-upscaler.txt: the answer, and "offered SHA" */
+static void upf_mem_load(void)
+{
+    static int done;
+    if (done)
+        return;
+    done = 1;
+    char *m = SDL_LoadFile(upf_asked_file, NULL);
+    if (!m)
+        return;
+    SDL_strlcpy(upf_answer, m, sizeof upf_answer);
+    upf_answer[strcspn(upf_answer, "\r\n")] = 0;
+    const char *o = strstr(m, "offered ");
+    if (o) {
+        SDL_strlcpy(upf_offered, o + 8, sizeof upf_offered);
+        upf_offered[strcspn(upf_offered, "\r\n")] = 0;
+    }
+    SDL_free(m);
+}
+
+static void upf_mem_save(void)
+{
+    SDL_IOStream *f = SDL_IOFromFile(upf_asked_file, "w");
+    if (f) {
+        SDL_IOprintf(f, "%s\n", upf_answer[0] ? upf_answer : "not asked");
+        if (upf_offered[0])
+            SDL_IOprintf(f, "offered %s\n", upf_offered);
+        SDL_CloseIO(f);
+    }
+}
+
+static void upf_answered(const char *what)
+{
+    upf_mem_load();
+    upf_asked = 1;
+    SDL_strlcpy(upf_answer, what, sizeof upf_answer);
+    upf_mem_save();
+    say("upscaler: the main page's question was answered: %s", what);
+}
+static char upf_error[300];
+static SDL_Process *fproc;
+static SDL_IOStream *fproc_out, *fproc_in;
+static char fpartial[512];
+static size_t nfpartial;
+
+/* What the game's folder has of NVIDIA's file (the tool's stamp beside it holds its SHA-256): 0 nothing,
+ * 1 the pinned file, 2 another version of it. Looked at once, and again when upf_seen is set back to -1 (the
+ * install folder was read anew; a fetch ended). When the tool could not say which file is pinned, a file that
+ * is there counts as the pinned one: nothing is offered that cannot be named */
+static int upf_look(void)
+{
+    if (upf_seen >= 0)
+        return upf_seen;
+    char p[1300];
+    snprintf(p, sizeof p, "%s%snvidia-dlss%s.vf4ft-sha256", game, DIR_SEP, DIR_SEP);
+    char *have = game[0] ? SDL_LoadFile(p, NULL) : NULL;
+    if (!have)
+        return upf_seen = 0;
+    have[strcspn(have, "\r\n")] = 0;
+    upf_info();
+    upf_seen = !uf.ok || !strcmp(have, uf.sha) ? 1 : 2;
+    SDL_free(have);
+    return upf_seen;
+}
+
+static int upf_have(void)
+{
+    return upf_look() == 1;
+}
+
+/* the note's words about the file, from what the tool said: the first time, or for a newer file than the
+ * game's folder has */
+static const char *upf_ask_text(int newer)
+{
+    static char t[1400];
+    upf_info();
+    if (!uf.ok)
+        return "The builder's tool did not say which file of NVIDIA's this release uses, so nothing can be "
+               "fetched. launcher.log has more.";
+    snprintf(t, sizeof t,
+             "%s NVIDIA's model for DLSS Super Resolution %s (%s, %lld MB).\n"
+             "Download fetches it from NVIDIA's own repository, %s, checks it, and puts it into the game's folder "
+             "(nvidia-dlss)%s. Nothing else is fetched and nothing is sent.\n"
+             "It is NVIDIA's software under NVIDIA's license, which you accept by using it: %s\n"
+             "DLSS is NVIDIA's technology. NVIDIA and DLSS are trademarks of NVIDIA Corporation. This project is "
+             "not NVIDIA's and is not endorsed by NVIDIA.",
+             newer ? "This release was made with a newer file of NVIDIA's than the one in the game's folder:"
+                   : "DLSS needs one file that is NVIDIA's and no part of this project:",
+             uf.version, uf.file, (uf.size + 500000) / 1000000, uf.repo,
+             newer ? ", in the older one's place. DLSS goes on working with the older file if you do not" : "",
+             uf.license);
+    return t;
+}
+
+static void upf_start(void)
+{
+    if (fproc)
+        return;
+    char script[1100];
+    snprintf(script, sizeof script, "%stools/fetch_upscaler.py", root);
+    const char *args[] = {python, "-I", script, "fetch", game, "--launcher", NULL};
+    SDL_PropertiesID pr = SDL_CreateProperties();
+    SDL_SetPointerProperty(pr, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
+    SDL_SetNumberProperty(pr, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+    SDL_SetBooleanProperty(pr, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
+    SDL_SetNumberProperty(pr, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);   /* closing it cancels */
+    fproc = SDL_CreateProcessWithProperties(pr);
+    SDL_DestroyProperties(pr);
+    upf_error[0] = 0;
+    upf_pct = -1;
+    nfpartial = 0;
+    if (!fproc) {
+        snprintf(upf_error, sizeof upf_error, "cannot start %.120s: %.150s", python, SDL_GetError());
+        say("upscaler: %s", upf_error);
+        upf = UF_FAILED;
+        return;
+    }
+    fproc_out = SDL_GetProcessOutput(fproc);
+    fproc_in = SDL_GetProcessInput(fproc);
+    upf = UF_RUNNING;
+    say("upscaler: fetching NVIDIA's file (%s) into %s%snvidia-dlss", uf.file, game, DIR_SEP);
+}
+
+static void upf_line(const char *l)
+{
+    int p;
+    if (sscanf(l, "@pct %d", &p) == 1) {
+        upf_pct = p;
+    } else if (!strncmp(l, "error: ", 7)) {
+        SDL_strlcpy(upf_error, l + 7, sizeof upf_error);
+        say("upscaler: %s", l + 7);
+    } else if (l[0] != '@' && l[0] != ' ') {
+        say("upscaler: %s", l);
+    }
+}
+
+static void upf_pump(void)
+{
+    if (!fproc)
+        return;
+    char b[512];
+    for (;;) {
+        size_t n = fproc_out ? SDL_ReadIO(fproc_out, b, sizeof b) : 0;
+        if (n == 0)
+            break;
+        for (size_t i = 0; i < n; i++) {
+            if (b[i] == '\n' || nfpartial == sizeof fpartial - 1) {
+                fpartial[nfpartial] = 0;
+                if (nfpartial && fpartial[nfpartial - 1] == '\r')
+                    fpartial[nfpartial - 1] = 0;
+                if (fpartial[0])
+                    upf_line(fpartial);
+                nfpartial = 0;
+            } else {
+                fpartial[nfpartial++] = b[i];
+            }
+        }
+    }
+    int code = 0;
+    if (!SDL_WaitProcess(fproc, false, &code))
+        return;
+    SDL_DestroyProcess(fproc);        /* it closes the streams still open */
+    fproc = NULL;
+    fproc_out = fproc_in = NULL;
+    upf_seen = -1;      /* the folder is looked at anew */
+    if (code == 0 && upf_have()) {
+        upf = UF_DONE;
+        say("upscaler: NVIDIA's file is in place");
+        if (upf_main) {         /* asked for on the main page: the setting is switched to DLSS */
+            char p[1100], dir[1100];
+            settings own;
+            snprintf(p, sizeof p, "%s/user/settings.txt", game);
+            snprintf(dir, sizeof dir, "%s/user", game);
+            if (!exists(dir))
+                SDL_CreateDirectory(dir);
+            settings_defaults_here(&own);
+            settings_load(&own, p, NULL);
+            own.upscaler = UPSCALER_DLSS;
+            if (settings_save(&own, p))
+                say("upscaler: cannot write %s: %s", p, SDL_GetError());
+            else
+                say("upscaler: Upscaler is set to DLSS in %s", p);
+        }
+    } else if (code == 3) {
+        say("upscaler: the download was cancelled");
+        if (pop == POP_UPSCALER)
+            pop = POP_NONE;
+        upf = UF_ASK;
+    } else {
+        upf = UF_FAILED;
+        if (!upf_error[0])
+            snprintf(upf_error, sizeof upf_error, "the download ended with code %d", code);
+    }
+}
+
 /* the page's buttons, in the order the arrows go through them */
 static int page_buttons(int *ids)
 {
@@ -1688,6 +1981,10 @@ static int page_buttons(int *ids)
             ids[n++] = B_POP_JOIN_GO;
         if (pop == POP_CODE)
             ids[n++] = B_POP_CODE_GO;
+        if (pop == POP_UPSCALER && upf == UF_ASK && built && uf.ok)
+            ids[n++] = B_POP_FETCH;
+        if (pop == POP_DLSS_ASK)
+            ids[n++] = B_POP_DLSS_YES;
         ids[n++] = B_POP_OK;
         return n;
     }
@@ -1756,12 +2053,18 @@ enum { T_GAME, T_CARDS, T_PICTURE, T_SOUND, T_PAD, T_KEYS, T_COUNT };
 static const char *const tab_names[T_COUNT] = { "Game", "Cards", "Picture", "Sound", "Gamepad", "Keyboard" };
 /* the option tabs' rows (the Cards tab lists the card profiles, the
  * controls tabs the actions) */
-#define ST_ROWS 20      /* a tab's rows at most, with the -1 that ends them */
+#define ST_ROWS 22      /* a tab's rows at most, with the -1 that ends them */
+/* the Upscaler row (docs/design.md section 122): the Linux game's alone so far */
+#ifdef _WIN32
+#define UPSCALER_ROW
+#else
+#define UPSCALER_ROW OPT_UPSCALER,
+#endif
 static const int tab_rows[T_COUNT][ST_ROWS] = {
     [T_GAME] = { OPT_CREDITS, OPT_CARDS, OPT_NETWORK, OPT_REGION, OPT_LATENCY, -1 },
     [T_CARDS] = { -1 },
     [T_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_PICTURE, OPT_FILTER,
-                    OPT_RENDERER, OPT_GPU, OPT_SCALE, OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
+                    OPT_RENDERER, OPT_GPU, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
                     OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
     [T_SOUND] = { OPT_SOUND, OPT_VOLUME, -1 },
     [T_PAD] = { -1 }, [T_KEYS] = { -1 },
@@ -2588,6 +2891,12 @@ static void st_change(int o, int d)
     option_change(&st, o, d);
     if (o == OPT_DISPLAY)
         modes_refresh();        /* another display's modes */
+    /* section 122: DLSS chosen and NVIDIA's file not beside the game: the note that says what would be
+     * fetched, before anything is */
+    if (o == OPT_UPSCALER && st.upscaler == UPSCALER_DLSS && st.renderer == RENDERER_GPU && !upf_have() && !fproc) {
+        upf = UF_ASK;
+        pop_open(POP_UPSCALER);
+    }
     if (o == OPT_RENDERER || o == OPT_GPU || o == OPT_PROFILE)     /* (a profile sets the GPU renderer) */
         renderer_follow(&st, "Settings");
 }
@@ -3009,7 +3318,37 @@ static void press(int b)
         focus = B_STEAM;
         press(B_STEAM);
         break;
+    case B_POP_FETCH:
+        upf_start();
+        focus = B_POP_OK;
+        break;
+    case B_POP_DLSS_YES:    /* the main page's question: Yes goes on to the note that says what is fetched */
+        upf_answered("yes");
+        upf = UF_ASK;
+        upf_main = 1;
+        pop_open(POP_UPSCALER);
+        break;
     case B_POP_OK:
+        if (pop == POP_UPSCALER) {
+            if (upf == UF_RUNNING && fproc_in) {    /* Cancel: the tool sees its input end, and says so */
+                say("upscaler: cancelling");
+                SDL_CloseIO(fproc_in);
+                fproc_in = NULL;
+                break;
+            }
+            if (upf != UF_DONE && upf_look() == 0 && !upf_main)
+                st.upscaler = UPSCALER_OFF;      /* not fetched: the row goes back to Off */
+            pop = POP_NONE;
+            focus = upf_main ? B_PLAY : -1;
+            upf_main = 0;
+            break;
+        }
+        if (pop == POP_DLSS_ASK) {      /* Not now */
+            upf_answered("not now");
+            pop = POP_NONE;
+            focus = B_PLAY;
+            break;
+        }
         if (text_pop())
             SDL_StopTextInput(win);
         if (pop == POP_JOIN) {      /* Back: Host or Join again */
@@ -3698,7 +4037,8 @@ static void draw_settings(void)
         int o = tab_rows[st_tab][st_row];
         const char *note = NULL;
         static char whole[2 * GPU_NAME_MAX + DISPLAY_NAME_MAX + 100];
-        if ((o == OPT_GPU || o == OPT_SCALE || o == OPT_OCCLUSION || o == OPT_RAYTRACING || o == OPT_RAYQUALITY) &&
+        if ((o == OPT_GPU || o == OPT_SCALE || o == OPT_OCCLUSION || o == OPT_RAYTRACING || o == OPT_RAYQUALITY ||
+             o == OPT_UPSCALER) &&
             st.renderer != RENDERER_GPU)
             note = "The Software renderer does not use it.";     /* as the game's menu says */
         else if (o == OPT_SCREENMODE && st.fullscreen != FULLSCREEN_EXCLUSIVE)
@@ -3789,7 +4129,9 @@ static float pop_text(float x, float y, float w, const char *text, int draw)
 
 static void pop_open(int kind)
 {
-    say("%s", kind == POP_FROM_STEAM    ? "Add to Steam: the note to close Steam and open the launcher again"
+    say("%s", kind == POP_UPSCALER      ? "the note before NVIDIA's file for DLSS is fetched (Download, Cancel)"
+              : kind == POP_DLSS_ASK    ? "the main page's question: Do you plan on using DLSS? (Yes, Not now)"
+              : kind == POP_FROM_STEAM  ? "Add to Steam: the note to close Steam and open the launcher again"
               : kind == POP_CLOSE_STEAM ? "Add to Steam: the note to close Steam (Try again)"
               : kind == POP_WINE        ? "Play: the note on plain Wine (Add to Steam, Play anyway, Cancel)"
               : kind == POP_RENAME      ? "Cards: Rename"
@@ -3803,7 +4145,8 @@ static void pop_open(int kind)
     focus = kind == POP_CLOSE_STEAM ? B_POP_RETRY : kind == POP_WINE ? B_POP_STEAM
           : kind == POP_RENAME || kind == POP_RINGNAME ? B_POP_YES
           : kind == POP_TWO ? (two_choice == TWO_HOST2 ? B_POP_HOST2 : two_choice == TWO_JOIN ? B_POP_JOIN : B_POP_HOST)
-          : kind == POP_JOIN ? B_POP_JOIN_GO : kind == POP_CODE ? B_POP_CODE_GO : B_POP_OK;
+          : kind == POP_JOIN ? B_POP_JOIN_GO : kind == POP_CODE ? B_POP_CODE_GO
+          : kind == POP_UPSCALER && upf == UF_ASK ? B_POP_FETCH : kind == POP_DLSS_ASK ? B_POP_DLSS_YES : B_POP_OK;
     if (text_pop()) {
         cp_error[0] = 0;
         cp_fresh = 1;
@@ -3837,6 +4180,40 @@ static void draw_pop(void)
                  art_made ? " with its pictures" : "", steam_proton ? ", set to run with Proton" : "",
                  art_made ? "" : " Its pictures could not be made: launcher.log says why.");
         text = added;
+        break;
+    }
+    case POP_DLSS_ASK:      /* docs/design.md section 122 */
+        t = "Do you plan on using DLSS?";
+        text = UPF_QUESTION;
+        break;
+    case POP_UPSCALER: {    /* docs/design.md section 122 */
+        static char line[420];
+        if (upf == UF_ASK) {
+            t = "Fetch NVIDIA's file for DLSS?";
+            if (upf_look() == 2)
+                t = "A newer file of NVIDIA's for DLSS";
+            text = built ? upf_ask_text(upf_look() == 2) : "Build the game first: NVIDIA's file for DLSS goes into the game's folder.";
+        } else if (upf == UF_RUNNING) {
+            t = "Fetching NVIDIA's file";
+            if (upf_pct >= 0)
+                snprintf(line, sizeof line, "%s from %s: %d%%", uf.file, uf.repo, upf_pct);
+            else
+                snprintf(line, sizeof line, "%s from %s", uf.file, uf.repo);
+            text = line;
+            wake_at(SDL_MS_TO_NS(draw_t0 / 1000000 + 200));     /* the number moves */
+        } else if (upf == UF_DONE) {
+            t = "NVIDIA's file is in place";
+            text = upf_main ? "Upscaler is set to DLSS (Settings, Picture). The game uses it from its next start, on an "
+                              "NVIDIA RTX graphics chip. Where it cannot run, the picture is drawn as with Off, and "
+                              "vf4ft.log says why."
+                            : "DLSS is used the next time the game starts, on an NVIDIA RTX graphics chip. Where it cannot run, "
+                              "the picture is drawn as with Off, and vf4ft.log says why.";
+        } else {
+            t = "NVIDIA's file was not fetched";
+            snprintf(line, sizeof line, "%s\n%s", upf_error,
+                     upf_main ? "Settings, Picture, Upscaler tries again." : "The Upscaler row goes back to Off.");
+            text = line;
+        }
         break;
     }
     case POP_WINE:      /* docs/design.md section 34: what was seen under plain Wine */
@@ -3889,7 +4266,7 @@ static void draw_pop(void)
     SDL_SetRenderDrawColor(ren, 6, 7, 10, 210);
     SDL_RenderFillRect(ren, NULL);
     int typing = text_pop();
-    float w = pop == POP_WINE || pop == POP_TWO ? 760 : 620, tw = w - 72;
+    float w = pop == POP_WINE || pop == POP_TWO || pop == POP_UPSCALER || pop == POP_DLSS_ASK ? 760 : 620, tw = w - 72;
     float text_h = pop_text(0, 0, tw, text, 0);
     float field_h = typing ? 24 + 48 + 12 + 22 + 22 : 0;     /* the field, the error line, the keyboard's line */
     float h = 88 + text_h + field_h + 28 + BTN_H + 36;
@@ -3943,6 +4320,22 @@ static void draw_pop(void)
         button(B_POP_OK, bx, by, 0, BTN_H, "Back", 0, -1);
         bx -= 14 + button_w("Join");
         button(B_POP_CODE_GO, bx, by, 0, BTN_H, "Join", 1, -1);
+    } else if (pop == POP_DLSS_ASK) {
+        bx -= button_w("Not now");
+        button(B_POP_OK, bx, by, 0, BTN_H, "Not now", 0, -1);
+        bx -= 14 + button_w("Yes");
+        button(B_POP_DLSS_YES, bx, by, 0, BTN_H, "Yes", 1, -1);
+    } else if (pop == POP_UPSCALER && upf == UF_ASK) {
+        const char *no = upf_look() == 2 ? "Not now" : "Cancel";
+        bx -= button_w(no);
+        button(B_POP_OK, bx, by, 0, BTN_H, no, 0, -1);
+        if (built && uf.ok) {
+            bx -= 14 + button_w("Download");
+            button(B_POP_FETCH, bx, by, 0, BTN_H, "Download", 1, -1);
+        }
+    } else if (pop == POP_UPSCALER && upf == UF_RUNNING) {
+        bx -= button_w("Cancel");
+        button(B_POP_OK, bx, by, 0, BTN_H, "Cancel", 0, -1);
     } else if (pop == POP_CLOSE_STEAM) {
         bx -= button_w("Close");
         button(B_POP_OK, bx, by, 0, BTN_H, "Close", 0, -1);
@@ -4161,9 +4554,10 @@ static void route_event(SDL_Event *e)
 }
 
 /* --shot-keys: keys (SDL's names, as "Down" or "Return"), text:WORDS (typed;
- * "_" a space), click:X,Y (the page's units) and wheel:up or wheel:down (one
- * step of the mouse wheel), one after another, each after a frame is drawn,
- * before the picture */
+ * "_" a space), click:X,Y (the page's units), wheel:up or wheel:down (one
+ * step of the mouse wheel) and wait:fetch (until the download of NVIDIA's file
+ * has ended), one after another, each after a frame is drawn, before the
+ * picture */
 static void shot_keys_run(const char *list)
 {
     static char buf[2048];
@@ -4174,7 +4568,15 @@ static void shot_keys_run(const char *list)
         SDL_Event e;
         SDL_zero(e);
         float cx, cy;
-        if (!SDL_strncmp(tok, "text:", 5)) {
+        if (!SDL_strcmp(tok, "wait:fetch")) {
+            /* the download of NVIDIA's file, started by a key before this, to its end (30 s at most) */
+            Uint64 t0 = SDL_GetTicks();
+            while (fproc && SDL_GetTicks() - t0 < 30000) {
+                upf_pump();
+                SDL_Delay(20);
+            }
+            say("--shot-keys: the fetch %s", fproc ? "did not end in 30 s" : "has ended");
+        } else if (!SDL_strncmp(tok, "text:", 5)) {
             for (char *c = tok + 5; *c; c++)
                 if (*c == '_')
                     *c = ' ';
@@ -4490,7 +4892,8 @@ int main(int argc, char **argv)
         static const struct { const char *name; int kind; } pops[] = {
             {"steam-started", POP_FROM_STEAM}, {"steam-close", POP_CLOSE_STEAM}, {"steam-added", POP_ADDED},
             {"steam-added-plain", POP_ADDED}, {"wine-play", POP_WINE}, {"two-pc", POP_TWO},
-            {"two-pc-join", POP_JOIN}, {"two-pc-code", POP_CODE},
+            {"two-pc-join", POP_JOIN}, {"two-pc-code", POP_CODE}, {"upscaler-fetch", POP_UPSCALER},
+            {"dlss-ask", POP_DLSS_ASK},
         };
         for (size_t i = 0; i < SDL_arraysize(pops); i++)
             if (!strcmp(shot_page, pops[i].name)) {
@@ -4642,6 +5045,23 @@ int main(int argc, char **argv)
             continue;
         }
         upd_pump();
+        upf_pump();
+        if (page == P_PLAY && !pop && !proc && !game_proc && !fproc && built && built_linux && !shot_mode && ngx_here()) {
+            /* section 122: the question, once; or, once for each file a release pins, that the game's
+             * folder has an older one */
+            if (!upf_asked && upf_look() == 0) {
+                pop_open(POP_DLSS_ASK);
+            } else if (upf_look() == 2) {
+                upf_mem_load();
+                if (strcmp(upf_offered, uf.sha)) {
+                    SDL_strlcpy(upf_offered, uf.sha, sizeof upf_offered);
+                    upf_mem_save();
+                    upf = UF_ASK;
+                    upf_main = 1;
+                    pop_open(POP_UPSCALER);
+                }
+            }
+        }
         if (game_proc)
             continue;           /* hidden while the game runs: nothing to draw (watched every 100 ms) */
         if (was && !proc) {
@@ -4727,6 +5147,7 @@ int main(int argc, char **argv)
         Uint64 t = SDL_GetTicks();
         while (uproc && SDL_GetTicks() - t < 5000) {
             upd_pump();
+            upf_pump();
             SDL_Delay(20);
         }
         if (uproc) {

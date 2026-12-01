@@ -95,8 +95,10 @@
  *                     picture every frame, or by a sequence of places within a pixel (section 118)
  *   --dlss FOLDER     for tests (the Linux game): NVIDIA's upscaler, DLSS Super Resolution, brings the
  *                     picture to the shown size; FOLDER holds NVIDIA's model (libnvidia-ngx-dlss.so.*).
- *                     It switches on the vectors, the sequence of shifts and, unless --upscale names
- *                     another, a draw size of half the shown one (section 121)
+ *                     The renderer switches on the vectors, the sequence of shifts and, unless
+ *                     --upscale names another, a draw size of half the shown one (sections 121, 122).
+ *                     Without it the setting rules (upscaler = dlss: the folder nvidia-dlss beside
+ *                     the game, where the launcher puts NVIDIA's file)
  *   --dlss-mv X       for tests: the motion vectors handed to that upscaler times X (-1, 0: wrong ones)
  *   --hash-every N    for tests: logs the machine's fingerprint (main RAM and the registers) every N
  *                     vertical blanks, to compare two runs (docs/design.md section 45)
@@ -2388,6 +2390,7 @@ static int motion_test;                 /* --motion: motion vectors made (1), ma
 static int jitter_test;                 /* --jitter: the 3D scene shifted by a sequence (1) or by jitter_xy (2) (section 118) */
 static float jitter_xy[2];
 static const char *dlss_test;           /* --dlss FOLDER: NVIDIA's upscaler, its model in FOLDER (section 121) */
+static void upscaler_apply(void);
 static float upscale_test;              /* --upscale R: the picture drawn at R of the shown size, the 2D layer after (section 119) */
 static Uint64 present_end;              /* when the latest present was handed over (0: none yet) */
 static int idle_turn;                   /* section 112: the turn before made no present (the frame limiter) */
@@ -3797,6 +3800,7 @@ static int menu_do(int a)
         game_machine_lighting(cfg_.lighting == LIGHTING_GPU);
         game_machine_every(cfg_.skip == SKIP_HALF ? 2 : 1);
         gpu_render_occlusion(cfg_.occlusion == OCCLUSION_SSAO);
+        upscaler_apply();
         gpu_render_raytracing(raytracing_wanted(), cfg_.rayquality);
         bindings_compile();     /* the menu's Gamepad and Keyboard tabs (section 72) */
         if (SDL_strcasecmp(cfg_.display, live_display)) {
@@ -4261,6 +4265,30 @@ static const char *beside_exe(char *buf, size_t n, const char *name)
     return buf;
 }
 
+/* Sections 121 and 122: NVIDIA's upscaler as the setting has it (or a test's --dlss FOLDER, which rules).
+ * With the setting on, the renderer is told the folder beside the game where the launcher puts NVIDIA's
+ * file, and a folder NGX may write into. Whether it runs is the renderer's to find out: where it cannot
+ * (another graphics chip, no file, the Windows game) the picture is drawn as without, and the log says why.
+ * At any time: a change in the menu applies with the next frame */
+static void upscaler_apply(void)
+{
+    char data[4200], models[4200];
+    SDL_snprintf(data, sizeof data, "%sngx", user_dir);
+    if (dlss_test) {
+        SDL_CreateDirectory(data);
+        gpu_render_dlss(dlss_test, data);
+        return;
+    }
+    if (cfg_.upscaler != UPSCALER_DLSS || cfg_.renderer != RENDERER_GPU) {
+        gpu_render_dlss(NULL, NULL);
+        return;
+    }
+    const char *base = SDL_GetBasePath();
+    SDL_snprintf(models, sizeof models, "%snvidia-dlss", base ? base : "");
+    SDL_CreateDirectory(data);
+    gpu_render_dlss(models, data);
+}
+
 int main(int argc, char **argv)
 {
     const char *log_path = NULL, *user_arg = NULL;
@@ -4560,14 +4588,14 @@ int main(int argc, char **argv)
     if (!fullscreen)
         fullscreen = fullscreen_wanted();
     logf_("settings: renderer %s x%d, coins %s, fullscreen %s, picture %s, filter %s, sound %s (volume %d%%), cards %s, "
-          "network %s, region %s, lighting %s, frame skip %s, ambient occlusion %s, ray tracing %s (quality %s)",
+          "network %s, region %s, lighting %s, frame skip %s, ambient occlusion %s, upscaler %s, ray tracing %s (quality %s)",
           cfg_.renderer == RENDERER_GPU ? "gpu" : "software", cfg_.scale,
           cfg_.coins == COINS_ARCADE ? "arcade" : "free play",
           !fullscreen ? "off" : cfg_.fullscreen == FULLSCREEN_EXCLUSIVE ? "exclusive" : "borderless",
           settings_picture_name(cfg_.picture), cfg_.filter == FILTER_SHARP ? "sharp" : "smooth",
           silent ? "off" : "on", cfg_.volume, cfg_.cards ? "on" : "off", cfg_.network ? "on" : "off",
           settings_region_text[cfg_.region], settings_lighting_name[cfg_.lighting], settings_skip_name[cfg_.skip],
-          settings_occlusion_name[cfg_.occlusion], settings_raytracing_name[cfg_.raytracing],
+          settings_occlusion_name[cfg_.occlusion], settings_upscaler_name[cfg_.upscaler], settings_raytracing_name[cfg_.raytracing],
           settings_rayquality_name[cfg_.rayquality]);
     logf_("settings: gpu %s, display %s, screen mode %s", cfg_.gpu[0] ? cfg_.gpu : "auto",
           cfg_.display[0] ? cfg_.display : "auto", cfg_.screenmode[0] ? cfg_.screenmode : "auto");
@@ -4607,19 +4635,10 @@ int main(int argc, char **argv)
     rt_keep_set(rt_keep_test != 0);
     if (rt_keep_test == 2)
         rt_keep_fail_at(100);
-    if (dlss_test) {        /* section 121: the upscaler works on the vectors, the shifts and a draw size */
-        motion_test = 1;
-        jitter_test = 1;
-        if (upscale_test <= 0)
-            upscale_test = 0.5f;
-        char data[4200];
-        SDL_snprintf(data, sizeof data, "%sngx", user_dir);
-        SDL_CreateDirectory(data);
-        gpu_render_dlss(dlss_test, data);
-    }
     gpu_render_motion(motion_test);     /* motion vectors (section 117): a test's switch so far */
     gpu_render_jitter(jitter_test, jitter_xy[0], jitter_xy[1]);     /* section 118: likewise */
     gpu_render_upscale(upscale_test > 0, upscale_test);             /* section 119: likewise */
+    upscaler_apply();                                               /* sections 121 and 122 */
 #ifndef _WIN32
     {
         /* One Vulkan device for the picture and the rays (section 114): the pass-through beside the game
@@ -5765,11 +5784,11 @@ int main(int argc, char **argv)
         gpu_render_upscale_stats(&uf, &uo, &uu);
         if (uf)     /* section 119 */
             logf_("drawn smaller: %u frames drawn at %.0f%% of the shown size; of the 2D layer's triangles in frames with a "
-                  "3D scene, %llu were drawn over it afterwards and %llu with it", uf, 100.0 * (double)upscale_test,
+                  "3D scene, %llu were drawn over it afterwards and %llu with it", uf, 100.0 * (double)gpu_render_upscale_ratio(),
                   (unsigned long long)uo, (unsigned long long)uu);
         unsigned df, dp, dm;
         gpu_render_dlss_stats(&df, &dp, &dm);
-        if (dlss_test)      /* section 121 */
+        if (df || dp)       /* sections 121 and 122 */
             logf_("upscaler: NVIDIA's DLSS Super Resolution brought %u frames to the shown size; %u were brought up the plain "
                   "way; it was made %u times", df, dp, dm);
     }

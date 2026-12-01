@@ -482,6 +482,14 @@ static SDL_GPUTexture *t_dlss;
 static SDL_GPUCommandBuffer *dl_own;
 static unsigned stat_dl_frames, stat_dl_plain;
 static float dl_mv_test = 1.0f;         /* a test's: the vectors' scale times this (gpu_render_dlss_mv) */
+/* Section 122: while the upscaler runs, what it works on is switched on by the renderer itself (dl_forced):
+ * the vectors, the sequence of shifts, and a draw size (half the shown one, unless one is asked for already).
+ * What was asked for before is kept and put back when the upscaler is not wanted or cannot run any more, so a
+ * player who chose it on a PC where it cannot run gets the picture as without. A frame that comes without
+ * vectors while it runs (the first after the switch) is drawn as without, too (dl_skip) */
+#define DL_RATIO 0.5f
+static int dl_forced, dl_skip, dl_save_mo, dl_save_jit, dl_save_up;
+static float dl_save_ratio;
 static unsigned stat_share_frames, stat_share_lost;     /* frames traced into the textures; times a slot's image went */
 /* passes into textures (section 78): asked for (gpu_render_passes: on, but for a test); each
  * target picture with its depth buffer, as last made; a texture to bind where there is none; the
@@ -1167,6 +1175,12 @@ void gpu_render_upscale(int on, float ratio)
 {
     up_want = on != 0;
     up_ratio = ratio < 0.25f ? 0.25f : ratio > 1.0f ? 1.0f : ratio;
+}
+
+/* gpu_render.h: the draw size in use, as a share of the shown one (the upscaler may have set it) */
+float gpu_render_upscale_ratio(void)
+{
+    return up_want ? up_ratio : 1.0f;
 }
 
 void gpu_render_upscale_stats(unsigned *frames, Uint64 *over, Uint64 *under)
@@ -2002,8 +2016,8 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
     const Uint32 ow = tw, oh = th;
     /* section 121: the upscaler takes the plain one's place where it is started, the vectors with their
      * depth are drawn, and the frame can be sent in two parts (late: the caller's command buffer) */
-    const int dl = up_want && up_can && dl_on && dlss_ready() && mo == 1 && late != cmd;
-    int up = up_want && up_can && out_targets(ow, oh, dl) == 0;
+    const int dl = up_want && up_can && !dl_skip && dl_on && dlss_ready() && mo == 1 && late != cmd;
+    int up = up_want && up_can && !dl_skip && out_targets(ow, oh, dl) == 0;
     if (up) {
         tw = (Uint32)((float)ow * up_ratio + 0.5f);
         th = (Uint32)((float)oh * up_ratio + 0.5f);
@@ -2421,6 +2435,45 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
         stat_tvol_frames++;
 }
 
+/* Section 122, before a frame is drawn: the upscaler started once, on the shared device; what it works on
+ * switched on while it runs and put back when it does not; and whether this frame can go through it */
+static void dl_settle(const view_gpu_frame *f)
+{
+    if (dl_want && !dl_tried) {
+        char why[240];
+        dl_tried = 1;
+        if (!share_ok)
+            SDL_snprintf(why, sizeof why, "the renderer's device is not shared: the pass-through is not in place");
+        dl_on = share_ok && dlss_start(&share, dl_models, dl_data, why, sizeof why);
+        if (dl_on)
+            SDL_Log("gpu_render: NVIDIA's upscaler (DLSS Super Resolution) started on the renderer's device; its model from %s", dl_models);
+        else
+            SDL_Log("gpu_render: no upscaler of NVIDIA's (%s): the picture is drawn as without", why);
+    }
+    int run = dl_want && dl_on && dlss_ready();
+    if (run && !dl_forced) {
+        dl_save_mo = mo_want;
+        dl_save_jit = jit_mode;
+        dl_save_up = up_want;
+        dl_save_ratio = up_ratio;
+        if (mo_want != 1)
+            gpu_render_motion(1);
+        jit_mode = 1;
+        if (!up_want) {
+            up_want = 1;
+            up_ratio = DL_RATIO;
+        }
+        dl_forced = 1;
+    } else if (!run && dl_forced) {
+        gpu_render_motion(dl_save_mo);
+        jit_mode = dl_save_jit;
+        up_want = dl_save_up;
+        up_ratio = dl_save_ratio;
+        dl_forced = 0;
+    }
+    dl_skip = dl_forced && !(f->mv && f->nmv == f->nv && f->nv);
+}
+
 SDL_GPUTexture *gpu_render_frame(SDL_GPUCommandBuffer *cmd, Uint32 *w, Uint32 *h, unsigned *frame, unsigned upto)
 {
     SDL_LockMutex(lock);
@@ -2454,26 +2507,17 @@ SDL_GPUTexture *gpu_render_frame(SDL_GPUCommandBuffer *cmd, Uint32 *w, Uint32 *h
             j[1] = jit_fixed[1];
         }
         /* (section 119: the places are within a pixel of the picture as drawn, which can be smaller than the one shown) */
-        const float dsc = (float)scale * (up_want && up_can ? up_ratio : 1.0f);
+        /* sections 121 and 122: the upscaler, and whether this frame goes through it (one that does not is
+         * not shifted) */
+        dl_settle(&pk[r].f);
+        if (dl_skip)
+            j[0] = j[1] = 0;
+        const float dsc = (float)scale * (up_want && up_can && !dl_skip ? up_ratio : 1.0f);
         pk[r].f.jitter[0] = (jit_last[0] = j[0]) / dsc;
         pk[r].f.jitter[1] = (jit_last[1] = j[1]) / dsc;
-        /* section 121: the upscaler, started once, on the shared device */
-        if (dl_want && !dl_tried && share_ok) {
-            char why[240];
-            dl_tried = 1;
-            dl_on = dlss_start(&share, dl_models, dl_data, why, sizeof why);
-            if (dl_on)
-                SDL_Log("gpu_render: NVIDIA's upscaler (DLSS Super Resolution) started on the renderer's device; its model from %s", dl_models);
-            else
-                SDL_Log("gpu_render: no upscaler of NVIDIA's (%s): the picture is brought up the plain way", why);
-        } else if (dl_want && !dl_tried) {
-            dl_tried = 1;
-            SDL_Log("gpu_render: no upscaler of NVIDIA's (the renderer's device is not shared: the pass-through is not in place): "
-                    "the picture is brought up the plain way");
-        }
         /* with it, the frame's first part goes into a command buffer of the renderer's own, sent before
          * the upscaler's commands (draw); what is left of one draw did not send is sent here */
-        dl_own = dl_on && dlss_ready() && up_want && up_can && mo_want == 1 ? SDL_AcquireGPUCommandBuffer(gpu) : NULL;
+        dl_own = dl_on && dlss_ready() && up_want && up_can && !dl_skip && mo_want == 1 ? SDL_AcquireGPUCommandBuffer(gpu) : NULL;
         draw(dl_own ? dl_own : cmd, cmd, &pk[r]);
         if (dl_own) {
             SDL_SubmitGPUCommandBuffer(dl_own);

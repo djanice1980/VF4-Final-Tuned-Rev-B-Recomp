@@ -33,6 +33,7 @@ const char *const settings_lighting_name[LIGHTINGS] = { "cpu", "gpu" };
 const char *const settings_skip_name[SKIPS] = { "off", "half" };
 const char *const settings_stats_name[STATS] = { "off", "numbers", "graph" };
 const char *const settings_occlusion_name[OCCLUSIONS] = { "off", "ssao" };
+const char *const settings_upscaler_name[UPSCALERS] = { "off", "dlss" };
 const char *const settings_raytracing_name[RAYTRACINGS] = { "off", "vulkan", "directx" };
 const char *const settings_rayquality_name[RAYQUALITIES] = { "low", "medium", "high" };
 const char *const settings_graphics_name[GRAPHICS_KINDS] = { "vulkan", "directx" };
@@ -339,6 +340,7 @@ void settings_defaults(settings *s)
     s->lighting = LIGHTING_GPU;
     s->skip = SKIP_OFF;
     s->occlusion = OCCLUSION_OFF;
+    s->upscaler = UPSCALER_OFF;
     s->raytracing = RAYTRACING_OFF;
     s->rayquality = RAYQUALITY_MEDIUM;
     s->graphics = GRAPHICS_VULKAN;
@@ -711,6 +713,9 @@ int settings_load(settings *s, const char *path, void (*say)(const char *msg))
             } else if (!strcmp(name, "occlusion")) {
                 if ((ok = choice(v, settings_occlusion_name, OCCLUSIONS, &x)))
                     s->occlusion = x;
+            } else if (!strcmp(name, "upscaler")) {
+                if ((ok = choice(v, settings_upscaler_name, UPSCALERS, &x)))
+                    s->upscaler = x;
             } else if (!strcmp(name, "raytracing")) {
                 if ((ok = choice(v, settings_raytracing_name, RAYTRACINGS, &x)))
                     s->raytracing = x;
@@ -888,6 +893,11 @@ int settings_save(const settings *s, const char *path)
         "                       # (ambient occlusion, worked out of the picture's depth by the GPU renderer;\n"
         "                       # the cabinet's picture has none, and the software renderer draws none)\n",
         settings_occlusion_name[s->occlusion]);
+    PUT("upscaler = %s         # off | dlss: dlss draws the GPU renderer's 3D scene at half the size and brings it\n"
+        "                       # up with NVIDIA's DLSS Super Resolution (the Linux game, an NVIDIA RTX graphics\n"
+        "                       # chip, and a file of NVIDIA's that the launcher fetches when you ask it to;\n"
+        "                       # where it cannot run, the picture is drawn as with off)\n",
+        settings_upscaler_name[s->upscaler]);
     PUT("raytracing = %s       # off | vulkan | directx: traces the light of the GPU renderer's picture with\n"
         "                       # the GPU's ray tracing: soft shadows, light and shade from what is around,\n"
         "                       # reflections in glass. It needs a GPU with ray tracing, and a fast one.\n"

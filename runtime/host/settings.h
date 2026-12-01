@@ -88,6 +88,11 @@ enum { STATS_OFF, STATS_NUMBERS, STATS_GRAPH, STATS };
  * renderer's, out of the depth buffer: corners and the places where things meet are a little
  * darker. The software renderer has none. */
 enum { OCCLUSION_OFF, OCCLUSION_SSAO, OCCLUSIONS };
+/* An upscaler (docs/design.md section 122): none, the picture drawn at the size it is shown at; or NVIDIA's
+ * DLSS Super Resolution, the GPU renderer's 3D scene drawn smaller and brought up by NVIDIA's model (the
+ * Linux game, an NVIDIA RTX chip, and NVIDIA's file, which the launcher fetches when the player asks).
+ * Where it cannot run the picture is drawn as with none. */
+enum { UPSCALER_OFF, UPSCALER_DLSS, UPSCALERS };
 /* Ray tracing (docs/design.md section 74): off, or the light of the GPU renderer's picture traced
  * by the GPU's ray tracing through Vulkan: shadows with soft edges, light and shade from what is
  * around, reflections in glass. It needs a GPU with ray tracing. Or the same through DirectX 12
@@ -149,6 +154,7 @@ typedef struct settings {
     int skip;               /* SKIP_*: off by default */
     int stats;              /* STATS_*: the frame rate display, off by default */
     int occlusion;          /* OCCLUSION_*: off by default */
+    int upscaler;           /* UPSCALER_*: off by default */
     int raytracing;         /* RAYTRACING_*: off by default */
     int rayquality;         /* RAYQUALITY_*: medium by default */
     int graphics;           /* GRAPHICS_*: vulkan by default, and never directx unless the player says so */
@@ -273,6 +279,7 @@ extern const char *const settings_lighting_name[LIGHTINGS];   /* "cpu", "gpu" (s
 extern const char *const settings_skip_name[SKIPS];           /* "off", "half" */
 extern const char *const settings_stats_name[STATS];          /* "off", "numbers", "graph" */
 extern const char *const settings_occlusion_name[OCCLUSIONS]; /* "off", "ssao" */
+extern const char *const settings_upscaler_name[UPSCALERS];   /* "off", "dlss" */
 extern const char *const settings_raytracing_name[RAYTRACINGS]; /* "off", "vulkan", "directx" */
 extern const char *const settings_rayquality_name[RAYQUALITIES]; /* "low", "medium", "high" */
 extern const char *const settings_graphics_name[GRAPHICS_KINDS]; /* "vulkan", "directx" */

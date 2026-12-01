@@ -84,6 +84,8 @@ void gpu_render_motion_stats(unsigned *frames, Uint64 *jobs, Uint64 *found, unsi
  * this way; over those with a 3D scene, the 2D triangles drawn over it afterwards, and the others. */
 void gpu_render_upscale(int on, float ratio);
 void gpu_render_upscale_stats(unsigned *frames, Uint64 *over, Uint64 *under);
+/* the draw size in use as a share of the shown one: gpu_render_upscale's, or the one section 122's upscaler set */
+float gpu_render_upscale_ratio(void);
 /* Section 121, on the window's thread, before the first frame: NVIDIA's upscaler (DLSS Super Resolution;
  * dlss.h) in the plain one's place, where it can be had: the Linux game, the renderer's device shared
  * through the pass-through and made with what the upscaler asks, NVIDIA's NGX library from the graphics

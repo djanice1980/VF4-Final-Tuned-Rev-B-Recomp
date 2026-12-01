@@ -17,16 +17,22 @@ static const char *const tab_names[TABS] = { "Game", "Cards", "Picture", "Sound"
 enum { A_RESUME = OPT_COUNT, A_TEST, A_RESTART, A_UPDATES, A_KOFI, A_LAUNCHER, A_QUIT, A_EDIT1, A_EDIT2, A_CONTROL,
        A_CODE };
 
-#define ROWS 20
+#define ROWS 22
 #define ROWS_X 70.0f        /* the rows' place on the panel (menu_draw), for the mouse */
 #define ROWS_W 640.0f
 #define ROW_H 39.0f
+/* the Upscaler row (docs/design.md section 122): the Linux game's alone so far */
+#ifdef _WIN32
+#define UPSCALER_ROW
+#else
+#define UPSCALER_ROW OPT_UPSCALER,
+#endif
 static const int tab_rows[TABS][ROWS] = {
     [TAB_GAME] = { A_RESUME, A_CODE, OPT_CREDITS, OPT_NETWORK, OPT_REGION, OPT_LATENCY, A_TEST, A_RESTART, A_UPDATES,
                    A_KOFI, A_LAUNCHER, A_QUIT, -1 },
     [TAB_CARDS] = { OPT_CARD1, A_EDIT1, OPT_CARD2, A_EDIT2, OPT_CARDS, -1 },
     [TAB_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_PICTURE, OPT_FILTER,
-                      OPT_RENDERER, OPT_GPU, OPT_SCALE, OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
+                      OPT_RENDERER, OPT_GPU, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
                       OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
     [TAB_SOUND] = { OPT_VOLUME, OPT_SOUND, -1 },
 };
@@ -185,7 +191,8 @@ static int change(int d)
         return MENU_STAY;
     if (id == OPT_VOLUME && !run.sound)
         return MENU_STAY;
-    if ((id == OPT_SCALE || id == OPT_GPU || id == OPT_OCCLUSION || id == OPT_RAYTRACING || id == OPT_RAYQUALITY) &&
+    if ((id == OPT_SCALE || id == OPT_GPU || id == OPT_OCCLUSION || id == OPT_RAYTRACING || id == OPT_RAYQUALITY ||
+         id == OPT_UPSCALER) &&
         s->renderer != RENDERER_GPU)
         return MENU_STAY;
     if (id == OPT_GPU && run.d3d12_now && *run.d3d12_now)
@@ -198,6 +205,7 @@ static int change(int d)
                    id == OPT_DISPLAY || id == OPT_RENDERER || id == OPT_GPU || id == OPT_SCALE || id == OPT_PACING ||
                    id == OPT_LIMITER || id == OPT_VRR ||
                    id == OPT_LIGHTING || id == OPT_SKIP || id == OPT_OCCLUSION || id == OPT_RAYTRACING || id == OPT_RAYQUALITY ||
+                   id == OPT_UPSCALER ||
                    id == OPT_PROFILE
                ? MENU_LIVE
                : MENU_STAY;

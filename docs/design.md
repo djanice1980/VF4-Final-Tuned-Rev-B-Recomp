@@ -12227,3 +12227,140 @@ on the default renderer needs the device, and without it a Windows
 player on Vulkan has none (DirectX stays a choice, never the default).
 It serves more than NVIDIA's: an upscaler that runs on any chip needs
 the same. The Direct3D 12 renderer is still to be built as well.
+
+## 122. The upscaler as a setting, and NVIDIA's file fetched by the launcher (2026-12-01)
+
+Section 121's upscaler as something a player can choose: a setting,
+a row in the launcher's Settings and in the game's menu (the Linux
+game's only), and the launcher fetching NVIDIA's model when the player
+asks, after saying what it is. Off by default.
+
+### Decided by the maintainer
+
+- NVIDIA's file is not shipped. The launcher fetches it, and tells the
+  player first.
+- NVIDIA and DLSS are named and credited at that point: on the note
+  the player sees before the download.
+
+### The setting
+
+`upscaler = off | dlss` (settings.txt), the row Upscaler on the Picture
+tab after Internal resolution. With `dlss` the game tells the renderer
+the folder `nvidia-dlss` beside it, and the renderer does the rest:
+
+- It starts the upscaler once, on the shared device.
+- While the upscaler runs it switches on what that works on by itself:
+  the vectors, the sequence of shifts, and a draw size of half the
+  shown one. What was asked for before is kept and put back when the
+  upscaler is not wanted any more.
+- Where the upscaler cannot run (another graphics chip, no file, no
+  pass-through) none of that is switched on: the picture is drawn as
+  with Off, and the log says why. So the setting is safe to leave on.
+- A frame that comes without vectors while it runs (the first after
+  the switch) is drawn as without.
+
+A change in the game's menu applies with the next frame.
+
+### The file
+
+One file, pinned: `libnvidia-ngx-dlss.so.310.9.16` from NVIDIA's own
+repository (github.com/NVIDIA/DLSS) at the commit its tag v310.9.16
+names, 59,481,944 bytes, with its SHA-256 (`tools/vf4build/toolchain.py`,
+`FILES`). `tools/fetch_upscaler.py` downloads it into the builder's
+cache, checks it, and puts it into the game's folder; it can also say
+what it would fetch (`info`), whether the file is in place (`have`),
+and take it out again (`remove`). A file that does not have the pinned
+SHA-256 is refused. The launcher keeps the folder over a rebuild.
+
+### When NVIDIA's file changes
+
+The pin is to one exact file, so a newer one of NVIDIA's reaches
+players only with a release that pins it. For that to be one change:
+
+- The file's facts (name, version, size, SHA-256, where from, the
+  license's address) are written in one place, the builder's list.
+  The launcher asks the tool for them (`info`) the first time it
+  needs them and makes its note from the answer.
+- The tool's stamp beside the file holds its SHA-256. The launcher
+  compares it with the pinned one: the pinned file, another version
+  of it, or none. Where another version is there, the note comes up
+  once on the main page, saying this release was made with a newer
+  file (Download, Not now); which pinned file was offered is
+  remembered, so each is offered once. DLSS goes on working with
+  the older file.
+- A fetch leaves one model in the folder: another version of it is
+  removed, so NGX is not left to choose.
+
+### What the player is told first
+
+Stepping the row to DLSS without the file opens a note; nothing is
+fetched before Download is chosen, and Cancel puts the row back to Off:
+
+> DLSS needs one file that is NVIDIA's and no part of this project:
+> NVIDIA's model for DLSS Super Resolution 310.9.16
+> (libnvidia-ngx-dlss.so.310.9.16, 59 MB).
+> Download fetches it from NVIDIA's own repository,
+> github.com/NVIDIA/DLSS, checks it, and puts it into the game's folder
+> (nvidia-dlss). Nothing else is fetched and nothing is sent.
+> It is NVIDIA's software under NVIDIA's license, which you accept by
+> using it: github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt
+> DLSS is NVIDIA's technology. NVIDIA and DLSS are trademarks of NVIDIA
+> Corporation. This project is not NVIDIA's and is not endorsed by
+> NVIDIA.
+
+The names are plain words; no mark or logo of NVIDIA's is used.
+
+### Asked once on the main page
+
+The launcher also asks by itself, once, on its Play page: "Do you plan
+on using DLSS?", with what DLSS is, that it needs a file of NVIDIA's
+which the launcher would fetch, and where to change one's mind later.
+Yes goes on to the note above (nothing is fetched before Download is
+chosen there), and with the file in place the setting is switched to
+DLSS in the game's settings file. Not now closes it. Either answer is
+remembered in `launcher-upscaler.txt` beside the launcher, and the
+question does not come again.
+
+It is asked only where it can matter: a Linux game is built, NVIDIA's
+file is not beside it, and the graphics driver brings NVIDIA's NGX
+library. That last is found by loading the library, not by listing
+the graphics chips, which would wake every one of them at each start
+of the launcher.
+
+### Checked
+
+- The setting, Linux game, attract sequence to 4400 on a hidden
+  screen: on the RTX 5070 Ti with `upscaler = dlss` the upscaler
+  starts from the folder beside the game and runs; on the Radeon 8060S
+  with `upscaler = dlss` the log says why not, and two frames are the
+  ones `upscaler = off` gives there, byte for byte.
+- The tool, in a sandbox against a local copy of the file (nothing was
+  downloaded from NVIDIA for the test): fetch, `have`, a damaged file
+  refused, `remove`.
+- The launcher, with no window and a sandbox home, by its own test
+  keys: the row, the note on stepping to DLSS, Cancel putting the row
+  back to Off, Download starting the tool. The row's text fits its
+  panel (nine lines).
+- A file of another version in the game's folder, in a sandbox: the
+  tool says `old`; the launcher's note comes up at a plain start with
+  the newer file's facts, and not at the next start; Download puts
+  the pinned file in its place and removes the other.
+- The main page's question, in a sandbox copy of a release folder:
+  it comes up by itself at a plain start; Not now closes it and is
+  remembered; Yes shows the note; Yes and Download, against a local
+  copy of the file, end with the file in the game's folder, the note
+  "NVIDIA's file is in place" and `upscaler = dlss` in the settings
+  file.
+
+### Known and left
+
+- The download was run to "in place" against a local copy of the
+  file only; never yet from NVIDIA's repository by the launcher.
+- A change in the game's menu while it runs was not tried.
+- One draw size (half), one of NVIDIA's models. No quality levels.
+- The Windows game has no row: no upscaler there yet (section 121).
+- What NGX's updater does with a network: still not looked at.
+- NVIDIA's license was read for this, but not by a lawyer. What this
+  does about it: none of NVIDIA's files are in the
+  tree or in a release, the player fetches the file from NVIDIA and is
+  shown NVIDIA's license first, and NVIDIA is credited on that note.
