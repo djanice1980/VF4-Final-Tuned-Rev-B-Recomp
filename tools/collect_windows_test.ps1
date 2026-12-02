@@ -45,8 +45,8 @@ $builtin = @(
     "directx|240|$shots|graphics = directx",
     "vulkan-ssao|240|$shots|graphics = vulkan+occlusion = ssao",
     "directx-ssao|240|$shots|graphics = directx+occlusion = ssao",
-    "vulkan-rt|300|$shots|graphics = vulkan+raytracing = vulkan+rayquality = medium",
-    "directx-rt|300|$shots|graphics = directx+raytracing = directx+rayquality = medium",
+    "vulkan-rt|300|$shots|graphics = vulkan+raytracing = on+rayquality = medium",
+    "directx-rt|300|$shots|graphics = directx+raytracing = on+rayquality = medium",
     "vulkan-wide|240|$shots|graphics = vulkan+picture = 16:9",
     "vulkan-dlss|240|$shots|graphics = vulkan+upscaler = dlss-quality",
     "vulkan-fsr|240|$shots|graphics = vulkan+upscaler = fsr-quality",
@@ -286,6 +286,9 @@ Get-ChildItem -LiteralPath $work -Recurse -File -Include *.txt, *.log -ErrorActi
         $t = [System.IO.File]::ReadAllText($_.FullName)
         $n = $t
         if ($env:COMPUTERNAME -and $env:COMPUTERNAME.Length -ge 3) { $n = $n -ireplace [regex]::Escape($env:COMPUTERNAME), "PC-NAME" }
+        # (the profile folder's name is often the person's full name, and not the user name)
+        $leaf = Split-Path -Leaf $env:USERPROFILE
+        if ($leaf -and $leaf.Length -ge 3) { $n = $n -ireplace [regex]::Escape($leaf), "USER" }
         if ($env:USERNAME -and $env:USERNAME.Length -ge 3) { $n = $n -ireplace [regex]::Escape($env:USERNAME), "USER" }
         if ($n -ne $t) { [System.IO.File]::WriteAllText($_.FullName, $n) }
     } catch {}

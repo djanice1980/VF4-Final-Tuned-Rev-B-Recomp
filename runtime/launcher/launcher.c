@@ -2124,7 +2124,7 @@ static const char *const tab_names[T_COUNT] = { "Game", "Cards", "Picture", "Sou
 static const int tab_rows[T_COUNT][ST_ROWS] = {
     [T_GAME] = { OPT_CREDITS, OPT_CARDS, OPT_NETWORK, OPT_REGION, OPT_LATENCY, -1 },
     [T_CARDS] = { -1 },
-    [T_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_PICTURE, OPT_FILTER,
+    [T_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_PICTURE, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_FILTER,
                     OPT_RENDERER, OPT_GPU, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
                     OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
     [T_SOUND] = { OPT_SOUND, OPT_VOLUME, -1 },
@@ -2677,8 +2677,6 @@ static void settings_open(void)
     settings_defaults_here(&st);    /* the game's: a Steam Deck's 16:10 picture (docs/design.md section 44) */
     settings_load(&st, settings_path, NULL);
     options_directx(directx_here());
-    if (st.raytracing == RAYTRACING_DIRECTX && !directx_here())
-        st.raytracing = RAYTRACING_OFF;     /* a native Linux game's file with the Windows game's value: off, as the game takes it */
     if (st.graphics == GRAPHICS_DIRECTX && !directx_here())
         st.graphics = GRAPHICS_VULKAN;      /* the same for the renderer's own way (section 103) */
     settings_profile_settle(&st);           /* the Profile row: what these settings are (section 107) */
@@ -4101,7 +4099,7 @@ static void draw_settings(void)
         const char *note = NULL;
         static char whole[2 * GPU_NAME_MAX + DISPLAY_NAME_MAX + 100];
         if ((o == OPT_GPU || o == OPT_SCALE || o == OPT_OCCLUSION || o == OPT_RAYTRACING || o == OPT_RAYQUALITY ||
-             o == OPT_UPSCALER) &&
+             o == OPT_UPSCALER || o == OPT_LIGHTING) &&
             st.renderer != RENDERER_GPU)
             note = "The Software renderer does not use it.";     /* as the game's menu says */
         else if (o == OPT_SCREENMODE && st.fullscreen != FULLSCREEN_EXCLUSIVE)

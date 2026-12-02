@@ -839,11 +839,10 @@ with only a gamepad, the menu's Operator test menu does the same.
   Vulkan renderer on an NVIDIA RTX graphics chip, with NVIDIA's file,
   which the launcher fetches when you ask; default off:
   [design.md s122](docs/design.md#122-the-upscaler-as-a-setting-and-nvidias-file-fetched-by-the-launcher-2026-12-01)),
-  `raytracing` (off | vulkan | directx: traces the light of the GPU
+  `raytracing` (off | on: traces the light of the GPU
   renderer's picture with the GPU's ray tracing, through Vulkan or
-  through DirectX 12; directx is the Windows game's alone (on Windows, or
-  the Windows game built for Steam on Linux): the native Linux game takes
-  it as off and does not offer it; default off:
+  through DirectX 12, whichever the renderer draws through; an older
+  file's vulkan or directx is read as on; default off:
   [design.md s74](docs/design.md#74-ray-traced-light-step-1-vulkan-2026-11-24),
   [s75](docs/design.md#75-ray-traced-light-through-directx-12-2026-11-24)),
   `rayquality` (low | medium | high: how much work ray tracing is: high

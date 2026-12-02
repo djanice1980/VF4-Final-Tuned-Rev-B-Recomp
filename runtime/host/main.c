@@ -2262,6 +2262,7 @@ static const char *gpu_names[GPUS_MAX];
 static int gpus_n = -1;                 /* -1: not listed yet */
 static char gpu_now[GPU_NAME_MAX];      /* the GPU the GPU renderer draws on ("": none, Software) */
 static int d3d12_now;                   /* it draws through Direct3D 12 (section 103) */
+static const rt_backend *raytracing_wanted(void);
 
 /* Vulkan's GPUs, listed once (at the start for a GPU chosen by name, else
  * as the menu first opens) */
@@ -2823,6 +2824,7 @@ static int video_open(void)
         return -1;
     logf_("GPU driver: %s", SDL_GetGPUDeviceDriver(gpu));
     d3d12_now = use_gpu && !SDL_strcasecmp(SDL_GetGPUDeviceDriver(gpu), "direct3d12");
+    gpu_render_raytracing(raytracing_wanted(), cfg_.rayquality);     /* (the tracer of this way of drawing) */
     {
         /* which graphics driver, and its version: a fault of one driver's shows only on its PCs (section 83) */
         SDL_PropertiesID gp = SDL_GetGPUDeviceProperties(gpu);
@@ -3731,17 +3733,17 @@ static int cull_width(void)
     return settings_picture_width(in_session ? PICTURE_21_9 : cfg_.picture);
 }
 
-/* The ray tracing the setting names (sections 74 and 75), or NULL for none. DirectX 12's is in
- * the Windows game only: the game built for Linux never has that value (it reads it as off). */
+/* The ray tracing for the setting (sections 74 and 75), or NULL for none: the tracer of the way the
+ * renderer draws, Vulkan's or, in the Windows game with DirectX 12 drawing, DirectX 12's. */
 static const rt_backend *raytracing_wanted(void)
 {
-    switch (cfg_.raytracing) {
-    case RAYTRACING_VULKAN: return &rt_vulkan;
+    if (cfg_.raytracing == RAYTRACING_OFF)
+        return NULL;
 #ifdef _WIN32
-    case RAYTRACING_DIRECTX: return &rt_directx;
+    if (d3d12_now)      /* the renderer's own way (video_open asks again once that is known) */
+        return &rt_directx;
 #endif
-    default: return NULL;
-    }
+    return &rt_vulkan;
 }
 
 /* "Keep this screen mode?" answered (keep 1), or not in its time (section 87). Kept: the settings
@@ -4623,11 +4625,6 @@ int main(int argc, char **argv)
 #ifdef _WIN32
         options_directx(1);
 #else
-        if (cfg_.raytracing == RAYTRACING_DIRECTX) {
-            cfg_.raytracing = RAYTRACING_OFF;
-            logf_("settings: raytracing = directx is the Windows game's alone: off in this game (vulkan traces the "
-                  "same light here)");
-        }
         if (cfg_.graphics == GRAPHICS_DIRECTX) {    /* recomp (section 103): the same for the renderer's own way */
             cfg_.graphics = GRAPHICS_VULKAN;
             logf_("settings: graphics = directx is the Windows game's alone: vulkan in this game");

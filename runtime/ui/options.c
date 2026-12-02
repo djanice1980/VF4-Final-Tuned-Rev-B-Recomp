@@ -8,11 +8,10 @@
  * offered (options_directx). No longer than this: the launcher's box holds nine lines over the two
  * of "The Software renderer does not use it." (docs/design.md section 107: with eleven, that note
  * ran out of the box). */
-#define RT_ABOUT_1 "Off: the game's own light. Vulkan: the graphics chip traces rays: soft shadows under " \
+#define RT_ABOUT_1 "Off: the game's own light. On: the graphics chip traces rays: soft shadows under " \
                    "the fighters, shade from what is near, reflections in glass. "
 #define RT_ABOUT_2 "It needs a fast chip with ray tracing; the log says if it could not start. Replaces " \
                    "ambient occlusion."
-static const char rt_about_directx[] = RT_ABOUT_1 "DirectX 12: the same through DirectX. " RT_ABOUT_2;
 /* Renderer's text where the game can draw through DirectX 12 too (docs/design.md section 103). No longer
  * than the other one: the launcher's panel holds eight lines of it over a note of three. (That a change
  * between Vulkan and DirectX 12 waits for the next start is the menu's own mark and note, when it is made.) */
@@ -68,7 +67,8 @@ const option_info options[OPT_COUNT] = {
                       "(the main display, as a rule). One not connected is passed over (Auto) until it is back. "
                       "A Linux desktop with Wayland places windows itself: there only fullscreen goes to the "
                       "display chosen.", 0 },
-    [OPT_PICTURE] = { "Picture",
+    /* (the row was "Picture" to 0.5.31; the maintainer: players change it right after a profile) */
+    [OPT_PICTURE] = { "Aspect ratio",
                       "4:3 is the cabinet's screen, with bars at the sides of a wide one. 16:10 (the Steam "
                       "Deck's, its default there), 16:9 and 21:9 are wide: the cabinet's screen in the middle, "
                       "nothing stretched, and the camera's view goes on at the sides (the writing and the 2D "
@@ -193,7 +193,7 @@ const char *option_about(int o)
 {
     if (o == OPT_RENDERER && directx_offered)
         return renderer_about_directx;
-    return o == OPT_RAYTRACING && directx_offered ? rt_about_directx : options[o].about;
+    return options[o].about;
 }
 
 static const char *const *card_names;
@@ -402,6 +402,7 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
     case OPT_LIGHTING: {
         static const char *const lt[LIGHTINGS] = { "CPU", "GPU" };
         SDL_strlcpy(buf, lt[s->lighting], n);
+        row->off = s->renderer != RENDERER_GPU;     /* (the Software renderer does not use it) */
         break;
     }
     case OPT_STATS: {
@@ -417,23 +418,27 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
     case OPT_OCCLUSION: {
         static const char *const oc[OCCLUSIONS] = { "Off", "SSAO" };
         SDL_strlcpy(buf, oc[s->occlusion], n);
+        row->off = s->renderer != RENDERER_GPU;     /* (the Software renderer does not use it) */
         break;
     }
     case OPT_UPSCALER: {
         static const char *const up[UPSCALERS] = { "Off", "DLSS Quality", "DLSS Balanced", "DLSS Performance",
                                                    "FSR Quality", "FSR Balanced", "FSR Performance" };
         SDL_strlcpy(buf, up[s->upscaler], n);
+        row->off = s->renderer != RENDERER_GPU;     /* (the Software renderer does not use it) */
         break;
     }
     case OPT_RAYTRACING: {
-        static const char *const rt[RAYTRACINGS] = { "Off", "Vulkan", "DirectX 12" };
+        static const char *const rt[RAYTRACINGS] = { "Off", "On" };
         /* DirectX 12 where it is not offered: the game draws without (the hosts set it to off on reading) */
-        SDL_strlcpy(buf, rt[s->raytracing == RAYTRACING_DIRECTX && !directx_offered ? RAYTRACING_OFF : s->raytracing], n);
+        SDL_strlcpy(buf, rt[s->raytracing], n);
+        row->off = s->renderer != RENDERER_GPU;     /* (the Software renderer does not use it) */
         break;
     }
     case OPT_RAYQUALITY: {
         static const char *const rq[RAYQUALITIES] = { "Low", "Medium", "High" };
         SDL_strlcpy(buf, rq[s->rayquality], n);
+        row->off = s->renderer != RENDERER_GPU;     /* (the Software renderer does not use it) */
         break;
     }
     case OPT_CARD1:
@@ -515,8 +520,7 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
  * is not offered */
 static int tracing(const settings *s)
 {
-    return s->renderer == RENDERER_GPU && s->raytracing != RAYTRACING_OFF &&
-           !(s->raytracing == RAYTRACING_DIRECTX && !directx_offered);
+    return s->renderer == RENDERER_GPU && s->raytracing != RAYTRACING_OFF;
 }
 
 const char *option_note(const settings *s, int o, char *buf, size_t n)
@@ -604,7 +608,7 @@ static void profile_change(settings *s, int d)
          * with the player's tracer (Vulkan when they had none) */
         s->picture = own.picture;
         s->rayquality = own.rayquality;
-        s->raytracing = own.raytracing == RAYTRACING_DIRECTX && !directx_offered ? RAYTRACING_OFF : own.raytracing;
+        s->raytracing = own.raytracing;
         settings_profile_apply(s, p);
     }
     set_take(&left, s);
@@ -630,8 +634,6 @@ void option_change(settings *s, int o, int d)
         break;
     case OPT_RAYTRACING:
         s->raytracing = wrap(s->raytracing, d, RAYTRACINGS);
-        if (s->raytracing == RAYTRACING_DIRECTX && !directx_offered)    /* the Windows game's alone */
-            s->raytracing = wrap(s->raytracing, d < 0 ? -1 : 1, RAYTRACINGS);
         break;
     case OPT_RAYQUALITY: s->rayquality = wrap(s->rayquality, d, RAYQUALITIES); break;
     case OPT_CARD1:

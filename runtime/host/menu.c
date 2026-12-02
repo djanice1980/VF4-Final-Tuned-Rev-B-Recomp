@@ -27,7 +27,7 @@ static const int tab_rows[TABS][ROWS] = {
     [TAB_GAME] = { A_RESUME, A_CODE, OPT_CREDITS, OPT_NETWORK, OPT_REGION, OPT_LATENCY, A_TEST, A_RESTART, A_UPDATES,
                    A_KOFI, A_LAUNCHER, A_QUIT, -1 },
     [TAB_CARDS] = { OPT_CARD1, A_EDIT1, OPT_CARD2, A_EDIT2, OPT_CARDS, -1 },
-    [TAB_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_PICTURE, OPT_FILTER,
+    [TAB_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_PICTURE, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_FILTER,
                       OPT_RENDERER, OPT_GPU, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
                       OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
     [TAB_SOUND] = { OPT_VOLUME, OPT_SOUND, -1 },
@@ -188,7 +188,7 @@ static int change(int d)
     if (id == OPT_VOLUME && !run.sound)
         return MENU_STAY;
     if ((id == OPT_SCALE || id == OPT_GPU || id == OPT_OCCLUSION || id == OPT_RAYTRACING || id == OPT_RAYQUALITY ||
-         id == OPT_UPSCALER) &&
+         id == OPT_UPSCALER || id == OPT_LIGHTING) &&
         s->renderer != RENDERER_GPU)
         return MENU_STAY;
     if (id == OPT_GPU && run.d3d12_now && *run.d3d12_now)
@@ -866,9 +866,12 @@ static void about_of(int id, const char **title, const char **text, const char *
                     "output, then quit and start the game again.";
         else if (id == OPT_VOLUME && !run.sound)
             *note = "Sound is off: turn it on below, for the next start.";
-        else if ((id == OPT_SCALE || id == OPT_GPU || id == OPT_OCCLUSION || id == OPT_RAYTRACING || id == OPT_RAYQUALITY) &&
+        else if ((id == OPT_SCALE || id == OPT_GPU || id == OPT_OCCLUSION || id == OPT_RAYTRACING || id == OPT_RAYQUALITY ||
+                  id == OPT_UPSCALER || id == OPT_LIGHTING) &&
                  s->renderer != RENDERER_GPU)
             *note = "The Software renderer does not use it.";
+        else if (id == OPT_UPSCALER && s->upscaler != UPSCALER_OFF && run.d3d12_now && *run.d3d12_now)
+            *note = "The game draws through DirectX 12 now: the upscalers work with Vulkan (Renderer).";
         else if ((id == OPT_RENDERER || id == OPT_GPU || id == OPT_SCALE) && s->renderer == RENDERER_GPU &&
                  !(run.gpu_now && run.gpu_now[0]))
             *note = "The GPU renderer could not start on any GPU: the game is drawn with Software for now. The "

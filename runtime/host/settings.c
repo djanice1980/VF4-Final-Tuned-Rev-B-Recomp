@@ -35,7 +35,7 @@ const char *const settings_stats_name[STATS] = { "off", "numbers", "graph" };
 const char *const settings_occlusion_name[OCCLUSIONS] = { "off", "ssao" };
 const char *const settings_upscaler_name[UPSCALERS] = { "off", "dlss-quality", "dlss-balanced", "dlss-performance",
                                                          "fsr-quality", "fsr-balanced", "fsr-performance" };
-const char *const settings_raytracing_name[RAYTRACINGS] = { "off", "vulkan", "directx" };
+const char *const settings_raytracing_name[RAYTRACINGS] = { "off", "on" };
 const char *const settings_rayquality_name[RAYQUALITIES] = { "low", "medium", "high" };
 const char *const settings_graphics_name[GRAPHICS_KINDS] = { "vulkan", "directx" };
 const char *const settings_profile_name[PROFILES] = { "default", "arcade", "lowspec", "rtperformance", "rtquality",
@@ -82,11 +82,7 @@ void settings_profile_apply(settings *s, int p)
         s->scale = q->scale;
         s->occlusion = q->occlusion;
         s->skip = q->skip;
-        /* on: the player's own choice of Vulkan or DirectX 12 stays; none made: Vulkan, never DirectX */
-        if (!q->rt)
-            s->raytracing = RAYTRACING_OFF;
-        else if (s->raytracing == RAYTRACING_OFF)
-            s->raytracing = RAYTRACING_VULKAN;
+        s->raytracing = q->rt ? RAYTRACING_ON : RAYTRACING_OFF;
         if (q->quality >= 0)
             s->rayquality = q->quality;
         if (q->picture >= 0)
@@ -722,6 +718,8 @@ int settings_load(settings *s, const char *path, void (*say)(const char *msg))
             } else if (!strcmp(name, "raytracing")) {
                 if ((ok = choice(v, settings_raytracing_name, RAYTRACINGS, &x)))
                     s->raytracing = x;
+                else if ((ok = !strcmp(v, "vulkan") || !strcmp(v, "directx")))   /* (to 0.5.31) */
+                    s->raytracing = RAYTRACING_ON;
             } else if (!strcmp(name, "rayquality")) {
                 if ((ok = choice(v, settings_rayquality_name, RAYQUALITIES, &x)))
                     s->rayquality = x;
@@ -905,11 +903,11 @@ int settings_save(const settings *s, const char *path)
         "                       # AMD's FSR: the Windows game, graphics = vulkan, any graphics chip, AMD's two\n"
         "                       # files fetched by the launcher likewise\n",
         settings_upscaler_name[s->upscaler]);
-    PUT("raytracing = %s       # off | vulkan | directx: traces the light of the GPU renderer's picture with\n"
+    PUT("raytracing = %s       # off | on: traces the light of the GPU renderer's picture with\n"
         "                       # the GPU's ray tracing: soft shadows, light and shade from what is around,\n"
         "                       # reflections in glass. It needs a GPU with ray tracing, and a fast one.\n"
-        "                       # vulkan and directx give the same picture; directx (DirectX 12) is the\n"
-        "                       # Windows game's alone: the native Linux game takes it as off\n",
+        "                       # It goes the renderer's own way (graphics). An older file's vulkan or\n"
+        "                       # directx is read as on\n",
         settings_raytracing_name[s->raytracing]);
     PUT("rayquality = %s    # low | medium | high: how much work ray tracing is. high traces every pixel\n"
         "                       # of the picture; medium a quarter of them (half the internal resolution\n"

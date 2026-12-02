@@ -112,7 +112,10 @@ enum { UPSCALER_OFF, UPSCALER_DLSS_QUALITY, UPSCALER_DLSS_BALANCED, UPSCALER_DLS
  * (section 75): the Windows game only (on Windows, or under Proton). The word is read in every
  * build, because a Linux launcher keeps the settings of the Windows game it builds for Steam;
  * the game built for Linux takes it as off (main.c), and nothing offers it for that game. */
-enum { RAYTRACING_OFF, RAYTRACING_VULKAN, RAYTRACING_DIRECTX, RAYTRACINGS };
+/* Off or on since 0.5.32: the tracer is the one of the renderer's own way, Vulkan's with Vulkan, DirectX 12's
+ * with DirectX 12 (to 0.5.31 the setting named one, and the two could be mixed: the traced light then went
+ * through the processor's memory). The words vulkan and directx of older files are read as on */
+enum { RAYTRACING_OFF, RAYTRACING_ON, RAYTRACINGS };
 /* What the GPU renderer draws through (docs/design.md section 103). vulkan: Vulkan, in every
  * game. directx: Direct3D 12, the Windows game only (on Windows, or under Proton), for a PC
  * whose graphics driver gives trouble with Vulkan; the picture is the same. Never a default:
@@ -293,7 +296,7 @@ extern const char *const settings_skip_name[SKIPS];           /* "off", "half" *
 extern const char *const settings_stats_name[STATS];          /* "off", "numbers", "graph" */
 extern const char *const settings_occlusion_name[OCCLUSIONS]; /* "off", "ssao" */
 extern const char *const settings_upscaler_name[UPSCALERS];   /* "off", "dlss-quality", ..., "fsr-quality", ... */
-extern const char *const settings_raytracing_name[RAYTRACINGS]; /* "off", "vulkan", "directx" */
+extern const char *const settings_raytracing_name[RAYTRACINGS]; /* "off", "on" */
 extern const char *const settings_rayquality_name[RAYQUALITIES]; /* "low", "medium", "high" */
 extern const char *const settings_graphics_name[GRAPHICS_KINDS]; /* "vulkan", "directx" */
 extern const char *const settings_profile_name[PROFILES];     /* "default", "arcade", ... "custom" (settings.txt's) */

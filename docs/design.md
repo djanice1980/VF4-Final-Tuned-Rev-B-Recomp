@@ -12853,3 +12853,42 @@ run-time libraries; sharpening, which is left off.
   game's next start (levels of one change at once).
 - The numbers AMD's library is given for the eye (its nearest
   distance, a middling angle) are not the game's own.
+
+## 129. After the first run on Windows: the Picture tab's rows (2026-12-01)
+
+0.5.31 ran on a Windows PC for the first time (Windows 11, a GeForce
+RTX 5090), through `tools/collect_windows_test.ps1`: all ten cases
+ended by themselves. The pass-through is in place there, the tracer
+works on the renderer's device (1.49 ms a traced frame, DirectX 12's
+tracer 3.47), DLSS and FSR ran (FSR 3.1.6 on that card), and the
+launcher fetched NVIDIA's and AMD's files over the network. What the
+maintainer saw in the menus, and what was changed for it:
+
+- **Ray tracing is Off or On.** The row offered Off, Vulkan and
+  DirectX 12 whatever the renderer drew through, so a player could
+  have Vulkan drawing and DirectX 12 tracing: the traced light then
+  went through the processor's memory (8.6 ms a frame in the
+  maintainer's game) for no gain. Now the tracer is the one of the
+  renderer's own way. `raytracing = off | on`; an older file's
+  `vulkan` or `directx` is read as on. The tracer is chosen again
+  each time the renderer starts.
+- **Rows the Software renderer does not use are greyed**: Upscaler,
+  Ambient occlusion, Ray tracing, Ray tracing quality and Lighting,
+  as GPU and Internal resolution were. The Upscaler row says so when
+  DirectX 12 draws.
+- **The Picture row is "Aspect ratio"**, third on the tab, under
+  Profile and Fullscreen: it is what a player changes right after
+  taking a profile (profiles leave it alone).
+- The collecting script takes the profile folder's name out of its
+  texts too: on that PC it is not the user name, and stayed in.
+
+Checked: both games build; with `on`, and with each old word, the
+Linux game and the Windows game through Vulkan give the Vulkan
+tracer's pictures of before, byte for byte; the Windows game through
+DirectX 12 traces through DirectX 12 with either old word; off is
+off. The launcher's tab was drawn and read for the row's place and
+name. The greyed rows were not seen in a picture.
+
+Seen on that PC and not explained yet: a fighter's boot sunk into a
+grating floor, and water that mirrors in its near part and is flat
+beyond a seam, on the stage with a boat. Neither was reproduced.
