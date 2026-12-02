@@ -197,6 +197,21 @@ tools: builder/tools/install_linux_desktop.sh adds a menu entry.
 """
 
 
+def isa_check(path):
+    """A Linux program for a release must not be marked for more than the baseline processor (docs/design.md
+    section 130): a program linked on a distribution built for newer processors takes that mark from the C
+    library's start-up code, and no other PC's C library starts it on an older processor. The launcher for a
+    release is built by tools/build_launcher_linux.sh."""
+    try:
+        notes = subprocess.run(["readelf", "-n", path], capture_output=True, text=True).stdout
+    except OSError:
+        sys.exit("readelf is needed to check %s (binutils)" % path)
+    for line in notes.splitlines():
+        if "ISA needed" in line and any(v in line for v in ("x86-64-v2", "x86-64-v3", "x86-64-v4")):
+            sys.exit("%s is marked for newer processors only (%s): it would not start on others.\n"
+                     "Build the release's launcher with tools/build_launcher_linux.sh" % (path, line.strip()))
+
+
 def main():
     a = sys.argv[1:]
     version = None
@@ -239,6 +254,8 @@ def main():
     with open(os.path.join(out, "release.json"), "w", encoding="utf-8") as f:
         json.dump({"version": version or m[1], "platform": kind, "repo": REPO}, f, indent=2)
         f.write("\n")
+    if kind == "linux":
+        isa_check(launcher)
     shutil.copy2(launcher, os.path.join(out, os.path.basename(launcher)))
     if kind == "linux" and sdl_dir:
         # SDL3 for the release (docs/design.md section 124): its library beside the launcher, its headers

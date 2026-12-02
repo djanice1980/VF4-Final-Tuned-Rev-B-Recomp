@@ -12505,7 +12505,8 @@ With that SDL3 in the package:
 
 ### Known and left
 
-- The floor is the launcher's, 2.34 (Ubuntu 22.04, Debian 12, Fedora
+- (Overtaken by section 130: the launcher is built in the container
+  too, and the floor is the SDL3's 2.30.) The floor was the launcher's, 2.34 (Ubuntu 22.04, Debian 12, Fedora
   35 and later), not the SDL3's 2.30. A launcher built in the same
   container would lower it; the distributions that gains are past
   their end of life.
@@ -12892,3 +12893,51 @@ name. The greyed rows were not seen in a picture.
 Seen on that PC and not explained yet: a fighter's boot sunk into a
 grating floor, and water that mirrors in its near part and is flat
 beyond a seam, on the stage with a boat. Neither was reproduced.
+
+## 130. The Linux launcher would not start on most processors (2026-12-02)
+
+Issue 7, a day after the first Linux package: the launcher answers
+"CPU ISA level is lower than required" on a 2018 processor.
+
+### The cause
+
+The launcher in the 0.5.31 and 0.5.32 Linux packages is marked as
+needing the newest class of x86-64 processor (`readelf -n`: "x86 ISA
+needed: x86-64-baseline, x86-64-v2, x86-64-v3, x86-64-v4"). The C
+library of the PC it is started on reads the mark and refuses a
+processor without that class (AVX-512), which is most of them.
+
+The launcher's own code needs none of it ("x86 ISA used:
+x86-64-baseline"). The mark came from the PC the release was made on:
+its distribution is built for newer processors, the C library's
+start-up code there (`crt1.o`, `Scrt1.o`) carries the mark, and every
+program linked there inherits it. The package's SDL3, built in the
+Debian container, has no mark; the game is built on the player's own
+PC and has that PC's.
+
+Section 124's checks could not see it: the containers of other
+distributions ran on the same processor, which has the class.
+
+### The fix
+
+- `tools/build_launcher_linux.sh SDL_DIR OUT` builds the release's
+  launcher in the same Debian 11 container as its SDL3, against that
+  SDL3: one compiler call over the launcher's eleven source files.
+- `tools/package_release.py linux` refuses a launcher marked for more
+  than the baseline, and says which script builds one.
+
+The launcher built so has no mark and asks the C library for nothing
+newer than 2.14; with the SDL3's 2.30 the package's floor is now 2.30
+(it was 2.34).
+
+### Checked
+
+- The mark is gone (`readelf -n`); the packager refuses the launcher
+  built on the release's PC and takes the container's.
+- The package's launcher starts and draws its page, with no network,
+  in containers of Debian 11, Ubuntu 20.04 (both could not start the
+  old one: their C library is 2.31), Ubuntu 24.04 and Fedora 42.
+
+Not checked: a processor without the class. The PC here has it, and
+hiding it from the C library by its tunables does not bring the
+refusal up. The reporter's PC is the test.
