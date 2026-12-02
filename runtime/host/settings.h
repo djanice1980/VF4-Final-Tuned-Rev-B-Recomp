@@ -94,7 +94,18 @@ enum { OCCLUSION_OFF, OCCLUSION_SSAO, OCCLUSIONS };
  * Where it cannot run the picture is drawn as with none. */
 /* DLSS at three draw sizes (section 125): Quality two thirds of the shown size each way, Balanced 0.58,
  * Performance half; each with the model NVIDIA has for that level */
-enum { UPSCALER_OFF, UPSCALER_DLSS_QUALITY, UPSCALER_DLSS_BALANCED, UPSCALER_DLSS_PERFORMANCE, UPSCALERS };
+/* AMD's FSR at the same three sizes (section 128): the Windows game's Vulkan renderer, any graphics chip,
+ * with AMD's two libraries, which the launcher fetches when the player asks. UPSCALERS_HERE: the values
+ * this game can run, the ones its menus offer */
+enum { UPSCALER_OFF, UPSCALER_DLSS_QUALITY, UPSCALER_DLSS_BALANCED, UPSCALER_DLSS_PERFORMANCE,
+       UPSCALER_FSR_QUALITY, UPSCALER_FSR_BALANCED, UPSCALER_FSR_PERFORMANCE, UPSCALERS };
+#ifdef _WIN32
+#define UPSCALERS_HERE UPSCALERS
+#else
+#define UPSCALERS_HERE UPSCALER_FSR_QUALITY
+#endif
+#define UPSCALER_IS_FSR(u) ((u) >= UPSCALER_FSR_QUALITY && (u) <= UPSCALER_FSR_PERFORMANCE)
+#define UPSCALER_IS_DLSS(u) ((u) >= UPSCALER_DLSS_QUALITY && (u) <= UPSCALER_DLSS_PERFORMANCE)
 /* Ray tracing (docs/design.md section 74): off, or the light of the GPU renderer's picture traced
  * by the GPU's ray tracing through Vulkan: shadows with soft edges, light and shade from what is
  * around, reflections in glass. It needs a GPU with ray tracing. Or the same through DirectX 12
@@ -281,7 +292,7 @@ extern const char *const settings_lighting_name[LIGHTINGS];   /* "cpu", "gpu" (s
 extern const char *const settings_skip_name[SKIPS];           /* "off", "half" */
 extern const char *const settings_stats_name[STATS];          /* "off", "numbers", "graph" */
 extern const char *const settings_occlusion_name[OCCLUSIONS]; /* "off", "ssao" */
-extern const char *const settings_upscaler_name[UPSCALERS];   /* "off", "dlss-quality", "dlss-balanced", "dlss-performance" */
+extern const char *const settings_upscaler_name[UPSCALERS];   /* "off", "dlss-quality", ..., "fsr-quality", ... */
 extern const char *const settings_raytracing_name[RAYTRACINGS]; /* "off", "vulkan", "directx" */
 extern const char *const settings_rayquality_name[RAYQUALITIES]; /* "low", "medium", "high" */
 extern const char *const settings_graphics_name[GRAPHICS_KINDS]; /* "vulkan", "directx" */

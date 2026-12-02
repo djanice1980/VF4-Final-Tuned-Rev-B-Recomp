@@ -51,6 +51,9 @@ PINS = {
 # the same file; the SHA-256 is checked all the same.
 NVIDIA_DLSS_VER = "310.9.16"
 _NVIDIA_DLSS_COMMIT = "9981c6350dc58c0ce21f024fd65e31e851c31689"      # NVIDIA/DLSS, tag v310.9.16
+AMD_FSR_SDK_VER = "2.4.0"
+_AMD_FSR_URL = ("https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/"
+                "7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin/")      # tag v2.4.0
 FILES = {
     "nvidia-dlss-linux": (
         "https://raw.githubusercontent.com/NVIDIA/DLSS/%s/lib/Linux_x86_64/rel/libnvidia-ngx-dlss.so.%s"
@@ -70,6 +73,24 @@ FILES = {
          "version": NVIDIA_DLSS_VER,
          "repo": "github.com/NVIDIA/DLSS",
          "license": "github.com/NVIDIA/DLSS/blob/v%s/LICENSE.txt" % NVIDIA_DLSS_VER}),
+    # AMD FSR for the Windows game (docs/design.md section 128): the loader and the upscaler, from AMD's
+    # repository at the commit of its release
+    "amd-fsr-loader-windows": (
+        _AMD_FSR_URL + "amd_fidelityfx_loader_vk.dll",
+        "38a56a01fb3565c0757d9f5c1e4e69de4b65e5f2e5769b323b200dc1f142bab9", 39184,
+        "amd_fidelityfx_loader_vk.dll",
+        {"owner": "Advanced Micro Devices, Inc.",
+         "version": AMD_FSR_SDK_VER,
+         "repo": "github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK",
+         "license": "Kits/FidelityFX/docs/license.md in that repository (release v%s)" % AMD_FSR_SDK_VER}),
+    "amd-fsr-upscaler-windows": (
+        _AMD_FSR_URL + "amd_fidelityfx_upscaler_vk.dll",
+        "4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7", 36135696,
+        "amd_fidelityfx_upscaler_vk.dll",
+        {"owner": "Advanced Micro Devices, Inc.",
+         "version": AMD_FSR_SDK_VER,
+         "repo": "github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK",
+         "license": "Kits/FidelityFX/docs/license.md in that repository (release v%s)" % AMD_FSR_SDK_VER}),
 }
 
 

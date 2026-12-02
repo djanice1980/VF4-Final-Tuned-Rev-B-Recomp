@@ -92,7 +92,7 @@ INSTALL_NAMES = {"build", "data", "user", "build.log", "build.json", "build.json
                  "vkd3d-proton.cache.write", "vf4ft.dxvk-cache", "steam-art", *build.SHIM.values(),
                  # NVIDIA's file, which the launcher fetches when the player asks (section 122), and the
                  # native Linux release's own SDL (section 124)
-                 "nvidia-dlss", "libSDL3.so.0"}
+                 "nvidia-dlss", "amd-fsr", "libSDL3.so.0"}
 
 
 def check_install_folder(out):

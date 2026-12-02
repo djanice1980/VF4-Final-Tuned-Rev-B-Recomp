@@ -101,6 +101,8 @@
  *                     --upscale names another, a draw size of half the shown one (sections 121, 122).
  *                     Without it the setting rules (upscaler = dlss: the folder nvidia-dlss beside
  *                     the game, where the launcher puts NVIDIA's file)
+ *   --fsr FOLDER      for tests (the Windows game): as --dlss, with AMD's upscaler, FSR; FOLDER holds
+ *                     AMD's two libraries (section 128)
  *   --dlss-level N    with --dlss: NVIDIA's level, 0 performance (half the size; the default here),
  *                     1 balanced, 2 quality (two thirds) (section 125)
  *   --dlss-level-at V:N  with --dlss: from vertical blank V on, level N (the level changed as the menu
@@ -2396,6 +2398,7 @@ static int motion_test;                 /* --motion: motion vectors made (1), ma
 static int jitter_test;                 /* --jitter: the 3D scene shifted by a sequence (1) or by jitter_xy (2) (section 118) */
 static float jitter_xy[2];
 static const char *dlss_test;           /* --dlss FOLDER: NVIDIA's upscaler, its model in FOLDER (section 121) */
+static int fsr_test;                    /* --fsr FOLDER: --dlss with AMD's upscaler (section 128) */
 static int dlss_level_test;             /* --dlss-level N with --dlss: 0 performance (the default), 1 balanced, 2 quality */
 static unsigned dlss_level_at;          /* --dlss-level-at V:N: from vertical blank V on, level N */
 static int dlss_level_then;
@@ -4309,6 +4312,7 @@ static void upscaler_apply(void)
     SDL_snprintf(data, sizeof data, "%sngx", user_dir);
     if (dlss_test) {
         SDL_CreateDirectory(data);
+        gpu_render_upscaler_kind(fsr_test);
         gpu_render_dlss(dlss_test, data, dlss_level_test);
         return;
     }
@@ -4316,11 +4320,15 @@ static void upscaler_apply(void)
         gpu_render_dlss(NULL, NULL, 0);
         return;
     }
-    /* (NVIDIA's numbers for the levels: 2 quality, 1 balanced, 0 performance) */
-    int level = cfg_.upscaler == UPSCALER_DLSS_QUALITY ? 2 : cfg_.upscaler == UPSCALER_DLSS_BALANCED ? 1 : 0;
+    /* (NVIDIA's numbers for the levels: 2 quality, 1 balanced, 0 performance). AMD's FSR (section 128): its
+     * two libraries are in amd-fsr beside the game */
+    int fsr = UPSCALER_IS_FSR(cfg_.upscaler);
+    int level = cfg_.upscaler == UPSCALER_DLSS_QUALITY || cfg_.upscaler == UPSCALER_FSR_QUALITY ? 2
+                : cfg_.upscaler == UPSCALER_DLSS_BALANCED || cfg_.upscaler == UPSCALER_FSR_BALANCED ? 1 : 0;
     const char *base = SDL_GetBasePath();
-    SDL_snprintf(models, sizeof models, "%snvidia-dlss", base ? base : "");
+    SDL_snprintf(models, sizeof models, "%s%s", base ? base : "", fsr ? "amd-fsr" : "nvidia-dlss");
     SDL_CreateDirectory(data);
+    gpu_render_upscaler_kind(fsr);
     gpu_render_dlss(models, data, level);
 }
 
@@ -4363,6 +4371,10 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(a, "--upscale") && v) upscale_test = (float)SDL_atof(argv[++i]);
         else if (!strcmp(a, "--dlss") && v) dlss_test = argv[++i];
+        else if (!strcmp(a, "--fsr") && v) {
+            dlss_test = argv[++i];
+            fsr_test = 1;
+        }
         else if (!strcmp(a, "--dlss-level") && v) dlss_level_test = atoi(argv[++i]);
         else if (!strcmp(a, "--dlss-level-at") && v) {
             const char *c = strchr(argv[++i], ':');
@@ -5835,8 +5847,8 @@ int main(int argc, char **argv)
         unsigned df, dp, dm;
         gpu_render_dlss_stats(&df, &dp, &dm);
         if (df || dp)       /* sections 121 and 122 */
-            logf_("upscaler: NVIDIA's DLSS Super Resolution brought %u frames to the shown size; %u were brought up the plain "
-                  "way; it was made %u times", df, dp, dm);
+            logf_("upscaler: %s brought %u frames to the shown size; %u were brought up the plain "
+                  "way; it was made %u times", gpu_render_upscaler_name(), df, dp, dm);
         double cm, cx;
         unsigned cn;
         gpu_render_dlss_chip(&cm, &cx, &cn);

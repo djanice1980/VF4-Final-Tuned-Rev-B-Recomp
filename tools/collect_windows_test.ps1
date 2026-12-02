@@ -49,6 +49,7 @@ $builtin = @(
     "directx-rt|300|$shots|graphics = directx+raytracing = directx+rayquality = medium",
     "vulkan-wide|240|$shots|graphics = vulkan+picture = 16:9",
     "vulkan-dlss|240|$shots|graphics = vulkan+upscaler = dlss-quality",
+    "vulkan-fsr|240|$shots|graphics = vulkan+upscaler = fsr-quality",
     "software|240|$shots|renderer = software"
 )
 $frames = 4400
@@ -192,7 +193,7 @@ Save "game-folder.txt" {
 # the player's own settings and logs, read only
 $own = Join-Path $work "players-own"
 New-Item -ItemType Directory -Force -Path $own | Out-Null
-foreach ($n in @("vf4ft.log", "launcher.log", "launcher-upscaler.txt", "user\settings.txt", "user\vf4ft.log", "game\vf4ft.log", "game\user\settings.txt", "game\user\vf4ft.log", "version.txt", "game\version.txt")) {
+foreach ($n in @("vf4ft.log", "launcher.log", "launcher-upscaler.txt", "game\nvidia-dlss\.vf4ft-sha256", "game\amd-fsr\.vf4ft-sha256", "nvidia-dlss\.vf4ft-sha256", "amd-fsr\.vf4ft-sha256", "user\settings.txt", "user\vf4ft.log", "game\vf4ft.log", "game\user\settings.txt", "game\user\vf4ft.log", "version.txt", "game\version.txt")) {
     $f = Join-Path $top $n
     if (Test-Path -LiteralPath $f) { Copy-Item -LiteralPath $f -Destination (Join-Path $own ($n -replace "\\", "_")) }
 }

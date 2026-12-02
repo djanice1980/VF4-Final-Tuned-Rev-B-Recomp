@@ -68,6 +68,7 @@
 #include "rt.h"
 #include "vkshare.h"
 #include "dlss.h"
+#include "fsr.h"
 
 #include <string.h>
 
@@ -477,6 +478,17 @@ static int t_slot[3] = { -1, -1, -1 };  /* the light's, the reflections', the re
 enum { DL_COLOR, DL_COLOR2, DL_MOTION, DL_DEPTH, DL_OUT, DL_SLOTS };
 static char dl_models[1024], dl_data[1024];
 static int dl_want, dl_tried, dl_on, t_dl_made, t_dlo_made;
+/* Section 128: whose upscaler: 0 NVIDIA's (dlss.h), 1 AMD's (fsr.h). The two have the same calls; the one
+ * asked for when the first frame comes is the run's (us_kind), whatever is asked for later */
+static int dl_kind, us_kind;
+static const char *us_name(void) { return us_kind ? "AMD's upscaler (FSR)" : "NVIDIA's upscaler (DLSS Super Resolution)"; }
+static int us_start(const vkshare_dev *d, const char *m, const char *data, char *why, size_t n)
+{
+    return us_kind ? fsr_start(d, m, data, why, n) : dlss_start(d, m, data, why, n);
+}
+static int us_ready(void) { return us_kind ? fsr_ready() : dlss_ready(); }
+static void us_forget(void) { if (us_kind) fsr_forget(); else dlss_forget(); }
+static void us_stop(void) { fsr_stop(); dlss_stop(); }
 static int dl_slot[DL_SLOTS] = { -1, -1, -1, -1, -1 };
 static SDL_GPUTexture *t_dlss;
 static SDL_GPUCommandBuffer *dl_own;
@@ -1121,7 +1133,7 @@ static int out_targets(Uint32 w, Uint32 h, int dl)
     if (t_out && t_ods && w == t_ow && h == t_oh && dl == t_dlo_made)
         return 0;
     if (t_dlo_made || t_dl_made)
-        dlss_forget();          /* (its views of the images that go now) */
+        us_forget();          /* (its views of the images that go now) */
     if (t_dlss)
         SDL_ReleaseGPUTexture(gpu, t_dlss);
     t_dlss = NULL;
@@ -1167,6 +1179,21 @@ void gpu_render_dlss(const char *models, const char *data, int level)
     SDL_strlcpy(dl_data, data ? data : "", sizeof dl_data);
 }
 
+void gpu_render_upscaler_kind(int kind)
+{
+    dl_kind = kind == 1;
+}
+
+const char *gpu_render_upscaler_name(void)
+{
+    static char name[128];
+    if (us_kind)
+        SDL_snprintf(name, sizeof name, "AMD's %s", fsr_which()[0] ? fsr_which() : "FSR");
+    else
+        SDL_snprintf(name, sizeof name, "NVIDIA's DLSS Super Resolution");
+    return name;
+}
+
 void gpu_render_dlss_mv(float times)
 {
     dl_mv_test = times;
@@ -1175,14 +1202,20 @@ void gpu_render_dlss_mv(float times)
 void gpu_render_dlss_stats(unsigned *frames, unsigned *plain, unsigned *made)
 {
     unsigned n;
-    dlss_counts(&n, made);
+    if (us_kind)
+        fsr_counts(&n, made);
+    else
+        dlss_counts(&n, made);
     *frames = stat_dl_frames;
     *plain = stat_dl_plain;
 }
 
 void gpu_render_dlss_chip(double *mean, double *most, unsigned *frames)
 {
-    dlss_chip_ms(mean, most, frames);
+    if (us_kind)
+        fsr_chip_ms(mean, most, frames);
+    else
+        dlss_chip_ms(mean, most, frames);
 }
 
 void gpu_render_upscale(int on, float ratio)
@@ -1211,7 +1244,7 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl)
         return 0;
     t_remake = 0;
     if (t_dl_made || t_dlo_made)
-        dlss_forget();          /* (section 121: its views of the images that go now) */
+        us_forget();          /* (section 121: its views of the images that go now) */
     dl_slot[DL_COLOR] = dl_slot[DL_COLOR2] = dl_slot[DL_MOTION] = dl_slot[DL_DEPTH] = -1;
     /* section 121: with the upscaler, a picture it reads is a texture whose image is known */
 #define DL_TEXTURE(which) (dl ? vkshare_texture(gpu, &ti, &dl_slot[which]) : SDL_CreateGPUTexture(gpu, &ti))
@@ -2030,7 +2063,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
     const Uint32 ow = tw, oh = th;
     /* section 121: the upscaler takes the plain one's place where it is started, the vectors with their
      * depth are drawn, and the frame can be sent in two parts (late: the caller's command buffer) */
-    const int dl = up_want && up_can && !dl_skip && dl_on && dlss_ready() && mo == 1 && late != cmd;
+    const int dl = up_want && up_can && !dl_skip && dl_on && us_ready() && mo == 1 && late != cmd;
     int up = up_want && up_can && !dl_skip && out_targets(ow, oh, dl) == 0;
     if (up) {
         tw = (Uint32)((float)ow * up_ratio + 0.5f);
@@ -2398,14 +2431,14 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
             dl_own = NULL;
             cmd = late;
             char why[160] = "";
-            if (dl && dlss_frame(ic, id, im, io, tw, th, ow, oh, dl_level, f->jitter[0] * ds, f->jitter[1] * ds, ds * dl_mv_test, ds * dl_mv_test, cut_last, why,
+            if (dl && (us_kind ? fsr_frame : dlss_frame)(ic, id, im, io, tw, th, ow, oh, dl_level, f->jitter[0] * ds, f->jitter[1] * ds, ds * dl_mv_test, ds * dl_mv_test, cut_last, why,
                                  sizeof why)) {
                 shown = t_dlss;
                 stat_dl_frames++;
             } else {
                 if (dl && !stat_dl_plain)
                     SDL_Log("gpu_render: the upscaler did not take a frame (vertical blank %u: %s): brought up the plain way%s",
-                            f->frame, why, dlss_ready() ? "; said once" : ", and so from here on");
+                            f->frame, why, us_ready() ? "; said once" : ", and so from here on");
                 stat_dl_plain++;
             }
         }
@@ -2459,13 +2492,21 @@ static void dl_settle(const view_gpu_frame *f)
         if (!share_ok)
             SDL_snprintf(why, sizeof why, shader_dxil ? "the renderer draws through DirectX 12: the upscaler is the Vulkan renderer's"
                                                       : "the renderer's device is not shared: the pass-through is not in place");
-        dl_on = share_ok && dlss_start(&share, dl_models, dl_data, why, sizeof why);
+        us_kind = dl_kind;
+        dl_on = share_ok && us_start(&share, dl_models, dl_data, why, sizeof why);
         if (dl_on)
-            SDL_Log("gpu_render: NVIDIA's upscaler (DLSS Super Resolution) started on the renderer's device; its model from %s", dl_models);
+            SDL_Log("gpu_render: %s started on the renderer's device; its %s from %s", us_name(), us_kind ? "libraries" : "model", dl_models);
         else
-            SDL_Log("gpu_render: no upscaler of NVIDIA's (%s): the picture is drawn as without", why);
+            SDL_Log("gpu_render: no upscaler of %s (%s): the picture is drawn as without", us_kind ? "AMD's" : "NVIDIA's", why);
     }
-    int run = dl_want && dl_on && dlss_ready();
+    /* (the other maker's asked for after this run's started: neither runs; at the game's next start it does) */
+    static int said_other;
+    if (dl_want && dl_tried && dl_kind != us_kind && !said_other) {
+        said_other = 1;
+        SDL_Log("gpu_render: %s is asked for now, and this run started with the other maker's: it is used from the "
+                "game's next start; until then the picture is drawn as without", dl_kind ? "AMD's upscaler" : "NVIDIA's upscaler");
+    }
+    int run = dl_want && dl_on && us_ready() && dl_kind == us_kind;
     if (run && !dl_forced) {
         dl_save_mo = mo_want;
         dl_save_jit = jit_mode;
@@ -2534,7 +2575,7 @@ SDL_GPUTexture *gpu_render_frame(SDL_GPUCommandBuffer *cmd, Uint32 *w, Uint32 *h
         pk[r].f.jitter[1] = (jit_last[1] = j[1]) / dsc;
         /* with it, the frame's first part goes into a command buffer of the renderer's own, sent before
          * the upscaler's commands (draw); what is left of one draw did not send is sent here */
-        dl_own = dl_on && dlss_ready() && up_want && up_can && !dl_skip && mo_want == 1 ? SDL_AcquireGPUCommandBuffer(gpu) : NULL;
+        dl_own = dl_on && us_ready() && up_want && up_can && !dl_skip && mo_want == 1 ? SDL_AcquireGPUCommandBuffer(gpu) : NULL;
         draw(dl_own ? dl_own : cmd, cmd, &pk[r]);
         if (dl_own) {
             SDL_SubmitGPUCommandBuffer(dl_own);
@@ -2571,7 +2612,7 @@ void gpu_render_quit(void)
         return;
     /* section 121: the upscaler's own things first (its views of the textures released below). NGX is
      * started once a run: a renderer started again draws without it */
-    dlss_stop();
+    us_stop();
     if (t_dlss)
         SDL_ReleaseGPUTexture(gpu, t_dlss);
     t_dlss = NULL;

@@ -97,6 +97,11 @@ float gpu_render_upscale_ratio(void);
  * and the log says why. gpu_render_dlss_stats: frames it upscaled, frames brought up the plain way while
  * it was wanted, and how often it was made (once, and again for another size). */
 void gpu_render_dlss(const char *models, const char *data, int level);
+/* Section 128, before gpu_render_dlss: whose upscaler it names: 0 NVIDIA's (the default), 1 AMD's FSR, whose
+ * two libraries are then in the folder models (fsr.h). The one named as the first frame comes is the run's */
+void gpu_render_upscaler_kind(int kind);
+/* the run's upscaler as the log names it (AMD's with the version its library chose) */
+const char *gpu_render_upscaler_name(void);
 void gpu_render_dlss_stats(unsigned *frames, unsigned *plain, unsigned *made);
 /* what the upscale itself took on the graphics chip, in ms (dlss.h) */
 void gpu_render_dlss_chip(double *mean, double *most, unsigned *frames);

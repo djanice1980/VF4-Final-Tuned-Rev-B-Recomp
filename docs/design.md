@@ -12762,3 +12762,94 @@ switches NGX's updater off is read by the Windows library.
 An upscaler for graphics chips that are not NVIDIA's, on the same
 device (the reason the maintainer wanted the pass-through on Windows);
 the Direct3D 12 renderer's.
+
+## 128. AMD's upscaler, FSR, in the Windows game (2026-12-01)
+
+The reason the Windows game got its pass-through (section 126): an
+upscaler for graphics chips that are not NVIDIA's.
+
+### Decided by the maintainer
+
+Of three ways (AMD's own libraries fetched as NVIDIA's file is; an
+upscaler of the project's own in its shaders; AMD's older open source
+built by the builder), the first: AMD's libraries, for the Windows
+game. The Linux game has none: AMD has no such library for Linux.
+
+### What AMD's is
+
+AMD's FSR SDK 2.4.0 has the upscaler as two signed libraries for
+Vulkan: `amd_fidelityfx_loader_vk.dll`, which a game opens, and
+`amd_fidelityfx_upscaler_vk.dll`. The library chooses the upscaler for
+the graphics chip itself: FSR 4, which works by a trained model, on
+the chips AMD names for it; FSR 3.1, the worked-out one, on every
+other, whoever made it. They are AMD's files, in AMD's repository;
+AMD's license file lists them under its permissive terms. They are
+never in this project or its releases: the launcher fetches them from
+AMD's repository, pinned to the commit of AMD's release, when the
+player asks, after a note that says what they are, where they come
+from, whose they are and under which license.
+
+They need Microsoft's C++ run-time libraries (MSVCP140, VCRUNTIME140),
+which most Windows PCs have and a fresh one may not.
+
+### How
+
+- `runtime/host/fsr.c`, `fsr.h`: AMD's interface from declarations of
+  our own (five functions found by name; records that start with
+  their kind's number). The same calls as `dlss.h`, one for one. It
+  hands AMD's library the renderer's device, and each frame the
+  pictures section 121 made for NVIDIA's: the drawn picture, its
+  depth, its vectors, the shift, the cut flag. The depth is told as
+  growing toward the eye without a far end, the colors as a screen's.
+  The game tells no angle of view: a middling one is given.
+- The renderer picks between the two by the setting; the one asked
+  for as the first frame comes is the run's.
+- `upscaler` has three more values, `fsr-quality`, `fsr-balanced`,
+  `fsr-performance` (the same draw sizes as DLSS's); the Windows
+  game's menu and launcher offer them, the Linux ones do not.
+- `tools/fetch_upscaler.py` takes `--kind dlss|fsr`; the launcher's
+  note and fetch are told whose files they are about. AMD's go into
+  `amd-fsr` beside the game.
+- The main page's question about DLSS is now asked in the Windows
+  launcher too (section 127 said it was; a condition left it to a
+  Linux game until here). There is no such question for FSR: the
+  Upscaler row is the way.
+
+### Checked
+
+The Windows game under Proton Experimental, hidden screen with its
+compositor on the Radeon, no network for the game:
+
+- RTX 5070 Ti: AMD's library starts on the renderer's device and
+  chooses FSR 3.1.6. Quality, Balanced, Performance, and Quality with
+  ray tracing Medium run the whole attract sequence, no frame brought
+  up the plain way. The upscale's own time on the chip: 0.17 to 0.20
+  ms at 1280 x 960 (DLSS: 0.40 to 0.44).
+- Radeon 8060S (RADV): FSR 3.1.6 as well, 0.60 ms. FSR 4 was not
+  reached there: under Proton the driver is Linux's, not AMD's
+  Windows one.
+- By eye at 1:1 against upscaler off and DLSS: a calm frame is sharp
+  and its edges smooth, close to DLSS's; a frame with fast movement is
+  softer than DLSS's, with steps on moving edges.
+- DirectX with FSR asked for, and the Linux game with FSR asked for:
+  drawn as without (the Linux pictures are upscaler off's, byte for
+  byte), and the log says why.
+- Through the setting the pictures are the test option's, byte for
+  byte. The Linux game's DLSS pictures are as before, byte for byte.
+- The fetch tool for AMD's two files, against local copies with no
+  network: each checked against its pinned SHA-256, both put beside
+  the game, an older one removed. The launcher's note for AMD's files
+  drawn and read.
+
+Not checked: a Windows PC; FSR 4 (it needs AMD's Windows driver and a
+chip AMD names); the Windows launcher's fetch from start to end; a
+fetch from AMD's repository by the launcher (the copies here were
+fetched by hand, with the maintainer's word); a PC without Microsoft's
+run-time libraries; sharpening, which is left off.
+
+### Known and left
+
+- A change between DLSS and FSR in the game's menu takes hold at the
+  game's next start (levels of one change at once).
+- The numbers AMD's library is given for the eye (its nearest
+  distance, a middling angle) are not the game's own.
