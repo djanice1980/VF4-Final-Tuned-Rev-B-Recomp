@@ -10,9 +10,8 @@
  * the one this was made with (the Linux game runs on the system's), or when the check fails, every call
  * here says no and the game goes on as before: the tracer on its own device.
  *
- * The Linux game's alone so far. The Windows game has no pass-through yet: there every call here says no.
- * (Section 114 had it "is to have none"; decided otherwise on 2026-12-01, section 121: its Vulkan renderer
- * is to get one too, so that an upscaler can run on it. Not built.) */
+ * The Linux game's and, since section 126, the Windows game's Vulkan renderer's (vf4ft-vk.dll; a Direct3D
+ * 12 device has no part in it). */
 #ifndef VF4FT_VKSHARE_H
 #define VF4FT_VKSHARE_H
 

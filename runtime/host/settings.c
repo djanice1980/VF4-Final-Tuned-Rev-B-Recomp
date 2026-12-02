@@ -33,7 +33,7 @@ const char *const settings_lighting_name[LIGHTINGS] = { "cpu", "gpu" };
 const char *const settings_skip_name[SKIPS] = { "off", "half" };
 const char *const settings_stats_name[STATS] = { "off", "numbers", "graph" };
 const char *const settings_occlusion_name[OCCLUSIONS] = { "off", "ssao" };
-const char *const settings_upscaler_name[UPSCALERS] = { "off", "dlss" };
+const char *const settings_upscaler_name[UPSCALERS] = { "off", "dlss-quality", "dlss-balanced", "dlss-performance" };
 const char *const settings_raytracing_name[RAYTRACINGS] = { "off", "vulkan", "directx" };
 const char *const settings_rayquality_name[RAYQUALITIES] = { "low", "medium", "high" };
 const char *const settings_graphics_name[GRAPHICS_KINDS] = { "vulkan", "directx" };
@@ -716,6 +716,8 @@ int settings_load(settings *s, const char *path, void (*say)(const char *msg))
             } else if (!strcmp(name, "upscaler")) {
                 if ((ok = choice(v, settings_upscaler_name, UPSCALERS, &x)))
                     s->upscaler = x;
+                else if ((ok = !strcmp(v, "dlss")))        /* (the word before the levels came) */
+                    s->upscaler = UPSCALER_DLSS_QUALITY;
             } else if (!strcmp(name, "raytracing")) {
                 if ((ok = choice(v, settings_raytracing_name, RAYTRACINGS, &x)))
                     s->raytracing = x;
@@ -893,8 +895,9 @@ int settings_save(const settings *s, const char *path)
         "                       # (ambient occlusion, worked out of the picture's depth by the GPU renderer;\n"
         "                       # the cabinet's picture has none, and the software renderer draws none)\n",
         settings_occlusion_name[s->occlusion]);
-    PUT("upscaler = %s         # off | dlss: dlss draws the GPU renderer's 3D scene at half the size and brings it\n"
-        "                       # up with NVIDIA's DLSS Super Resolution (the Linux game, an NVIDIA RTX graphics\n"
+    PUT("upscaler = %s         # off | dlss-quality | dlss-balanced | dlss-performance: the GPU renderer's 3D\n"
+        "                       # scene is drawn smaller (two thirds of the size each way, 0.58 of it, half) and\n"
+        "                       # brought up by NVIDIA's DLSS Super Resolution (the Linux game, an NVIDIA RTX graphics\n"
         "                       # chip, and a file of NVIDIA's that the launcher fetches when you ask it to;\n"
         "                       # where it cannot run, the picture is drawn as with off)\n",
         settings_upscaler_name[s->upscaler]);

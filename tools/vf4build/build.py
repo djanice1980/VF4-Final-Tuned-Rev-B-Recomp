@@ -124,17 +124,24 @@ def link(objs, out_path, tc, log):
         raise BuildError("linking failed:\n%s" % (r.stderr or r.stdout)[-4000:])
 
 
-SHIM = "libvf4ft-vk.so"     # the pass-through in front of the Vulkan loader (runtime/host/vkshim.c): the Linux game's
+# the pass-through in front of the Vulkan loader (runtime/host/vkshim.c), by target
+SHIM = {"linux": "libvf4ft-vk.so", "windows": "vf4ft-vk.dll"}
 
 
 def shim(out_dir, tc, log):
     """The Linux game's pass-through library, beside the game (docs/design.md
-    section 114): one C file, made in one step. The Windows game has none,
-    and is to have none."""
-    if tc.target != "linux":
+    sections 114 and 126): one C file, made in one step."""
+    name = SHIM.get(tc.target)
+    if not name:
         return
-    log("making %s" % SHIM)
+    log("making %s" % name)
+    if tc.target == "windows":
+        r = proc.run(tc.cc + ["-O2", "-DNDEBUG", "-std=gnu11", "-Wall", "-Wextra", "-shared", "-static",
+                              "-I" + R("vulkan"), R("host", "vkshim.c"), "-o", os.path.join(out_dir, name)])
+        if r.returncode != 0:
+            raise BuildError("making %s failed:\n%s" % (name, (r.stderr or r.stdout)[-4000:]))
+        return
     r = proc.run(tc.cc + ["-O2", "-DNDEBUG", "-std=gnu11", "-Wall", "-Wextra", "-fPIC", "-shared", "-fvisibility=hidden",
-                          "-I" + R("vulkan"), R("host", "vkshim.c"), "-o", os.path.join(out_dir, SHIM), "-ldl", "-lpthread"])
+                          "-I" + R("vulkan"), R("host", "vkshim.c"), "-o", os.path.join(out_dir, name), "-ldl", "-lpthread"])
     if r.returncode != 0:
-        raise BuildError("making %s failed:\n%s" % (SHIM, (r.stderr or r.stdout)[-4000:]))
+        raise BuildError("making %s failed:\n%s" % (name, (r.stderr or r.stdout)[-4000:]))

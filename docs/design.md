@@ -12219,7 +12219,7 @@ The game ran with no network in these tests: NGX has an updater.
 - The depth's direction was not tried the other way round.
 - A fight played by hand, and Windows, were not run.
 
-### The Windows game (decided 2026-12-01, not built)
+### The Windows game (decided 2026-12-01; the pass-through built in section 126)
 
 Section 114 said the Windows game is to have no pass-through. That is
 changed: its Vulkan renderer is to get one too, because an upscaler
@@ -12432,3 +12432,259 @@ before any game is, keeps a plain icon.
 - The icon is not made anew when the game changes; delete
   `steam-art/icon.png` to have the next build draw it again.
 - The launcher's own program file has no icon.
+
+## 124. The native Linux release (2026-12-01)
+
+Native Linux has been a release target since section 11, and every
+release's checks build and run the Linux game; what was missing is the
+download. This is its package. No release has it yet.
+
+### What a PC needs
+
+A release made on one distribution has to run on others.
+
+- The launcher. Built here it asks the C library for nothing newer
+  than version 2.34 (August 2021), measured from the program; nothing
+  was done for that.
+- SDL3. The launcher and the game need 3.4, which few distributions
+  have yet, and the game's build needs its headers. The system's own
+  library on the PC a release is made on cannot be shipped: it asks
+  for that PC's C library (2.43 here). So the package brings an SDL3
+  of its own, built for an older C library: `libSDL3.so.0` beside the
+  launcher, its headers in `sdl3/include`, its license.
+- The game is built on the player's PC, so it fits that PC.
+
+With SDL3 in the package a PC needs a C compiler and Python 3.
+
+### The pieces
+
+- `tools/package_release.py linux ... --sdl DIR` puts an SDL3 built
+  for the release into the package, and writes what the PC needs into
+  READ ME.txt (with `--sdl`: a compiler and Python; without: SDL3 3.4
+  and its headers too).
+- The launcher looks for SDL3 beside itself first (its run path is
+  its own folder), then where the system keeps one.
+- The builder, in a release folder that has its own SDL3, builds the
+  game against it, gives the game the same run path and copies the
+  library beside the game. The launcher keeps that copy over a
+  rebuild. In a repository, or a release without one, the system's is
+  used as before.
+- `tools/build_sdl_linux.sh SDL_SOURCE OUT [IMAGE]` builds that SDL3
+  in a container of an older distribution (Debian 11: C library 2.31).
+
+### The SDL3 for it
+
+Built by `tools/build_sdl_linux.sh` from SDL 3.4.20's source in a
+Debian 11 container: it asks the C library for nothing newer than
+2.30. Its video drivers are Wayland, X11 and KMS/DRM, its audio ALSA
+and PulseAudio; Vulkan, and everything else it talks to, it loads from
+the system when it runs.
+
+Debian 11 is past its end of life, which showed at once: its security
+archive no longer has the files its index names, and the base archive
+alone does not match the newer libraries the image has. The script
+uses Debian's snapshot archive for the day the image was made, which
+the image itself names: one matching set, the same every time.
+
+### Checked
+
+With that SDL3 in the package:
+
+- The launcher and the helper script are executable after extraction
+  (also into a folder with a space in its name).
+- In containers of other distributions with no SDL of their own and no
+  network, the launcher starts and draws a page: Ubuntu 24.04 and
+  Fedora 42. In Ubuntu 20.04 and Debian 11 (C library 2.31) it does
+  not start, and says the C library lacks 2.34: the floor measured.
+- On this PC the package's own builder uses the release's SDL3,
+  builds the game (77 s), and the game draws its icon with it on the
+  GPU; the game and the launcher load `libSDL3.so.0` from beside
+  themselves.
+- The game and the launcher open their windows through it on a hidden
+  Wayland screen, the game drawing through Vulkan.
+
+### Known and left
+
+- The floor is the launcher's, 2.34 (Ubuntu 22.04, Debian 12, Fedora
+  35 and later), not the SDL3's 2.30. A launcher built in the same
+  container would lower it; the distributions that gains are past
+  their end of life.
+- This SDL3 has no PipeWire driver of its own and no libdecor (Debian
+  11 has neither in a version SDL takes). Sound goes through
+  PulseAudio's interface, which PipeWire systems offer. Without
+  libdecor a window on GNOME's Wayland has no title bar of its own
+  drawing; not seen here (KDE draws the title bar itself). A newer
+  base distribution would have both, and a higher floor.
+- No game was built in another distribution's container: that needs a
+  compiler there and the game's own files.
+- No release has the package yet.
+- Add to Steam for the native game, an AppImage: not looked at.
+
+## 125. DLSS's levels, its cost, and its updater (2026-12-01)
+
+Section 122's "known and left", taken up.
+
+### The levels
+
+The Upscaler row has four values in place of two: Off, DLSS Quality,
+DLSS Balanced, DLSS Performance (`upscaler = off | dlss-quality |
+dlss-balanced | dlss-performance`; the word `dlss` of section 122 is
+read as Quality). A level is two things: how much smaller the 3D scene
+is drawn, and which of NVIDIA's models brings it up.
+
+| level | drawn, each way | NGX's number |
+|---|---|---|
+| Quality | 2/3 | 2 |
+| Balanced | 0.58 | 1 |
+| Performance | 1/2 | 0 |
+
+The launcher's main-page question ("do you plan on using DLSS?") sets
+Quality. A change of level while the game runs remakes the upscaler
+for the new size, as a change of the window's size does.
+`--dlss-level N` and `--dlss-level-at V:N` are the tests' switches.
+
+### What the upscale costs
+
+The upscaler's own commands carry two of the graphics chip's
+timestamps, before and after NVIDIA's call; the log's last lines say
+the mean and the most. On the RTX 5070 Ti (driver 620.73.04), attract
+sequence, about 1,900 frames a run:
+
+| shown size | Quality | Balanced | Performance |
+|---|---|---|---|
+| 1280 x 960 | 0.44 ms | 0.44 ms | 0.40 ms |
+| 2560 x 1920 | 1.01 ms | 1.02 ms | 1.21 ms |
+
+The cost goes with the shown size, hardly with the level. The most
+any one frame took was 2.1 ms. With ray tracing Medium the traced
+frame went from 2.74 ms to 2.08 ms under Quality (fewer pixels to
+trace), the upscale taking 0.40 ms of that back.
+
+What it saves was not measured: at these sizes this card draws the
+game's scene in a fraction of a frame either way, so the gain is with
+ray tracing, larger pictures and weaker RTX cards.
+
+### The first use takes seconds
+
+The first run with DLSS of a session stopped for 8.2 s where the
+upscaler is made (the first frame with a 3D scene): NVIDIA's library
+compiles its model for the chip then, and writes the result into the
+driver's own cache (`~/.nv/ComputeCache` got new files at that
+moment). The window's watchdog line shows it ("its thread has not
+gone on for 2 s"). The seven runs after it, other levels and sizes
+among them, made theirs in under 0.1 s.
+
+Not settled: whether that is once per driver version or once per
+boot, and whether to make the upscaler earlier (during the game's
+start-up screens, where a pause is not in a fight). Left as it is.
+
+### The updater
+
+NGX can start a program of the driver's (`nvidia-ngx-updater`) that
+fetches newer models over the network. The launcher tells the player
+that one file is fetched and nothing else, so the game sets
+`__NGX_DISABLE_UPDATER=1` for itself before it loads NGX (not over a
+value the player set). With the variable set NGX's own log says "OTA disabled by
+environment. Using embedded snippet only" (seen in the prototype of
+section 121; the game does not repeat NGX's log). What NGX does with
+a network and without the variable was never watched: every test runs
+it with networking cut off.
+
+### Found on the way
+
+- A rebuild into an install folder that holds NVIDIA's fetched file
+  was refused by the builder ("has other files in it"): `nvidia-dlss`
+  was in the launcher's list of known names and not in the builder's.
+  Fixed, with the release's own `libSDL3.so.0` (section 124).
+- The unpaced runs meant for the cost say nothing about it: a hidden
+  screen's refresh caps the presents at 120 a second.
+
+### Checked
+
+On the RTX 5070 Ti, hidden screen with its compositor on the Radeon,
+no network for the game:
+
+- Each level runs the whole attract sequence, every frame with a 3D
+  scene upscaled, none brought up the plain way; sizes as the table's.
+- `upscaler = dlss` gives Quality's pictures.
+- Two runs of the same level give the same pictures byte for byte
+  (DLSS repeats exactly from the same frames).
+- Quality to Performance in the middle of a run: the upscaler is made
+  twice, and the later picture is not Quality's.
+- Quality with ray tracing Medium.
+- No drop of the card's link in any run.
+
+Not checked: the levels by eye in a fight; Windows (it has no
+upscaler yet).
+
+## 126. The pass-through in the Windows game, and a script for Windows tests (2026-12-01)
+
+### The pass-through for the Windows game's Vulkan renderer
+
+Section 121 decided it; this builds it. The Windows game now has what
+the Linux game has had since section 114: a library of its own in
+front of the Vulkan loader (`vf4ft-vk.dll` beside `vf4ft.exe`, in
+front of `vulkan-1.dll`), through which the renderer's device can be
+used by the game's own Vulkan code. Nothing is drawn differently.
+
+What it gives today: ray tracing through Vulkan runs on the
+renderer's device, its results staying on the graphics card. What it
+is for next: an upscaler on the Windows game's Vulkan renderer
+(NVIDIA's, and one that runs on any chip), which needs that device.
+The Direct3D 12 renderer has no part in it, and stays a choice.
+
+How:
+
+- `vkshim.c` is one file for both systems: the system's own calls (a
+  library opened, a function of it, a lock) sit behind four names.
+- `vkshare.c` has no Windows stand-in any more; it opens the library
+  through SDL.
+- `rt_vk.c`'s tracer on a shared device is no longer the Linux game's
+  alone.
+- The game gives the library to SDL before anything asks for Vulkan,
+  as on Linux; with a Direct3D 12 device the renderer says so and the
+  tracer keeps a device of its own.
+- CMake and the builder make the DLL (the builder: one compiler call);
+  the launcher and the builder know its name in an install folder.
+
+Checked, the Windows game under Proton Experimental on a hidden
+screen (its compositor on the Radeon), RTX 5070 Ti:
+
+- Vulkan, no ray tracing: the pass-through is in place, the check
+  write reaches a texture of SDL's; the pictures are the Linux game's,
+  byte for byte.
+- Ray tracing Medium on the shared device: the pictures are the Linux
+  game's with ray tracing, byte for byte, and those of the same run
+  with `--no-share` (a device of the tracer's own). A traced frame
+  takes 2.66 ms shared against 3.86 ms apart.
+- DirectX 12: runs as before; of its two pictures one is the Vulkan
+  one byte for byte, the other differs from it by single values (mean
+  difference 0.000).
+- Ray tracing on the Radeon (RADV): on the shared device, 7.08 ms a
+  frame.
+- The Linux game after the same edit: DLSS Quality's pictures are the
+  earlier build's byte for byte; ray tracing as before.
+- The builder's own step makes both libraries (run without network).
+
+Not checked: a real Windows PC (its `vulkan-1.dll`, its drivers, the
+overlays that hook Vulkan there). Under Proton the loader is Wine's.
+The library is also loaded when the player chose DirectX: it does
+nothing then but hand SDL's question about Vulkan on.
+
+### A script for tests on a Windows PC
+
+`tools/collect_windows_test.ps1` runs the Windows game through a list
+of cases and gathers one zip: what the PC is (Windows' version and
+build, graphics chips and drivers, screens and modes, the settings
+Windows has for games, the Vulkan layers and drivers it lists,
+dxdiag's report, running overlay programs), what the game's folder
+holds, the player's own settings and logs (read only), the programs'
+icons as Windows shows them, and for every case its settings, command
+line, log, exit code, time, pictures and Windows' own crash events.
+The PC's and the user's names are taken out of the text files. Cases
+are built in (Vulkan, DirectX, each with ambient occlusion and ray
+tracing; wide; software) or come from a file, one a line.
+
+Checked on Linux only: PowerShell parses it, and its case loop ran
+against a stand-in program (settings, command line, summary, zip,
+names taken out). The parts that ask Windows were not run.

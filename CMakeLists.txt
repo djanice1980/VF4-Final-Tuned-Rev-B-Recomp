@@ -22,6 +22,11 @@ add_executable(vf4ft-launcher runtime/launcher/launcher.c runtime/host/settings.
 target_include_directories(vf4ft-launcher PRIVATE runtime/host runtime/ui)
 target_link_libraries(vf4ft-launcher PRIVATE SDL3::SDL3)
 target_compile_options(vf4ft-launcher PRIVATE -Wall -Wextra)
+if(NOT WIN32)
+    # the native Linux release has its own libSDL3.so.0 beside the launcher (docs/design.md section 124):
+    # looked for there first, then where the system keeps its own
+    set_target_properties(vf4ft-launcher PROPERTIES BUILD_RPATH "\$ORIGIN")
+endif()
 if(WIN32)
     set_target_properties(vf4ft-launcher PROPERTIES WIN32_EXECUTABLE ON)
     target_link_options(vf4ft-launcher PRIVATE -static)
@@ -139,13 +144,17 @@ if(TARGET vf4ft_gen_main AND TARGET vf4ft_gen_test)
 
     # The pass-through in front of the Vulkan loader (docs/design.md section 114): a library of its
     # own beside the game, which gives it to SDL as its Vulkan library (runtime/host/vkshare.c).
-    # The Linux game's alone: the Windows game has none and is to have none.
-    if(NOT WIN32)
-        add_library(vf4ft-vk SHARED runtime/host/vkshim.c)
-        target_include_directories(vf4ft-vk BEFORE PRIVATE runtime/vulkan)
+    # The Windows game's Vulkan renderer has it too (section 126): vf4ft-vk.dll.
+    add_library(vf4ft-vk SHARED runtime/host/vkshim.c)
+    target_include_directories(vf4ft-vk BEFORE PRIVATE runtime/vulkan)
+    add_dependencies(vf4ft vf4ft-vk)
+    if(WIN32)
+        set_target_properties(vf4ft-vk PROPERTIES PREFIX "")
+        target_compile_options(vf4ft-vk PRIVATE -Wall -Wextra)
+        target_link_options(vf4ft-vk PRIVATE -static)
+    else()
         target_compile_options(vf4ft-vk PRIVATE -Wall -Wextra -fvisibility=hidden)
         target_link_libraries(vf4ft-vk PRIVATE ${CMAKE_DL_LIBS} pthread)
-        add_dependencies(vf4ft vf4ft-vk)
         target_link_libraries(vf4ft PRIVATE ${CMAKE_DL_LIBS})
     endif()
 

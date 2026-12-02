@@ -5,7 +5,7 @@
  * out of it. So the ray tracer had a device of its own, and its results went to the processor's memory and
  * up again into the renderer's textures (section 113: most of a traced frame's time, on a graphics card
  * behind a slow link). With this library between SDL and the loader the two can share one device:
- *   - every call is handed on to the real loader (libvulkan.so.1);
+ *   - every call is handed on to the real loader (libvulkan.so.1; vulkan-1.dll on Windows, section 126);
  *   - each device made is noted, with its instance, its graphics chip and its queue;
  *   - a device is made with what ray tracing needs where its chip has it and its maker did not ask for it
  *     already: the Vulkan version raised to 1.2 for the instance, three extensions and three feature records
@@ -16,14 +16,32 @@
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
 
-#include <dlfcn.h>
-#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "vkshim.h"
 
+/* the system's own: a library opened, a function of it, and a lock */
+#ifdef _WIN32
+#include <windows.h>
+#define EXPORT __declspec(dllexport)
+#define REAL_LOADER "vulkan-1.dll"
+static SRWLOCK lock = SRWLOCK_INIT;                             /* the tables below and s's */
+#define LOCK() AcquireSRWLockExclusive(&lock)
+#define UNLOCK() ReleaseSRWLockExclusive(&lock)
+static void *os_open(const char *name) { return (void *)LoadLibraryA(name); }
+static void *os_sym(void *l, const char *name) { return (void *)(uintptr_t)GetProcAddress((HMODULE)l, name); }
+#else
+#include <dlfcn.h>
+#include <pthread.h>
 #define EXPORT __attribute__((visibility("default")))
+#define REAL_LOADER "libvulkan.so.1"
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;        /* the tables below and s's */
+#define LOCK() pthread_mutex_lock(&lock)
+#define UNLOCK() pthread_mutex_unlock(&lock)
+static void *os_open(const char *name) { return dlopen(name, RTLD_NOW | RTLD_LOCAL); }
+static void *os_sym(void *l, const char *name) { return dlsym(l, name); }
+#endif
 
 static void *lib;
 static PFN_vkGetInstanceProcAddr real_gipa;
@@ -32,7 +50,6 @@ static PFN_vkCreateInstance real_create_instance;
 static PFN_vkCreateDevice real_create_device;
 static PFN_vkEnumeratePhysicalDevices real_enumerate;
 static vkshim_state s = { .version = VKSHIM_VERSION, .slot = -1 };
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;        /* the tables below and s's */
 
 /* which instance listed a graphics chip (the loader's handle of a chip is one instance's) */
 #define CHIPS 32
@@ -75,7 +92,7 @@ static VkResult VKAPI_CALL shim_enumerate(VkInstance instance, uint32_t *n, VkPh
 {
     VkResult r = real_enumerate(instance, n, list);
     if (r >= 0 && list) {
-        pthread_mutex_lock(&lock);
+        LOCK();
         for (uint32_t i = 0; i < *n; i++) {
             unsigned at = CHIPS;
             for (unsigned k = 0; k < CHIPS && at == CHIPS; k++)
@@ -86,7 +103,7 @@ static VkResult VKAPI_CALL shim_enumerate(VkInstance instance, uint32_t *n, VkPh
             chips[at].pd = list[i];
             chips[at].instance = instance;
         }
-        pthread_mutex_unlock(&lock);
+        UNLOCK();
     }
     return r;
 }
@@ -95,7 +112,7 @@ static VkResult VKAPI_CALL shim_create_image(VkDevice dev, const VkImageCreateIn
 {
     PFN_vkCreateImage real = (PFN_vkCreateImage)real_gdpa(dev, "vkCreateImage");
     VkResult r = real(dev, ci, a, out);
-    pthread_mutex_lock(&lock);
+    LOCK();
     if (r == VK_SUCCESS && s.capture) {
         s.slot = -1;
         for (int i = 0; i < VKSHIM_WATCH && s.slot < 0; i++)
@@ -106,7 +123,7 @@ static VkResult VKAPI_CALL shim_create_image(VkDevice dev, const VkImageCreateIn
         s.image_device = dev;
         s.capture = 0;
     }
-    pthread_mutex_unlock(&lock);
+    UNLOCK();
     return r;
 }
 
@@ -114,7 +131,7 @@ static void VKAPI_CALL shim_destroy_image(VkDevice dev, VkImage image, const VkA
 {
     int watched = 0;
     VkQueue queue = VK_NULL_HANDLE;
-    pthread_mutex_lock(&lock);
+    LOCK();
     if (image != VK_NULL_HANDLE)
         for (int i = 0; i < VKSHIM_WATCH; i++)
             if (s.watched[i] == image)
@@ -122,20 +139,20 @@ static void VKAPI_CALL shim_destroy_image(VkDevice dev, VkImage image, const VkA
     vkshim_device *d = watched ? find(dev) : NULL;
     if (d)
         queue = d->queue;
-    pthread_mutex_unlock(&lock);
+    UNLOCK();
     if (watched) {
         /* the game's own commands that write into it are not known to SDL, whose count of the image's
          * users let it go: they are waited for (the queue is its caller's here, as for every call of SDL's) */
         PFN_vkQueueWaitIdle wait = (PFN_vkQueueWaitIdle)real_gdpa(dev, "vkQueueWaitIdle");
         if (queue != VK_NULL_HANDLE && wait)
             wait(queue);
-        pthread_mutex_lock(&lock);
+        LOCK();
         for (int i = 0; i < VKSHIM_WATCH; i++)
             if (s.watched[i] == image) {
                 s.watched[i] = VK_NULL_HANDLE;
                 s.gone++;
             }
-        pthread_mutex_unlock(&lock);
+        UNLOCK();
     }
     ((PFN_vkDestroyImage)real_gdpa(dev, "vkDestroyImage"))(dev, image, a);
 }
@@ -148,36 +165,36 @@ static void VKAPI_CALL shim_copy_image(VkCommandBuffer cmd, VkImage src, VkImage
     /* (the loader's own entry point: it finds the command buffer's device itself) */
     static PFN_vkCmdCopyImage real;
     if (!real)
-        real = (PFN_vkCmdCopyImage)dlsym(lib, "vkCmdCopyImage");
-    pthread_mutex_lock(&lock);
+        real = (PFN_vkCmdCopyImage)os_sym(lib, "vkCmdCopyImage");
+    LOCK();
     if (src != VK_NULL_HANDLE)
         for (int i = 0; i < VKSHIM_WATCH; i++)
             if (s.watched[i] == src) {
                 s.watched[i] = dst;
                 s.moved++;
             }
-    pthread_mutex_unlock(&lock);
+    UNLOCK();
     real(cmd, src, src_layout, dst, dst_layout, n, regions);
 }
 
 static void VKAPI_CALL shim_get_queue(VkDevice dev, uint32_t family, uint32_t index, VkQueue *out)
 {
     ((PFN_vkGetDeviceQueue)real_gdpa(dev, "vkGetDeviceQueue"))(dev, family, index, out);
-    pthread_mutex_lock(&lock);
+    LOCK();
     vkshim_device *d = find(dev);
     if (d && family == d->family && index == 0)
         d->queue = *out;
-    pthread_mutex_unlock(&lock);
+    UNLOCK();
 }
 
 static void VKAPI_CALL shim_destroy_device(VkDevice dev, const VkAllocationCallbacks *a)
 {
     PFN_vkDestroyDevice real = (PFN_vkDestroyDevice)real_gdpa(dev, "vkDestroyDevice");
-    pthread_mutex_lock(&lock);
+    LOCK();
     vkshim_device *d = find(dev);
     if (d && dev != VK_NULL_HANDLE)
         memset(d, 0, sizeof *d);
-    pthread_mutex_unlock(&lock);
+    UNLOCK();
     real(dev, a);
 }
 
@@ -202,9 +219,9 @@ static int chip_traces(VkPhysicalDevice pd)
 {
     /* (the loader's own entry points, which go by the chip's handle) */
     PFN_vkEnumerateDeviceExtensionProperties exts =
-        (PFN_vkEnumerateDeviceExtensionProperties)dlsym(lib, "vkEnumerateDeviceExtensionProperties");
-    PFN_vkGetPhysicalDeviceFeatures2 features = (PFN_vkGetPhysicalDeviceFeatures2)dlsym(lib, "vkGetPhysicalDeviceFeatures2");
-    PFN_vkGetPhysicalDeviceProperties props = (PFN_vkGetPhysicalDeviceProperties)dlsym(lib, "vkGetPhysicalDeviceProperties");
+        (PFN_vkEnumerateDeviceExtensionProperties)os_sym(lib, "vkEnumerateDeviceExtensionProperties");
+    PFN_vkGetPhysicalDeviceFeatures2 features = (PFN_vkGetPhysicalDeviceFeatures2)os_sym(lib, "vkGetPhysicalDeviceFeatures2");
+    PFN_vkGetPhysicalDeviceProperties props = (PFN_vkGetPhysicalDeviceProperties)os_sym(lib, "vkGetPhysicalDeviceProperties");
     if (!exts || !features || !props)
         return 0;
     VkPhysicalDeviceProperties pp;
@@ -241,8 +258,8 @@ static const char *const upscale_names[3] = { "VK_NVX_binary_import", "VK_NVX_im
 static int chip_upscales(VkPhysicalDevice pd)
 {
     PFN_vkEnumerateDeviceExtensionProperties exts =
-        (PFN_vkEnumerateDeviceExtensionProperties)dlsym(lib, "vkEnumerateDeviceExtensionProperties");
-    PFN_vkGetPhysicalDeviceFeatures features = (PFN_vkGetPhysicalDeviceFeatures)dlsym(lib, "vkGetPhysicalDeviceFeatures");
+        (PFN_vkEnumerateDeviceExtensionProperties)os_sym(lib, "vkEnumerateDeviceExtensionProperties");
+    PFN_vkGetPhysicalDeviceFeatures features = (PFN_vkGetPhysicalDeviceFeatures)os_sym(lib, "vkGetPhysicalDeviceFeatures");
     if (!exts || !features)
         return 0;
     uint32_t n = 0;
@@ -319,7 +336,7 @@ static VkResult VKAPI_CALL shim_create_device(VkPhysicalDevice pd, const VkDevic
         r = real_create_device(pd, ci, a, out);     /* as it was asked for */
     if (r != VK_SUCCESS)
         return r;
-    pthread_mutex_lock(&lock);
+    LOCK();
     vkshim_device *d = find(VK_NULL_HANDLE);
     if (d) {
         d->device = *out;
@@ -333,7 +350,7 @@ static VkResult VKAPI_CALL shim_create_device(VkPhysicalDevice pd, const VkDevic
         d->rays = rays;
         d->upscale = upscale;
     }
-    pthread_mutex_unlock(&lock);
+    UNLOCK();
     return r;
 }
 
@@ -352,22 +369,22 @@ static PFN_vkVoidFunction VKAPI_CALL shim_gdpa(VkDevice dev, const char *name)
 
 EXPORT PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const char *name)
 {
-    pthread_mutex_lock(&lock);
+    LOCK();
     if (!lib) {
         /* the real loader: the one SDL would have taken (its hint SDL_VULKAN_LIBRARY, as an environment
          * variable, names another than the system's) */
         const char *named = getenv("SDL_VULKAN_LIBRARY");
-        lib = dlopen(named && named[0] ? named : "libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
-        real_gipa = lib ? (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr") : NULL;
-        real_gdpa = lib ? (PFN_vkGetDeviceProcAddr)dlsym(lib, "vkGetDeviceProcAddr") : NULL;
-        if (!real_gipa || !real_gdpa || !dlsym(lib, "vkCmdCopyImage"))
+        lib = os_open(named && named[0] ? named : REAL_LOADER);
+        real_gipa = lib ? (PFN_vkGetInstanceProcAddr)os_sym(lib, "vkGetInstanceProcAddr") : NULL;
+        real_gdpa = lib ? (PFN_vkGetDeviceProcAddr)os_sym(lib, "vkGetDeviceProcAddr") : NULL;
+        if (!real_gipa || !real_gdpa || !os_sym(lib, "vkCmdCopyImage"))
             real_gipa = NULL;
         else
             real_create_instance = (PFN_vkCreateInstance)real_gipa(NULL, "vkCreateInstance");
         s.gipa = real_gipa;
         s.gdpa = real_gdpa;
     }
-    pthread_mutex_unlock(&lock);
+    UNLOCK();
     if (!real_gipa || !real_create_instance)
         return NULL;
     if (!strcmp(name, "vkCreateInstance")) return (PFN_vkVoidFunction)shim_create_instance;

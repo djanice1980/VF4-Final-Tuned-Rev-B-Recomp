@@ -162,7 +162,7 @@ typedef struct rt_backend {
      * section 113) */
     void (*times)(char *buf, size_t n);
     /* The renderer's own device in the place of one of the tracer's (docs/design.md section 114; NULL in
-     * a backend that cannot, and in every backend of the Windows game, which is to have none of this):
+     * a backend that cannot: the Direct3D 12 one):
      * start_on starts the tracer on the device vkshare.h found behind SDL's, which
      * was made with ray queries on; stop leaves that device alone. 0, or -1 with SDL's error. All calls
      * are then the thread's that draws: the device's queue is SDL's */

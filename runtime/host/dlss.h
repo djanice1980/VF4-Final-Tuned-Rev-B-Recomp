@@ -30,11 +30,13 @@ int dlss_ready(void);
  *   off) and its vectors (RGBA16F: where the point was less where it is; times mv_x, mv_y they are pixels of
  *   this size);
  *   out: ow x oh, RGBA8, made with the usage "a compute shader writes it": the upscaled picture.
+ * level: which of NVIDIA's models, by its own numbers: 0 performance, 1 balanced, 2 quality (the sizes are
+ * the caller's; the upscaler is made anew for another level, as for other sizes).
  * jx, jy: how far the scene is shifted on the drawn picture this frame, in its pixels. reset: not 0 at a cut
  * (what was gathered is dropped). The commands go to the device's queue and are not waited for.
  * 1 when out will hold the picture; 0 with why, and from then on dlss_ready says no */
 int dlss_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw, Uint32 rh, Uint32 ow, Uint32 oh,
-               float jx, float jy, float mv_x, float mv_y, int reset, char *why, size_t n);
+               int level, float jx, float jy, float mv_x, float mv_y, int reset, char *why, size_t n);
 
 /* Before any of the images handed to dlss_frame is released, and at the end: what was made for them (their
  * views, the feature) goes, after the queue has finished with it */
@@ -43,5 +45,8 @@ void dlss_stop(void);
 
 /* for the log: frames upscaled, and how often the feature was made anew */
 void dlss_counts(unsigned *frames, unsigned *made);
+/* and what the upscale itself took on the graphics chip, by the chip's own clock, in ms: the mean and the
+ * most over the frames timed (0 frames: the chip's clock could not be had) */
+void dlss_chip_ms(double *mean, double *most, unsigned *frames);
 
 #endif

@@ -92,11 +92,14 @@ float gpu_render_upscale_ratio(void);
  * driver, and NVIDIA's model in the folder models (data: a folder NGX may write its own files into). It
  * works on what sections 117 to 120 make, so those are to be on: the vectors (gpu_render_motion(1)), the
  * shifts (gpu_render_jitter(1, ...)) and a draw size (gpu_render_upscale). models NULL or empty (the
- * default): none. Where it cannot be had, or a frame it cannot do, the picture is brought up the plain way
+ * default): none. level (section 125): 2 quality, the scene drawn at two thirds of the shown size each
+ * way; 1 balanced, 0.58; 0 performance, half; each with NVIDIA's model for it. Where it cannot be had, or a frame it cannot do, the picture is brought up the plain way
  * and the log says why. gpu_render_dlss_stats: frames it upscaled, frames brought up the plain way while
  * it was wanted, and how often it was made (once, and again for another size). */
-void gpu_render_dlss(const char *models, const char *data);
+void gpu_render_dlss(const char *models, const char *data, int level);
 void gpu_render_dlss_stats(unsigned *frames, unsigned *plain, unsigned *made);
+/* what the upscale itself took on the graphics chip, in ms (dlss.h) */
+void gpu_render_dlss_chip(double *mean, double *most, unsigned *frames);
 /* for a test: the vectors handed to the upscaler times this (1: as they are; -1, 0: to see what wrong ones do) */
 void gpu_render_dlss_mv(float times);
 

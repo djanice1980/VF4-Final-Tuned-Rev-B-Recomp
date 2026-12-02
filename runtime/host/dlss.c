@@ -16,10 +16,10 @@ int dlss_ready(void)
     return 0;
 }
 int dlss_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw, Uint32 rh, Uint32 ow, Uint32 oh,
-               float jx, float jy, float mv_x, float mv_y, int reset, char *why, size_t n)
+               int level, float jx, float jy, float mv_x, float mv_y, int reset, char *why, size_t n)
 {
     (void)color; (void)depth; (void)motion; (void)out; (void)rw; (void)rh; (void)ow; (void)oh;
-    (void)jx; (void)jy; (void)mv_x; (void)mv_y; (void)reset;
+    (void)level; (void)jx; (void)jy; (void)mv_x; (void)mv_y; (void)reset;
     SDL_snprintf(why, n, "not in the Windows game");
     return 0;
 }
@@ -34,12 +34,19 @@ void dlss_counts(unsigned *frames, unsigned *made)
     *frames = *made = 0;
 }
 
+void dlss_chip_ms(double *mean, double *most, unsigned *frames)
+{
+    *mean = *most = 0;
+    *frames = 0;
+}
+
 #else
 
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
 
 #include <dlfcn.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -54,7 +61,8 @@ typedef unsigned ngx_result;            /* 1: success; 0xBAD0xxxx: a failure */
 /* the feature's flags as it is made */
 #define NGX_MV_LOW_RES 2                /* the vectors are of the drawn picture's size */
 #define NGX_DEPTH_INVERTED 8            /* the depth grows toward the eye */
-#define NGX_PERFORMANCE 0               /* PerfQualityValue: which of its models; the sizes are ours */
+/* PerfQualityValue, which of its models: 0 performance, 1 balanced, 2 quality (dlss_frame's level). The
+ * sizes are ours */
 
 /* The parameters are a C++ object with virtual functions and no destructor: its first word points at a
  * table of functions, each taking the object first. The slots used (found by trying, noted in the
@@ -118,6 +126,7 @@ static VkQueue queue;
 static ngx_param *par;
 static void *feature;
 static Uint32 f_rw, f_rh, f_ow, f_oh;   /* the sizes the feature was made for */
+static int f_level;                     /* and the level */
 static unsigned stat_frames, stat_made;
 
 #define RING 4
@@ -126,6 +135,12 @@ static VkCommandBuffer ring_cmd[RING];
 static VkFence ring_fence[RING];
 static int ring_sent[RING];
 static unsigned ring_at;
+/* the chip's clock before and after each frame's upscale (two stamps a ring slot), read when the slot's
+ * commands are done: what the upscale itself takes on the chip, for the log */
+static VkQueryPool qpool;
+static int ring_timed[RING];
+static double ts_ms, chip_sum, chip_most;
+static unsigned chip_n;
 
 /* the four pictures' views, each for the image it was made for */
 static struct { VkImage image; VkImageView view; } views[4];
@@ -145,6 +160,27 @@ static PFN_vkQueueWaitIdle vkQueueWaitIdle;
 static PFN_vkCreateImageView vkCreateImageView;
 static PFN_vkDestroyImageView vkDestroyImageView;
 static PFN_vkCmdPipelineBarrier vkCmdPipelineBarrier;
+/* (for the time the upscaler's own work takes on the chip; without them it is not told) */
+static PFN_vkCreateQueryPool vkCreateQueryPool;
+static PFN_vkDestroyQueryPool vkDestroyQueryPool;
+static PFN_vkCmdResetQueryPool vkCmdResetQueryPool;
+static PFN_vkCmdWriteTimestamp vkCmdWriteTimestamp;
+static PFN_vkGetQueryPoolResults vkGetQueryPoolResults;
+
+static void took(unsigned at)
+{
+    Uint64 ts[2];
+    if (!qpool || !ring_timed[at])
+        return;
+    ring_timed[at] = 0;
+    if (vkGetQueryPoolResults(dev, qpool, at * 2, 2, sizeof ts, ts, sizeof ts[0], VK_QUERY_RESULT_64_BIT) != VK_SUCCESS || ts[1] < ts[0])
+        return;
+    double ms = (double)(ts[1] - ts[0]) * ts_ms;
+    chip_sum += ms;
+    chip_n++;
+    if (ms > chip_most)
+        chip_most = ms;
+}
 
 static void on_log(const char *message, int level, int feature_)
 {
@@ -181,6 +217,13 @@ void dlss_counts(unsigned *frames, unsigned *made)
     *made = stat_made;
 }
 
+void dlss_chip_ms(double *mean, double *most, unsigned *frames)
+{
+    *mean = chip_n ? chip_sum / chip_n : 0;
+    *most = chip_most;
+    *frames = chip_n;
+}
+
 int dlss_start(const vkshare_dev *on, const char *models, const char *data, char *why, size_t n)
 {
     why[0] = 0;
@@ -190,6 +233,12 @@ int dlss_start(const vkshare_dev *on, const char *models, const char *data, char
         return SDL_snprintf(why, n, "it could not be started before"), 0;      /* (NGX is started once a run) */
     if (!on || !on->device || !on->upscale)
         return SDL_snprintf(why, n, "the renderer's device was not made with what the upscaler asks of one"), 0;
+    /* NGX can start a program of the driver's, nvidia-ngx-updater, to fetch newer models over the network.
+     * The launcher tells the player that one file is fetched and nothing else (docs/design.md section 122), so
+     * that is switched off here, by the variable NGX itself reads: with it NGX says "OTA disabled by
+     * environment" and uses the model it is given. Set for this process alone, and not over a value the
+     * player set */
+    setenv("__NGX_DISABLE_UPDATER", "1", 0);
     lib = dlopen("libnvidia-ngx.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!lib)
         return SDL_snprintf(why, n, "the graphics driver brings no libnvidia-ngx.so.1"), 0;
@@ -213,6 +262,7 @@ int dlss_start(const vkshare_dev *on, const char *models, const char *data, char
     DEV(CreateCommandPool); DEV(DestroyCommandPool); DEV(AllocateCommandBuffers); DEV(BeginCommandBuffer); DEV(EndCommandBuffer);
     DEV(ResetCommandBuffer); DEV(CreateFence); DEV(DestroyFence); DEV(WaitForFences); DEV(ResetFences); DEV(QueueSubmit);
     DEV(QueueWaitIdle); DEV(CreateImageView); DEV(DestroyImageView); DEV(CmdPipelineBarrier);
+    DEV(CreateQueryPool); DEV(DestroyQueryPool); DEV(CmdResetQueryPool); DEV(CmdWriteTimestamp); DEV(GetQueryPoolResults);
 #undef DEV
     if (!vkCreateCommandPool || !vkDestroyCommandPool || !vkAllocateCommandBuffers || !vkBeginCommandBuffer || !vkEndCommandBuffer ||
         !vkResetCommandBuffer || !vkCreateFence || !vkDestroyFence || !vkWaitForFences || !vkResetFences || !vkQueueSubmit ||
@@ -258,6 +308,18 @@ int dlss_start(const vkshare_dev *on, const char *models, const char *data, char
         vr = vkCreateFence(dev, &fci, NULL, &ring_fence[i]);
     if (vr != VK_SUCCESS)
         return SDL_snprintf(why, n, "no command buffers of our own on the device (Vulkan's answer %d)", (int)vr), 0;
+    /* the chip's clock, where it can be had (it is only for the log) */
+    PFN_vkGetPhysicalDeviceProperties props = (PFN_vkGetPhysicalDeviceProperties)
+        ((PFN_vkGetInstanceProcAddr)on->gipa)((VkInstance)on->instance, "vkGetPhysicalDeviceProperties");
+    if (props && vkCreateQueryPool && vkDestroyQueryPool && vkCmdResetQueryPool && vkCmdWriteTimestamp && vkGetQueryPoolResults) {
+        VkPhysicalDeviceProperties pp;
+        props((VkPhysicalDevice)on->physical, &pp);
+        ts_ms = (double)pp.limits.timestampPeriod / 1e6;
+        VkQueryPoolCreateInfo qci = { .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP,
+                                      .queryCount = RING * 2 };
+        if (ts_ms <= 0 || !pp.limits.timestampComputeAndGraphics || vkCreateQueryPool(dev, &qci, NULL, &qpool) != VK_SUCCESS)
+            qpool = VK_NULL_HANDLE;
+    }
     ready = 1;
     return 1;
 }
@@ -271,6 +333,7 @@ static void idle(void)
         if (ring_sent[i]) {
             vkWaitForFences(dev, 1, &ring_fence[i], VK_TRUE, 5000000000ull);
             ring_sent[i] = 0;
+            took((unsigned)i);
         }
 }
 
@@ -311,6 +374,9 @@ void dlss_stop(void)
     for (int i = 0; i < RING; i++)
         if (ring_fence[i])
             vkDestroyFence(dev, ring_fence[i], NULL);
+    if (qpool)
+        vkDestroyQueryPool(dev, qpool, NULL);
+    qpool = VK_NULL_HANDLE;
     vkDestroyCommandPool(dev, pool, NULL);
     pool = VK_NULL_HANDLE;
     SDL_zeroa(ring_fence);
@@ -362,14 +428,15 @@ static void layout(VkCommandBuffer cmd, Uint64 image, VkImageLayout from, VkImag
 }
 
 int dlss_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw, Uint32 rh, Uint32 ow, Uint32 oh,
-               float jx, float jy, float mv_x, float mv_y, int reset, char *why, size_t n)
+               int level, float jx, float jy, float mv_x, float mv_y, int reset, char *why, size_t n)
 {
     why[0] = 0;
     if (!ready)
         return SDL_snprintf(why, n, "not started"), 0;
     if (!color || !depth || !motion || !out)
         return SDL_snprintf(why, n, "a picture's image is not known"), 0;     /* (this frame only: SDL moved a texture) */
-    if (feature && (rw != f_rw || rh != f_rh || ow != f_ow || oh != f_oh)) {
+    level = level < 0 ? 0 : level > 2 ? 2 : level;
+    if (feature && (rw != f_rw || rh != f_rh || ow != f_ow || oh != f_oh || level != f_level)) {
         idle();
         ngx_release(feature);
         feature = NULL;
@@ -385,6 +452,7 @@ int dlss_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw,
     if (ring_sent[at]) {        /* (four frames back: long done) */
         vkWaitForFences(dev, 1, &ring_fence[at], VK_TRUE, 5000000000ull);
         ring_sent[at] = 0;
+        took(at);
     }
     vkResetFences(dev, 1, &ring_fence[at]);
     vkResetCommandBuffer(cmd, 0);
@@ -396,6 +464,8 @@ int dlss_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw,
     }
     ngx_result r = 1;
     int fresh = 0;
+    if (qpool)
+        vkCmdResetQueryPool(cmd, qpool, at * 2, 2);
     if (!feature) {
         set_u(par, "CreationNodeMask", 1);
         set_u(par, "VisibilityNodeMask", 1);
@@ -403,7 +473,7 @@ int dlss_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw,
         set_u(par, "Height", rh);
         set_u(par, "OutWidth", ow);
         set_u(par, "OutHeight", oh);
-        set_i(par, "PerfQualityValue", NGX_PERFORMANCE);
+        set_i(par, "PerfQualityValue", level);
         set_i(par, "DLSS.Feature.Create.Flags", NGX_MV_LOW_RES | NGX_DEPTH_INVERTED);
         set_i(par, "DLSS.Enable.Output.Subrects", 0);
         r = ngx_create(dev, cmd, NGX_SUPER_SAMPLING, par, &feature);
@@ -412,7 +482,10 @@ int dlss_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw,
             f_rh = rh;
             f_ow = ow;
             f_oh = oh;
+            f_level = level;
             stat_made++;
+            SDL_Log("dlss: the upscaler made for %u x %u to %u x %u, NVIDIA's level %d (%s)", rw, rh, ow, oh, level,
+                    level == 2 ? "quality" : level == 1 ? "balanced" : "performance");
             fresh = 1;
         } else {
             feature = NULL;
@@ -439,8 +512,14 @@ int dlss_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw,
         set_u(par, "DLSS.Render.Subrect.Dimensions.Height", rh);
         set_f(par, "DLSS.Pre.Exposure", 1.0f);
         set_f(par, "DLSS.Exposure.Scale", 1.0f);
+        if (qpool && !fresh)
+            vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, qpool, at * 2);
         r = ngx_evaluate(cmd, feature, par, NULL);
         layout(cmd, out, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        if (qpool && !fresh) {
+            vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, qpool, at * 2 + 1);
+            ring_timed[at] = 1;
+        }
     }
     vr = vkEndCommandBuffer(cmd);
     VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd };

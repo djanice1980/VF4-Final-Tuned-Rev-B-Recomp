@@ -346,7 +346,7 @@ static int found_set(const char *dir)
 static const char *const install_names[] = {
     "build", "data", "user", "build.log", "build.json", "build.json.part", "READ ME.txt", "Font license.txt",
     "vf4ft.exe", "vf4ft", "SDL3.dll", "vf4ft.log", "vkd3d-proton.cache", "vkd3d-proton.cache.write",
-    "vf4ft.dxvk-cache", "steam-art", "libvf4ft-vk.so", "nvidia-dlss", NULL};
+    "vf4ft.dxvk-cache", "steam-art", "libvf4ft-vk.so", "vf4ft-vk.dll", "nvidia-dlss", "libSDL3.so.0", NULL};
 
 typedef struct dir_look { int entries, others; char other[128]; } dir_look;
 
@@ -1961,11 +1961,11 @@ static void upf_pump(void)
                 SDL_CreateDirectory(dir);
             settings_defaults_here(&own);
             settings_load(&own, p, NULL);
-            own.upscaler = UPSCALER_DLSS;
+            own.upscaler = UPSCALER_DLSS_QUALITY;
             if (settings_save(&own, p))
                 say("upscaler: cannot write %s: %s", p, SDL_GetError());
             else
-                say("upscaler: Upscaler is set to DLSS in %s", p);
+                say("upscaler: Upscaler is set to DLSS Quality in %s", p);
         }
     } else if (code == 3) {
         say("upscaler: the download was cancelled");
@@ -2913,7 +2913,7 @@ static void st_change(int o, int d)
         modes_refresh();        /* another display's modes */
     /* section 122: DLSS chosen and NVIDIA's file not beside the game: the note that says what would be
      * fetched, before anything is */
-    if (o == OPT_UPSCALER && st.upscaler == UPSCALER_DLSS && st.renderer == RENDERER_GPU && !upf_have() && !fproc) {
+    if (o == OPT_UPSCALER && st.upscaler != UPSCALER_OFF && st.renderer == RENDERER_GPU && !upf_have() && !fproc) {
         upf = UF_ASK;
         pop_open(POP_UPSCALER);
     }
@@ -4223,7 +4223,7 @@ static void draw_pop(void)
             wake_at(SDL_MS_TO_NS(draw_t0 / 1000000 + 200));     /* the number moves */
         } else if (upf == UF_DONE) {
             t = "NVIDIA's file is in place";
-            text = upf_main ? "Upscaler is set to DLSS (Settings, Picture). The game uses it from its next start, on an "
+            text = upf_main ? "Upscaler is set to DLSS Quality (Settings, Picture). The game uses it from its next start, on an "
                               "NVIDIA RTX graphics chip. Where it cannot run, the picture is drawn as with Off, and "
                               "vf4ft.log says why."
                             : "DLSS is used the next time the game starts, on an NVIDIA RTX graphics chip. Where it cannot run, "

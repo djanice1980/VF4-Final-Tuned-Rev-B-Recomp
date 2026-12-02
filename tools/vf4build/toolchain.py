@@ -194,8 +194,18 @@ class Toolchain:
                 raise ToolchainError("the native Linux build needs a C compiler: install clang "
                                      "(Arch: sudo pacman -S clang sdl3; Debian/Ubuntu: sudo apt install clang libsdl3-dev)")
             self.cc = [cc]
-            pc = shutil.which("pkg-config") or shutil.which("pkgconf")
-            flags = None
+            # A native Linux release brings SDL3 with it (docs/design.md section 124): libSDL3.so.0 beside the
+            # launcher and its headers in sdl3/include. The game is then built against that one and takes a
+            # copy beside it, and the PC needs no SDL3 of its own. Without it (a repository, or a release
+            # packaged without one): the system's, by pkg-config
+            rel = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+            own_lib = os.path.join(rel, "libSDL3.so.0")
+            own_inc = os.path.join(rel, "sdl3", "include")
+            self.sdl_own = os.path.isfile(own_lib) and os.path.isfile(os.path.join(own_inc, "SDL3", "SDL.h"))
+            pc = None if self.sdl_own else shutil.which("pkg-config") or shutil.which("pkgconf")
+            flags = ["-I" + own_inc, own_lib, "-Wl,-rpath,$ORIGIN"] if self.sdl_own else None
+            if self.sdl_own:
+                log("SDL3: the release's own (%s)" % own_lib)
             if pc:
                 r = subprocess.run([pc, "--cflags", "--libs", "sdl3"], capture_output=True, text=True)
                 if r.returncode == 0:
@@ -206,7 +216,7 @@ class Toolchain:
             self.sdl_cflags = [f for f in flags if f.startswith(("-I", "-D"))]
             self.link = [f for f in flags if not f.startswith(("-I", "-D"))] + ["-lm", "-lpthread", "-ldl"]
             self.program = "vf4ft"
-            self.extra_files = []
+            self.extra_files = [own_lib] if self.sdl_own else []
         else:
             raise ToolchainError("unknown target %s" % target)
         try:

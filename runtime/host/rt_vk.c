@@ -69,9 +69,7 @@ static int shared;
 static VkFence fence;
 static int pending;                     /* a frame was sent with the fence and has not been waited for */
 static double pend_pack, pend_call;     /* that frame's two times by the processor's clock, in ms */
-#ifndef _WIN32
 static double chip_last;                /* the chip's steps for the frame waited for last, in ms (0: not known) */
-#endif
 #define FENCE_NS 5000000000ull
 
 /* Where a frame's time goes (rt.h's times; docs/design.md section 113). The call's own parts by the
@@ -183,15 +181,11 @@ static int vbuf_room(vbuf *b, VkDeviceSize size, VkBufferUsageFlags usage, int h
 static void took(double pack, double call, int apart)
 {
     Uint64 ts[T_STAMPS];
-#ifndef _WIN32
     chip_last = 0;
-#endif
     if (qpool && vkGetQueryPoolResults(dev, qpool, 0, T_STAMPS, sizeof ts, ts, sizeof ts[0], VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
         return;
-#ifndef _WIN32
     if (qpool && ts[T_STAMPS - 1] >= ts[0])
         chip_last = (double)(ts[T_STAMPS - 1] - ts[0]) * ts_ns / 1e6;
-#endif
     if (t_first) {
         t_first = 0;
         return;
@@ -223,13 +217,11 @@ static int settle(void)
     return 0;
 }
 
-#ifndef _WIN32
 static void rt_vk_settle(void)
 {
     if (dev)
         settle();       /* (a fault is the next trace's to tell) */
 }
-#endif
 
 static void rt_vk_stop(void)
 {
@@ -403,7 +395,6 @@ static int rt_vk_start(const char *gpu_name)
     return setup(fam);
 }
 
-#ifndef _WIN32      /* (the Linux game's alone: section 114) */
 /* the tracer on the renderer's own device (rt.h; docs/design.md section 114) */
 static int rt_vk_start_on(const vkshare_dev *on)
 {
@@ -435,7 +426,6 @@ static int rt_vk_start_on(const vkshare_dev *on)
     }
     return setup(on->family);
 }
-#endif
 
 /* what the tracer keeps on its device, whoever made it: 0, or -1 with everything ended */
 static int setup(uint32_t fam)
@@ -907,7 +897,6 @@ static int rt_vk_trace(const view_gpu_frame *f, int w, int h, const rt_quality *
     return run(f, w, h, q, light, refl, reach, NULL);
 }
 
-#ifndef _WIN32
 static int rt_vk_trace_into(const view_gpu_frame *f, int w, int h, const rt_quality *q, Uint64 light, Uint64 refl, Uint64 reach,
                             double *chip_ms)
 {
@@ -921,7 +910,6 @@ static int rt_vk_trace_into(const view_gpu_frame *f, int w, int h, const rt_qual
     chip_last = 0;
     return r;
 }
-#endif
 
 static void rt_vk_times(char *buf, size_t n)
 {
@@ -956,10 +944,5 @@ static void rt_vk_times(char *buf, size_t n)
                      "times for the rest; %u frames)", t_all[0] * k, s[T_PACK] * k, t_n[0]);
 }
 
-#ifdef _WIN32
-/* (the Windows game traces on a device of the tracer's own, and is to: section 114) */
-const rt_backend rt_vulkan = { "Vulkan", 1, rt_vk_start, rt_vk_stop, rt_vk_texels, rt_vk_trace, rt_vk_times, NULL, NULL, NULL };
-#else
 const rt_backend rt_vulkan = { "Vulkan", 1, rt_vk_start, rt_vk_stop, rt_vk_texels, rt_vk_trace, rt_vk_times, rt_vk_start_on,
                                rt_vk_trace_into, rt_vk_settle };
-#endif

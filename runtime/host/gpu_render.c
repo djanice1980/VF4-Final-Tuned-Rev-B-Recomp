@@ -487,7 +487,8 @@ static float dl_mv_test = 1.0f;         /* a test's: the vectors' scale times th
  * What was asked for before is kept and put back when the upscaler is not wanted or cannot run any more, so a
  * player who chose it on a PC where it cannot run gets the picture as without. A frame that comes without
  * vectors while it runs (the first after the switch) is drawn as without, too (dl_skip) */
-#define DL_RATIO 0.5f
+static int dl_level;            /* section 125: 0 performance, 1 balanced, 2 quality */
+static float dl_ratio = 0.5f;   /* and that level's draw size, of the shown one */
 static int dl_forced, dl_skip, dl_save_mo, dl_save_jit, dl_save_up;
 static float dl_save_ratio;
 static unsigned stat_share_frames, stat_share_lost;     /* frames traced into the textures; times a slot's image went */
@@ -867,15 +868,20 @@ int gpu_render_init(SDL_GPUDevice *dev, int scale_)
 #else
     if (shader_dxil)
         return SDL_SetError("the GPU device takes no SPIR-V (it is not Vulkan)"), -1;
-    /* one device for the picture and the rays (section 114): is this one to be had as Vulkan knows it? */
+#endif
+    /* one device for the picture and the rays (section 114; the Windows game's Vulkan device too, section
+     * 126): is this one to be had as Vulkan knows it? */
     char why[200];
-    share_ok = vkshare_open(gpu, &share, why, sizeof why);
+    share_ok = 0;
+    if (shader_dxil)
+        SDL_snprintf(why, sizeof why, "this device is Direct3D 12's");
+    else
+        share_ok = vkshare_open(gpu, &share, why, sizeof why);
     if (share_ok)
         SDL_Log("gpu_render: this device can be the ray tracing's too: the pass-through found it and a write of our own "
                 "reached a texture of SDL's (%s)", share.rays ? "made with ray queries" : "this graphics chip has no ray queries");
     else
         SDL_Log("gpu_render: the ray tracing gets a device of its own (%s)", why);
-#endif
     rt_on_share = t_shared_made = t_remake = 0;
     t_slot[0] = t_slot[1] = t_slot[2] = -1;
     ds_format = SDL_GPUTextureSupportsFormat(gpu, SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT, SDL_GPU_TEXTURETYPE_2D,
@@ -1151,8 +1157,11 @@ static int out_targets(Uint32 w, Uint32 h, int dl)
 }
 
 /* gpu_render.h (section 121) */
-void gpu_render_dlss(const char *models, const char *data)
+void gpu_render_dlss(const char *models, const char *data, int level)
 {
+    static const float ratio[3] = { 0.5f, 0.58f, 2.0f / 3.0f };
+    dl_level = level < 0 ? 0 : level > 2 ? 2 : level;
+    dl_ratio = ratio[dl_level];
     dl_want = models && models[0];
     SDL_strlcpy(dl_models, models ? models : "", sizeof dl_models);
     SDL_strlcpy(dl_data, data ? data : "", sizeof dl_data);
@@ -1169,6 +1178,11 @@ void gpu_render_dlss_stats(unsigned *frames, unsigned *plain, unsigned *made)
     dlss_counts(&n, made);
     *frames = stat_dl_frames;
     *plain = stat_dl_plain;
+}
+
+void gpu_render_dlss_chip(double *mean, double *most, unsigned *frames)
+{
+    dlss_chip_ms(mean, most, frames);
 }
 
 void gpu_render_upscale(int on, float ratio)
@@ -2384,7 +2398,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
             dl_own = NULL;
             cmd = late;
             char why[160] = "";
-            if (dl && dlss_frame(ic, id, im, io, tw, th, ow, oh, f->jitter[0] * ds, f->jitter[1] * ds, ds * dl_mv_test, ds * dl_mv_test, cut_last, why,
+            if (dl && dlss_frame(ic, id, im, io, tw, th, ow, oh, dl_level, f->jitter[0] * ds, f->jitter[1] * ds, ds * dl_mv_test, ds * dl_mv_test, cut_last, why,
                                  sizeof why)) {
                 shown = t_dlss;
                 stat_dl_frames++;
@@ -2461,9 +2475,11 @@ static void dl_settle(const view_gpu_frame *f)
         jit_mode = 1;
         if (!up_want) {
             up_want = 1;
-            up_ratio = DL_RATIO;
+            up_ratio = dl_ratio;
         }
         dl_forced = 1;
+    } else if (run && !dl_save_up && up_ratio != dl_ratio) {
+        up_ratio = dl_ratio;        /* another level while it runs */
     } else if (!run && dl_forced) {
         gpu_render_motion(dl_save_mo);
         jit_mode = dl_save_jit;

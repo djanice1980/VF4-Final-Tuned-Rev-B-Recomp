@@ -1,51 +1,11 @@
 /* One Vulkan device for the renderer and the ray tracer: vkshare.h, docs/design.md section 114. */
 #include "vkshare.h"
 
-#ifdef _WIN32
-
-/* The Windows game has none of this yet: every call says no. (docs/design.md section 114 had it "is to have
- * none"; the maintainer decided otherwise on 2026-12-01, section 121: the Windows game's Vulkan renderer is
- * to get a pass-through too, so that an upscaler can run on it. Not built.) */
-int vkshare_load(const char *path, char *why, size_t n)
-{
-    (void)path;
-    SDL_snprintf(why, n, "not in the Windows game");
-    return 0;
-}
-
-int vkshare_open(SDL_GPUDevice *gpu, vkshare_dev *dev, char *why, size_t n)
-{
-    (void)gpu;
-    SDL_zerop(dev);
-    SDL_snprintf(why, n, "not in the Windows game");
-    return 0;
-}
-
-SDL_GPUTexture *vkshare_texture(SDL_GPUDevice *gpu, const SDL_GPUTextureCreateInfo *ti, int *slot)
-{
-    *slot = -1;
-    return SDL_CreateGPUTexture(gpu, ti);
-}
-
-Uint64 vkshare_image(int slot)
-{
-    (void)slot;
-    return 0;
-}
-
-void vkshare_counts(unsigned *moved, unsigned *gone)
-{
-    *moved = *gone = 0;
-}
-
-#else
-
 #include <SDL3/SDL_vulkan.h>
 
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
 
-#include <dlfcn.h>
 #include <string.h>
 
 #include "vkshim.h"
@@ -62,8 +22,8 @@ int vkshare_load(const char *path, char *why, size_t n)
         return 0;
     }
     /* (SDL holds the library from here on: this second opening gives the same one) */
-    void *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-    vkshim_state *(*get)(void) = lib ? (vkshim_state *(*)(void))dlsym(lib, "vkshim") : NULL;
+    SDL_SharedObject *lib = SDL_LoadObject(path);
+    vkshim_state *(*get)(void) = lib ? (vkshim_state *(*)(void))SDL_LoadFunction(lib, "vkshim") : NULL;
     vkshim_state *s = get ? get() : NULL;
     if (!s || s->version != VKSHIM_VERSION) {
         SDL_snprintf(why, n, "%s is not this game's pass-through", path);
@@ -314,5 +274,3 @@ int vkshare_open(SDL_GPUDevice *gpu, vkshare_dev *dev, char *why, size_t n)
     checked = d.device;
     return 1;
 }
-
-#endif

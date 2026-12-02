@@ -5,7 +5,10 @@ builder files are taken from git (tracked files only), so work/, build/
 and anything made from a set cannot get in.
 
 usage: python3 -I tools/package_release.py windows LAUNCHER.exe OUTDIR [--version V]
-       python3 -I tools/package_release.py linux LAUNCHER OUTDIR [--version V]
+       python3 -I tools/package_release.py linux LAUNCHER OUTDIR [--version V] [--sdl DIR]
+
+--sdl DIR: an SDL3 built for the release (DIR/lib/libSDL3.so.0, DIR/include/SDL3, DIR/LICENSE.txt) goes
+into the Linux package, so a PC needs none of its own.
 
   windows: vf4ft-launcher.exe, SDL3.dll (SDL's official build), python/
            (the embeddable Python from python.org), builder/
@@ -174,9 +177,36 @@ Mono, under the SIL Open Font License 1.1: builder/runtime/ui/OFL.txt.
 """
 
 
+NEEDS_LINUX_OWN_SDL = """
+What your PC needs: a 64-bit x86 Linux with a C compiler and Python 3.
+  Arch, CachyOS:     sudo pacman -S --needed clang python
+  Debian, Ubuntu:    sudo apt install clang python3
+  Fedora:            sudo dnf install clang python3
+SDL3 comes with this download (libSDL3.so.0, under the zlib license:
+"SDL3 license.txt"); the game is built against it and takes a copy.
+tools: builder/tools/install_linux_desktop.sh adds a menu entry.
+"""
+
+NEEDS_LINUX_SYSTEM_SDL = """
+What your PC needs: a 64-bit x86 Linux with a C compiler, Python 3, and
+SDL3 3.4 or later with its headers.
+  Arch, CachyOS:     sudo pacman -S --needed clang python sdl3 pkgconf
+  Debian, Ubuntu:    sudo apt install clang python3 libsdl3-dev pkg-config
+  Fedora:            sudo dnf install clang python3 SDL3-devel pkgconf
+tools: builder/tools/install_linux_desktop.sh adds a menu entry.
+"""
+
+
 def main():
     a = sys.argv[1:]
     version = None
+    sdl_dir = None
+    if "--sdl" in a:
+        i = a.index("--sdl")
+        if i + 1 >= len(a):
+            sys.exit(__doc__)
+        sdl_dir = os.path.abspath(a[i + 1])
+        del a[i:i + 2]
     if len(a) == 5 and a[3] == "--version":
         version = a.pop(4)
         a.pop(3)
@@ -210,12 +240,30 @@ def main():
         json.dump({"version": version or m[1], "platform": kind, "repo": REPO}, f, indent=2)
         f.write("\n")
     shutil.copy2(launcher, os.path.join(out, os.path.basename(launcher)))
+    if kind == "linux" and sdl_dir:
+        # SDL3 for the release (docs/design.md section 124): its library beside the launcher, its headers
+        # for the game's build, its license. Built by tools/build_sdl_linux.sh for an older C library
+        # than the one the release is made on
+        lib = os.path.join(sdl_dir, "lib", "libSDL3.so.0")
+        inc = os.path.join(sdl_dir, "include", "SDL3")
+        lic = os.path.join(sdl_dir, "LICENSE.txt")
+        for need in (lib, os.path.join(inc, "SDL.h"), lic):
+            if not os.path.exists(need):
+                sys.exit("--sdl %s: no %s" % (sdl_dir, os.path.relpath(need, sdl_dir)))
+        shutil.copy2(os.path.realpath(lib), os.path.join(out, "libSDL3.so.0"))
+        shutil.copytree(inc, os.path.join(out, "sdl3", "include", "SDL3"))
+        shutil.copy2(lic, os.path.join(out, "SDL3 license.txt"))
+        print("SDL3 from %s is in the package" % sdl_dir)
+    elif kind == "linux":
+        print("no --sdl: this package uses the system's SDL3 (3.4 or later), for the launcher and for the game's build")
     if kind == "windows":
         sdl = toolchain.fetch("sdl3-mingw")
         shutil.copy2(os.path.join(sdl, "x86_64-w64-mingw32", "bin", "SDL3.dll"), out)
         python_embed(os.path.join(out, "python"))
     with open(os.path.join(out, "READ ME.txt"), "w", newline="\r\n" if kind == "windows" else "\n") as f:
         f.write((README_WINDOWS if kind == "windows" else README_LINUX) % (version or m[1]))
+        if kind == "linux":
+            f.write(NEEDS_LINUX_OWN_SDL if sdl_dir else NEEDS_LINUX_SYSTEM_SDL)
     zpath = out.rstrip(os.sep) + ".zip"
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
         for dirpath, _, names in os.walk(out):

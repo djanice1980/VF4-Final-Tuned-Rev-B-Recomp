@@ -101,6 +101,10 @@
  *                     --upscale names another, a draw size of half the shown one (sections 121, 122).
  *                     Without it the setting rules (upscaler = dlss: the folder nvidia-dlss beside
  *                     the game, where the launcher puts NVIDIA's file)
+ *   --dlss-level N    with --dlss: NVIDIA's level, 0 performance (half the size; the default here),
+ *                     1 balanced, 2 quality (two thirds) (section 125)
+ *   --dlss-level-at V:N  with --dlss: from vertical blank V on, level N (the level changed as the menu
+ *                     changes it, in the middle of a run)
  *   --dlss-mv X       for tests: the motion vectors handed to that upscaler times X (-1, 0: wrong ones)
  *   --hash-every N    for tests: logs the machine's fingerprint (main RAM and the registers) every N
  *                     vertical blanks, to compare two runs (docs/design.md section 45)
@@ -2392,6 +2396,9 @@ static int motion_test;                 /* --motion: motion vectors made (1), ma
 static int jitter_test;                 /* --jitter: the 3D scene shifted by a sequence (1) or by jitter_xy (2) (section 118) */
 static float jitter_xy[2];
 static const char *dlss_test;           /* --dlss FOLDER: NVIDIA's upscaler, its model in FOLDER (section 121) */
+static int dlss_level_test;             /* --dlss-level N with --dlss: 0 performance (the default), 1 balanced, 2 quality */
+static unsigned dlss_level_at;          /* --dlss-level-at V:N: from vertical blank V on, level N */
+static int dlss_level_then;
 static void upscaler_apply(void);
 static float upscale_test;              /* --upscale R: the picture drawn at R of the shown size, the 2D layer after (section 119) */
 static Uint64 present_end;              /* when the latest present was handed over (0: none yet) */
@@ -3609,6 +3616,11 @@ static void refresh_setup(int test)
  * uneven */
 static void refresh_turn(int have_picture, Uint64 now_ms)
 {
+    if (dlss_test && dlss_level_at && (unsigned)SDL_GetAtomicInt(&frame_now) >= dlss_level_at) {
+        dlss_level_at = 0;                  /* --dlss-level-at: as the menu's row does it */
+        dlss_level_test = dlss_level_then;
+        upscaler_apply();
+    }
     if (!refresh_due || !have_picture || menu_on || kofi_due)
         return;
     int deck = settings_steam_deck();
@@ -4297,17 +4309,19 @@ static void upscaler_apply(void)
     SDL_snprintf(data, sizeof data, "%sngx", user_dir);
     if (dlss_test) {
         SDL_CreateDirectory(data);
-        gpu_render_dlss(dlss_test, data);
+        gpu_render_dlss(dlss_test, data, dlss_level_test);
         return;
     }
-    if (cfg_.upscaler != UPSCALER_DLSS || cfg_.renderer != RENDERER_GPU) {
-        gpu_render_dlss(NULL, NULL);
+    if (cfg_.upscaler == UPSCALER_OFF || cfg_.renderer != RENDERER_GPU) {
+        gpu_render_dlss(NULL, NULL, 0);
         return;
     }
+    /* (NVIDIA's numbers for the levels: 2 quality, 1 balanced, 0 performance) */
+    int level = cfg_.upscaler == UPSCALER_DLSS_QUALITY ? 2 : cfg_.upscaler == UPSCALER_DLSS_BALANCED ? 1 : 0;
     const char *base = SDL_GetBasePath();
     SDL_snprintf(models, sizeof models, "%snvidia-dlss", base ? base : "");
     SDL_CreateDirectory(data);
-    gpu_render_dlss(models, data);
+    gpu_render_dlss(models, data, level);
 }
 
 int main(int argc, char **argv)
@@ -4349,6 +4363,12 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(a, "--upscale") && v) upscale_test = (float)SDL_atof(argv[++i]);
         else if (!strcmp(a, "--dlss") && v) dlss_test = argv[++i];
+        else if (!strcmp(a, "--dlss-level") && v) dlss_level_test = atoi(argv[++i]);
+        else if (!strcmp(a, "--dlss-level-at") && v) {
+            const char *c = strchr(argv[++i], ':');
+            dlss_level_at = (unsigned)strtoul(argv[i], NULL, 10);
+            dlss_level_then = c ? atoi(c + 1) : 0;
+        }
         else if (!strcmp(a, "--dlss-mv") && v) gpu_render_dlss_mv((float)SDL_atof(argv[++i]));
         else if (!strcmp(a, "--refresh-first") && v) vsync_test_first(SDL_atof(argv[++i]));
         else if (!strcmp(a, "--pace-ppm") && v)
@@ -4664,12 +4684,15 @@ int main(int argc, char **argv)
     gpu_render_jitter(jitter_test, jitter_xy[0], jitter_xy[1]);     /* section 118: likewise */
     gpu_render_upscale(upscale_test > 0, upscale_test);             /* section 119: likewise */
     upscaler_apply();                                               /* sections 121 and 122 */
-#ifndef _WIN32
     {
         /* One Vulkan device for the picture and the rays (section 114): the pass-through beside the game
          * is given to SDL as its Vulkan library, before anything asks for Vulkan. Where that fails the
          * game is as it was: the ray tracing on a device of its own */
+#ifdef _WIN32
+        static const char file[] = "vf4ft-vk.dll";    /* (section 126) */
+#else
         static const char file[] = "libvf4ft-vk.so";
+#endif
         const char *base = SDL_GetBasePath();
         char path[1024], why[240] = "";
         SDL_snprintf(path, sizeof path, "%s%s", base ? base : "", file);
@@ -4680,9 +4703,6 @@ int main(int argc, char **argv)
         else
             logf_("Vulkan: the game's pass-through (%s) is not in place: %s", file, why);
     }
-#else
-    (void)no_share_test;    /* (the Windows game has no pass-through, and is to have none: vkshare.c) */
-#endif
     {
         /* section 85: what this PC does when left alone, which a player with a gamepad alone is
          * to Windows. SDL asks the system to keep the screen saver and the display's switching
@@ -5817,6 +5837,12 @@ int main(int argc, char **argv)
         if (df || dp)       /* sections 121 and 122 */
             logf_("upscaler: NVIDIA's DLSS Super Resolution brought %u frames to the shown size; %u were brought up the plain "
                   "way; it was made %u times", df, dp, dm);
+        double cm, cx;
+        unsigned cn;
+        gpu_render_dlss_chip(&cm, &cx, &cn);
+        if (cn)
+            logf_("upscaler: on the graphics chip its own work took %.2f ms a frame on average, %.2f ms at most (%u frames "
+                  "timed by the chip's clock)", cm, cx, cn);
     }
     /* the compositor has gone: the window is not closed (gone_close; section 54) */
     if (display_gone()) {
