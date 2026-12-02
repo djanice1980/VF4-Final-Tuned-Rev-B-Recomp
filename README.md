@@ -156,7 +156,7 @@ gamepad's View + Menu held): it pauses the game, changes
 settings, reaches test mode from a gamepad, restarts and quits. Two
 players can play each other on two PCs on one network, and a PC can join
 a game going on with the host's join code. The latest
-release, 0.5.34 (Windows, and the Steam Deck through Proton), is on the
+release, 0.5.35 (Windows, and the Steam Deck through Proton), is on the
 Releases page; from 0.5.31 on it has a package for Linux PCs too, whose
 launcher builds the native game. The plan, with its
 milestones: [docs/design.md](docs/design.md).
