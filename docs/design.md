@@ -12941,3 +12941,161 @@ newer than 2.14; with the SDL3's 2.30 the package's floor is now 2.30
 Not checked: a processor without the class. The PC here has it, and
 hiding it from the C library by its tunables does not bring the
 refusal up. The reporter's PC is the test.
+
+## 131. The traced water goes on past the game's grid (2026-12-02)
+
+**The fault** (the maintainer's picture from the harbor, ray tracing
+on): the water mirrors the sky and a boat in its near part, and beyond
+a wavy seam it is one flat grey up to the horizon.
+
+**The cause.** The game's water is a grid of a stage's middle (the
+harbor's: 3,072 triangles, all within 0.16 units of one plane), and
+section 81's rule mirrors what the game gives its reflection picture:
+that grid. Beyond the grid there is no water at all. A census of the
+harbor found no flat surface at the water's level but two small strips
+along a quay (62 units of area against the grid's 3,460); what the eye
+sees past the grid's edge is whatever lies under the water's level
+there: a wall's foot, the backdrop's painted sea. The game's own
+reflection picture ends at the same edge, where it hardly shows; a
+true mirror beside a flat picture shows as a step.
+
+(A first guess, one plane fitted to water at two heights, was wrong:
+the census above is what showed it.)
+
+**What is done**, in both tracers' shaders (`rt_light.comp`,
+`rt_light.hlsl`), where the stage has water:
+
+- What the eye sees through the water's plane, past the grid, is
+  water: the eye's ray meets the plane before the thing it hits (by
+  more than a quarter of a unit), or hits nothing. The mirror is made
+  at the plane, by the same sums as the grid's, without the grid's own
+  colors.
+- A solid, flat thing lying in the plane (the quay's strips) is water
+  too.
+- Never a fighter: one who falls below the water's level is not
+  behind water.
+
+**Checked** (the harbor, the cave and the Shrine; ray tracing High,
+16:9; the build before against this one, six pictures each):
+
+- The harbor from across the water: the band between the grid's far
+  edge and the quay, where the wall's foot showed, now mirrors the
+  quay (6,520 pixels of 1.6 million in that view; a thin strip, as
+  that view is steep). Nothing else in the picture changed.
+- The cave and the Shrine: a few hundred to a few thousand pixels in
+  a strip at the water's far edge; the rest the same.
+- DirectX 12's tracer (the Windows game under Proton): the Vulkan
+  tracer's pictures to rounding, the same pixels changed.
+
+The Shrine's strip is a tan band past the pond's far edge, under the
+water's level: it mirrors the pillars now. The maintainer, asked: it is
+water.
+
+Not checked: the maintainer's own view (low over the water toward
+the open sea), where the flat part was half the water: it did not
+come up in a run here. By the rule it mirrors now; his eye is the
+test. And a boot that looked sunk into the harbor's grating in
+another picture of his: not reproduced, and not explained (the
+grating is no water to the tracer).
+
+## 132. Background detail (2026-12-02)
+
+**Why** (issue 3 again). The reporter's two-core laptop holds full
+speed on the lightest stage and is 1 to 4 ms a frame short on the
+heaviest; he asked for less background instead of Frame skip, which
+halves the pictures. The maintainer: ports of this game to weaker
+boards do the same.
+
+**Measured** (the game held to two cores, x1, 16:9, Lighting GPU, a
+fight nobody plays; one of the game's own drawing routines doing
+nothing a run; the game thread's ms a frame on the development PC,
+run to run about 0.15 apart):
+
+| stage | as it is | the two fighters | the stage's part that can go | the game's code and sound |
+|---|---|---|---|---|
+| 1 (light) | 2.78 | 1.09 | none | 1.17 |
+| 17 | 4.11 | 1.39 | its leaves: 1.35 | 0.97 |
+| 19 (the harbor) | 3.75 | 1.49 | its reflection pass: 0.73 | 1.45 |
+| 4 | 3.89 | 1.35 | none found (its model: about 1.3) | 1.23 |
+| 22 (the cage) | 4.25 | not split | its audience: 1.88 | not split |
+
+The fighters are a third of every frame. Shadows are 0.1 to 0.2 ms,
+cloth nothing. A stage's far objects are 5 % of stage 17 (its big
+tree). A 4:3 picture is 2 to 8 % less work than 16:9 (Aspect ratio's
+Stretch gives that on a wide screen).
+
+**What is done.** A setting, Background detail (`detail = full |
+low`; the Picture tab of the game's menu and of the launcher; Full by
+default). Low: the game's routines `audience_draw`, `leaf_draw`,
+`leaf_ground_draw` and `leaf_fly_draw` do nothing. They only draw:
+what the game works out about an audience or a leaf is other
+routines', which run. The far objects stay: the gain is small and a
+tree that goes is seen.
+
+- `runtime/machine/hle_cull.c`: the switch, thrown on the machine's
+  thread as a frame's view is set up, from what the host asked last.
+- The Low spec profile sets it (since section 133: Potato Mode and
+  Super Spud); every other profile sets Full.
+- In a two-PC game both PCs run with Full: the machine's fingerprints
+  differ between Full and Low (the draw lists are its memory), and the
+  two machines must do the same.
+
+**Checked.** Stage 17: 4.12 to 2.81 ms (47,400 to 24,900 triangles);
+the cage: 4.19 to 2.33 (35,900 to 19,400); stage 1 the same. The
+pictures were looked at: the audience and the leaves are gone and
+nothing else. By the reporter's own log (16.7 ms is full speed; these
+two stages take him 19.5 to 20.8) both come under the line.
+
+**Flat water** (the maintainer: "just make it a color"). With Low a
+stage's reflection pass is not made: the game's two routines that fill
+it (`stage_screen_stage_draw`, `stage_screen_rob_draw`) do nothing, the
+machine's view hands no pass on, and the renderer draws the water over
+one plain color, the pass's own background color (a gray where the
+game gives none; times the polygon's own color, as its picture would
+be): the twin picture section 81 made black for a traced frame
+(`gpu_render_flat_water`). That color is dark on the harbor and in the
+cave. A mid gray for every stage was tried after it; the maintainer
+looked at both and chose the game's color.
+With ray tracing on, the water of a Low game is a full mirror, as the
+Shrine's is.
+
+It saves less than the measurement promised: the harbor 3.41 to 3.15
+ms, the cave 2.86 to 2.74, the Shrine 2.94 to 2.68. The routine that
+sets the pass up still runs (the view learns from it which polygons
+are the water's); leaving it out whole was the 0.73 ms measured.
+
+**Not done.** Stage 4 has nothing separable. Nothing was run on a
+slow PC: the reporter's log will say.
+
+## 133. Potato Mode and Super Spud (2026-12-02)
+
+The maintainer asked for two profiles for slow PCs: Potato Mode, every
+setting at its cheapest with every frame drawn, and Super Spud, that
+with Frame skip. They take the place of Low spec, which was Super Spud
+but for two settings: two profiles with the same settings cannot both
+be named by the row.
+
+    profile       internal resolution   frame skip    picture   background detail   upscaler
+    Potato Mode   x1                    off           4:3       Low                 off
+    Super Spud    x1                    every other   4:3       Low                 off
+
+Both, like every profile: the GPU renderer, the GPU's lighting, no
+ambient occlusion, no ray tracing. 4:3 is 2 to 8 % less work than 16:9
+(section 132); an upscaler is work a slow chip does not have to spare.
+The upscaler is a setting only these two own: the other profiles leave
+the player's, as they leave the picture's shape.
+
+- File words `potato` and `superspud`; `lowspec` of an older file is
+  read as Super Spud (the row then says what the settings are: Custom
+  where the old file had a wide picture).
+- `runtime/ui/options.c`: the player's own settings kept across the
+  row's steps now hold Background detail and the upscaler too (without
+  that, Custom came back with the last profile's detail).
+- The row's note says "low detail" for these two; its text was cut to
+  fit the launcher's panel.
+
+**Checked**: the launcher's Picture tab drawn off screen, the row
+stepped to each (`work/sync-kit/s149prof.sh`): the names, 640 x 480,
+4:3 and the notes are right, and the profiles after them are as
+before. Not checked: the game's own menu, and a game played under
+either on a slow PC.

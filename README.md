@@ -616,12 +616,15 @@ at its foot, as the keyboard or the gamepad last used names them, and the
 panel on the right says what the chosen row does. The Picture tab begins
 with Profile, which sets several of its settings in one step: Default
 (the game as installed), Original Arcade (the cabinet's 640 x 480, 4:3),
-Low spec (that size, with every other frame drawn), RT Performance, RT
+Potato Mode (for a slow PC: that size, 4:3, Background detail Low, no
+upscaler, every frame drawn), Super Spud (Potato Mode with every other
+frame drawn), RT Performance, RT
 Quality and RT Ultra (ray tracing: Medium at twice the cabinet's size,
 Medium at three times, High at three times) and Steam Deck (16:10). It
 says Custom once one of those settings is changed by hand, and no profile
 chooses DirectX. What a profile does not set stays as you had it: the
-picture's shape (but under Original Arcade and Steam Deck), the ray
+picture's shape (but under Original Arcade, the two potato ones and
+Steam Deck), the upscaler (but under the two potato ones), the ray
 tracing quality (but under the RT ones), and whether ray tracing is
 Vulkan's or DirectX 12's. Picture is 4:3, 16:10
 (the Steam Deck), 16:9 or 21:9 without stretching (the 3D scene goes on
@@ -839,6 +842,8 @@ with only a gamepad, the menu's Operator test menu does the same.
   Vulkan renderer on an NVIDIA RTX graphics chip, with NVIDIA's file,
   which the launcher fetches when you ask; default off:
   [design.md s122](docs/design.md#122-the-upscaler-as-a-setting-and-nvidias-file-fetched-by-the-launcher-2026-12-01)),
+  `detail` (full | low: low leaves out a stage's audience and its
+  falling leaves, for a slow processor; default full),
   `raytracing` (off | on: traces the light of the GPU
   renderer's picture with the GPU's ray tracing, through Vulkan or
   through DirectX 12, whichever the renderer draws through; an older

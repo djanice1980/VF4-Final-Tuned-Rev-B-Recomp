@@ -24,6 +24,7 @@ void hle_cull_install(sh4 *c);      /* recomp: hle_cull.c: the game's edge tests
 /* recomp: the picture's width the game's edge tests are run for (640, the
  * game's own, or wider: hle_cull.c) */
 void hle_cull_wide(int width);
+void hle_detail(int low);        /* Background detail (section 132): any thread */
 
 /* recomp (test mode): when set, service 0x44 (the BIOS's test menu) calls it
  * with the program to start (PROGRAM_TEST from the game, PROGRAM_MAIN from

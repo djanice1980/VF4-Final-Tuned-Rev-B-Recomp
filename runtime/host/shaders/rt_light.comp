@@ -74,6 +74,7 @@ const uint ALL = 3u, FIGHTERS = 1u;
 // swing the mirrored picture by twice each height, several times what the game's own does).
 const float WATER_ANGLE = 0.0, WATER_RIPPLE = 0.0, WATER_BUMP = 0.15, WATER_OVER = 1.0;
 const vec3 WATER_BODY = vec3(0.02, 0.05, 0.07);
+const float WATER_FAR_UNDER = 0.25;      // section 131: how far under the water's level a thing must lie to be behind water
 
 // A pixel's rays are not drawn by chance (docs/design.md section 80). The n rays of one use lie
 // on a spiral over the disk, one in each ring of equal area. Each pixel turns its spiral by an
@@ -626,8 +627,25 @@ void main()
     // the game's own colors for the polygon (mode 3: like the eye's ray, without the water)
     vec3 wr = vec3(0.0);
     float wF = 0.0;
-    if (h.ok && p.mirror.w != 0.0 && (tflags(h.tri) & 64u) != 0u) {
-        vec3 Pw = o0 + d * h.t, ngw = face_normal(h.tri);
+    // Section 131: the game's water is a grid of a stage's middle; beyond it there is no water, only what
+    // lies under its level (a backdrop's painted sea, or nothing). There the picture stopped mirroring
+    // at the grid's edge. What the eye sees THROUGH the water's plane, past the grid, is water too: the
+    // plane is met before whatever the eye's ray hits (wfar; wt: where). Not a fighter: one who falls
+    // below the water's level is not behind water.
+    bool wgrid = h.ok && p.mirror.w != 0.0 && (tflags(h.tri) & 64u) != 0u;
+    float wover0 = dot(p.mirror.xyz, o0) - p.mirror_bg.w, walong0 = dot(p.mirror.xyz, d);
+    float wt = wover0 > 0.0 && walong0 < -1e-4 ? -wover0 / walong0 : -1.0;
+    bool wfar = !wgrid && p.mirror.w != 0.0 && wt > tnear && wt < (h.ok ? h.t - WATER_FAR_UNDER : 1e9) &&
+                !(h.ok && (tflags(h.tri) & 8u) != 0u);
+    // and a solid, flat thing lying IN the water's plane (the harbor has strips of plain water along its
+    // quay, outside the grid): its own picture is flat water, and it is met before the plane's rule sees it
+    bool wshore = false;
+    if (!wgrid && !wfar && h.ok && p.mirror.w != 0.0 && (tflags(h.tri) & 11u) == 0u) {
+        vec3 Ph = o0 + d * h.t;
+        wshore = abs(dot(p.mirror.xyz, Ph) - p.mirror_bg.w) < WATER_FAR_UNDER && abs(dot(face_normal(h.tri), p.mirror.xyz)) > 0.98;
+    }
+    if (wgrid || wfar || wshore) {
+        vec3 Pw = o0 + d * (wfar ? wt : h.t), ngw = wgrid ? face_normal(h.tri) : p.mirror.xyz;
         vec3 Nw = dot(p.mirror.xyz, d) < 0.0 ? p.mirror.xyz : -p.mirror.xyz;
         vec3 Nm = normalize(mix(Nw, dot(ngw, d) < 0.0 ? ngw : -ngw, WATER_RIPPLE));
         vec3 Rw = normalize(d - Nm * (2.0 * dot(d, Nm)));
@@ -640,8 +658,8 @@ void main()
         Hit q = closest(Ow, Rw, 1e-4, 1e9, 3, ALL);
         // (how far the mirrored point lies before the mirrored eye: the two rays' lengths along the eye's)
         vec3 seen = q.ok ? water_fog(radiance(q, Ow, Rw), q.tri, (length(Pw) + q.t) * -d.z) : p.mirror_bg.rgb;
-        uvec4 wc = tcol(h.tri);
-        vec3 tint = job[tjob(h.tri)].base.rgb / 255.0, add = vec3(0.0);
+        uvec4 wc = wgrid ? tcol(h.tri) : uvec4(0u);
+        vec3 tint = wgrid ? job[tjob(h.tri)].base.rgb / 255.0 : vec3(1.0), add = vec3(0.0);
         if ((wc.x | wc.y | wc.z) != 0u) {
             float w0 = 1.0 - h.b.x - h.b.y;
             tint = (vec3(float(wc.x >> 16 & 255u), float(wc.x >> 8 & 255u), float(wc.x & 255u)) * w0 +

@@ -29,6 +29,47 @@ void rt_continue(sh4 *c);       /* runtime/native/rt_native.c */
 static u32 a_planes;
 static int cull_w = 640;
 
+/* Background detail (docs/design.md section 132). Low: the game's own routines that draw a stage's
+ * audience and its leaves do nothing (its far objects stay: they are 5 % of the one stage measured, and
+ * a tree that goes is seen). They only draw: what the game works out about
+ * them (the audience's mood, where a leaf is) goes on in other routines, which run. Measured on a
+ * two-core processor they are up to 44 % of a frame's work (the cage's audience), a third (the leaves).
+ * The switch is thrown on the machine's thread, as a frame's view is set up (hook_proj), from what the
+ * host last asked (hle_detail: any thread). */
+static const char *const low_names[] = { "audience_draw", "leaf_draw", "leaf_ground_draw", "leaf_fly_draw",
+                                         /* (flat water: the reflection pass comes empty; the host draws none) */
+                                         "stage_screen_stage_draw", "stage_screen_rob_draw" };
+#define LOW_N (sizeof low_names / sizeof low_names[0])
+static struct { routine *r; u8 kind; host_fn host; } low_own[LOW_N];
+static int detail_want, detail_now;
+
+void hle_detail(int low)
+{
+    __atomic_store_n(&detail_want, low != 0, __ATOMIC_RELAXED);
+}
+
+static void detail_apply(void)
+{
+    int w = __atomic_load_n(&detail_want, __ATOMIC_RELAXED);
+    if (w == detail_now)
+        return;
+    for (unsigned i = 0; i < LOW_N; i++) {
+        routine *r = low_own[i].r;
+        if (!r)
+            continue;
+        if (w) {
+            r->kind = RK_HOST;
+            r->host = hle_return_zero;
+            disp_set_flag(r, DF_HOST, 1);
+        } else {
+            r->kind = low_own[i].kind;
+            r->host = low_own[i].host;
+            disp_set_flag(r, DF_HOST, r->hook != NULL || r->kind == RK_HOST);
+        }
+    }
+    detail_now = w;
+}
+
 static float rf(u32 a)
 {
     union { u32 u; float f; } v = { g_r32(a) };
@@ -55,6 +96,7 @@ static void wf(u32 a, float f)
 static void hook_proj(sh4 *c, routine *r)
 {
     (void)r;
+    detail_apply();
     int w = __atomic_load_n(&cull_w, __ATOMIC_RELAXED);
     if (w <= 640)
         return;
@@ -84,6 +126,15 @@ void hle_cull_install(sh4 *c)
     a_planes = 0;
     if (disp_program != PROGRAM_MAIN)
         return;                 /* the test program draws no stage */
+    detail_now = 0;
+    for (unsigned i = 0; i < LOW_N; i++) {
+        routine *r = routine_by_name(low_names[i]);
+        low_own[i].r = r;
+        if (r) {
+            low_own[i].kind = r->kind;
+            low_own[i].host = r->host;
+        }
+    }
     a_planes = global_addr("view_side_planes");
     if (!a_planes)
         return;

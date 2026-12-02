@@ -132,6 +132,12 @@ const option_info options[OPT_COUNT] = {
                    "and its timing, and every second picture is drawn, 30 a second. Try it if the game runs in "
                    "slow motion on a PC with a slow processor, after Lighting: GPU. In a two-PC game each PC "
                    "chooses for itself.", 0 },
+    /* section 132 */
+    [OPT_DETAIL] = { "Background detail",
+                     "Full: everything the cabinet draws. Low: without a stage's audience and its falling "
+                     "leaves, and with flat water, which takes work off a slow processor on the stages "
+                     "that have them. The fight itself is the same. Try it before Frame skip. In a two-PC game both "
+                     "PCs draw Full.", 0 },
     [OPT_STATS] = { "Frame rate display",
                     "At the window's bottom left while the game runs: the pictures shown a second and the "
                     "time from one to the next, then what the game itself and the ray tracing took for "
@@ -172,9 +178,9 @@ const option_info options[OPT_COUNT] = {
                        "always uses the processor.", 0 },
     /* eight lines in the launcher's panel at most: the note under it says what the profile sets */
     [OPT_PROFILE] = { "Profile",
-                      "Several of the settings below in one step. Default is the game as installed. Original "
-                      "Arcade and Low spec draw at the cabinet's size; the RT ones turn ray tracing on, each "
-                      "heavier than the last. Change a setting by hand and this says Custom.", 0 },
+                      "Several of the settings below in one step. Default is the game as installed. Potato "
+                      "Mode is the least work, for a slow PC; Super Spud also draws every other frame. The RT "
+                      "ones turn ray tracing on. Change a setting by hand and this says Custom.", 0 },
 };
 
 static int wrap(int v, int d, int n)
@@ -415,6 +421,11 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
         SDL_strlcpy(buf, sk[s->skip], n);
         break;
     }
+    case OPT_DETAIL: {
+        static const char *const dt[DETAILS] = { "Full", "Low" };
+        SDL_strlcpy(buf, dt[s->detail], n);
+        break;
+    }
     case OPT_OCCLUSION: {
         static const char *const oc[OCCLUSIONS] = { "Off", "SSAO" };
         SDL_strlcpy(buf, oc[s->occlusion], n);
@@ -545,7 +556,8 @@ const char *option_note(const settings *s, int o, char *buf, size_t n)
                          s->rayquality == RAYQUALITY_HIGH ? "High" : s->rayquality == RAYQUALITY_MEDIUM ? "Medium" : "Low",
                          s->skip == SKIP_HALF ? ", every other frame" : "");
         else
-            SDL_snprintf(buf, n, "%d x %d, no ray tracing%s.", settings_picture_width(s->picture) * s->scale, 480 * s->scale,
+            SDL_snprintf(buf, n, "%d x %d, %s%s.", settings_picture_width(s->picture) * s->scale, 480 * s->scale,
+                         s->detail == DETAIL_LOW ? "low detail" : "no ray tracing",
                          s->skip == SKIP_HALF ? ", every other frame" : "");
     } else
         return NULL;
@@ -555,18 +567,19 @@ const char *option_note(const settings *s, int o, char *buf, size_t n)
 /* Profile (docs/design.md section 107). The settings a profile may set, as the player had them
  * (own), and as the row's last step left them (left): one set of each for the program.
  *
- * A profile does not own everything: the picture's shape (but Original Arcade's and Steam Deck's),
+ * A profile does not own everything: the picture's shape (but Original Arcade's, Steam Deck's and the
+ * two potato ones'), the upscaler (but the two potato ones', which turn it off),
  * the ray tracing quality (but the RT ones'), and which tracer, Vulkan or DirectX 12. Those are
  * the player's own under every profile that leaves them alone: without that, a step through Steam
- * Deck left its 16:10 on every profile after it, and a step through Low spec turned a player's
+ * Deck left its 16:10 on every profile after it, and a step through Low spec (0.5.33's) turned a player's
  * DirectX 12 tracer into Vulkan. (Never DirectX of a profile's doing: only what the player's
  * settings said, and where this game has it.)
  *
  * The player's own are taken when the row is stepped from settings that are not as its last step
  * left them (the first time, from the file, after a change by hand): all of them when they are no
- * profile's (Custom then brings them back), else the three a hand has changed since. */
+ * profile's (Custom then brings them back), else the four a hand has changed since. */
 typedef struct {
-    int have, renderer, lighting, scale, occlusion, raytracing, rayquality, skip, picture;
+    int have, renderer, lighting, scale, occlusion, raytracing, rayquality, skip, picture, detail, upscaler;
 } profile_set;
 static profile_set own, left;
 static int own_custom;      /* own were no profile's: the row offers Custom */
@@ -576,13 +589,14 @@ static void set_take(profile_set *k, const settings *s)
     k->have = 1;
     k->renderer = s->renderer; k->lighting = s->lighting; k->scale = s->scale; k->occlusion = s->occlusion;
     k->raytracing = s->raytracing; k->rayquality = s->rayquality; k->skip = s->skip; k->picture = s->picture;
+    k->detail = s->detail; k->upscaler = s->upscaler;
 }
 
 static int set_same(const profile_set *k, const settings *s)
 {
     return k->renderer == s->renderer && k->lighting == s->lighting && k->scale == s->scale &&
            k->occlusion == s->occlusion && k->raytracing == s->raytracing && k->rayquality == s->rayquality &&
-           k->skip == s->skip && k->picture == s->picture;
+           k->skip == s->skip && k->picture == s->picture && k->detail == s->detail && k->upscaler == s->upscaler;
 }
 
 static void profile_change(settings *s, int d)
@@ -591,8 +605,9 @@ static void profile_change(settings *s, int d)
     if (!left.have || (s->profile == PROFILE_CUSTOM && !set_same(&left, s))) {
         set_take(&own, s);
         own_custom |= s->profile == PROFILE_CUSTOM;
-    } else if (!set_same(&left, s)) {       /* a profile's still, or another's: what a hand has changed of the three */
+    } else if (!set_same(&left, s)) {       /* a profile's still, or another's: what a hand has changed of the four */
         if (s->picture != left.picture) own.picture = s->picture;
+        if (s->upscaler != left.upscaler) own.upscaler = s->upscaler;
         if (s->rayquality != left.rayquality) own.rayquality = s->rayquality;
         if (s->raytracing != left.raytracing) own.raytracing = s->raytracing;
     }
@@ -601,12 +616,14 @@ static void profile_change(settings *s, int d)
     if (p == PROFILE_CUSTOM) {
         s->renderer = own.renderer; s->lighting = own.lighting; s->scale = own.scale; s->occlusion = own.occlusion;
         s->raytracing = own.raytracing; s->rayquality = own.rayquality; s->skip = own.skip; s->picture = own.picture;
+        s->detail = own.detail; s->upscaler = own.upscaler;
         s->profile = PROFILE_CUSTOM;
         settings_profile_settle(s);     /* (the player's own may be a profile's by now) */
     } else {
         /* the player's own first, then what the profile owns over them: ray tracing off, or on
          * with the player's tracer (Vulkan when they had none) */
         s->picture = own.picture;
+        s->upscaler = own.upscaler;
         s->rayquality = own.rayquality;
         s->raytracing = own.raytracing;
         settings_profile_apply(s, p);
@@ -627,6 +644,7 @@ void option_change(settings *s, int o, int d)
     case OPT_VRR: s->vrr = !s->vrr; break;
     case OPT_LIGHTING: s->lighting = wrap(s->lighting, d, LIGHTINGS); break;
     case OPT_SKIP: s->skip = wrap(s->skip, d, SKIPS); break;
+    case OPT_DETAIL: s->detail = wrap(s->detail, d, DETAILS); break;
     case OPT_STATS: s->stats = wrap(s->stats, d, STATS); break;
     case OPT_OCCLUSION: s->occlusion = wrap(s->occlusion, d, OCCLUSIONS); break;
     case OPT_UPSCALER:      /* (a value this game cannot run, from a settings file: back among the ones it can) */

@@ -29,7 +29,7 @@ static const int tab_rows[TABS][ROWS] = {
     [TAB_CARDS] = { OPT_CARD1, A_EDIT1, OPT_CARD2, A_EDIT2, OPT_CARDS, -1 },
     [TAB_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_PICTURE, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_FILTER,
                       OPT_RENDERER, OPT_GPU, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
-                      OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
+                      OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
     [TAB_SOUND] = { OPT_VOLUME, OPT_SOUND, -1 },
 };
 static int shown_rows[TABS][ROWS], nshown[TABS];   /* tab_rows without Updates and the launcher outside a release folder */
@@ -200,7 +200,7 @@ static int change(int d)
                    id == OPT_SCREENMODE || id == OPT_STATS ||
                    id == OPT_DISPLAY || id == OPT_RENDERER || id == OPT_GPU || id == OPT_SCALE || id == OPT_PACING ||
                    id == OPT_LIMITER || id == OPT_VRR ||
-                   id == OPT_LIGHTING || id == OPT_SKIP || id == OPT_OCCLUSION || id == OPT_RAYTRACING || id == OPT_RAYQUALITY ||
+                   id == OPT_LIGHTING || id == OPT_SKIP || id == OPT_DETAIL || id == OPT_OCCLUSION || id == OPT_RAYTRACING || id == OPT_RAYQUALITY ||
                    id == OPT_UPSCALER ||
                    id == OPT_PROFILE
                ? MENU_LIVE

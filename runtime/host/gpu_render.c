@@ -508,6 +508,7 @@ static unsigned stat_share_frames, stat_share_lost;     /* frames traced into th
  * target picture with its depth buffer, as last made; a texture to bind where there is none; the
  * buffers a pass's triangles and states go through, apart from the frame's */
 static int pass_want = 1;
+static int flat_want, flat_now;     /* section 132: flat water asked for (any thread); what the view was last told */
 static SDL_GPUTexture *t_pass[VIEW_GPU_TARGETS], *t_pass_ds[VIEW_GPU_TARGETS], *t_none;
 static Uint32 t_pass_w[VIEW_GPU_TARGETS], t_pass_h[VIEW_GPU_TARGETS];
 static Uint8 t_pass_new[VIEW_GPU_TARGETS];      /* just made: nothing is known of what it holds */
@@ -1630,7 +1631,8 @@ void gpu_render_water(int mode, int over_percent)
  * the picture it needs none: rt_light.comp, water_seen) */
 static void passes_follow(void)
 {
-    view_host_gpu_passes(gpu && t_none && pass_want && (!rt_want || water_mode == 2));
+    /* (section 132: nor for flat water: the pass is not made at all then) */
+    view_host_gpu_passes(gpu && t_none && pass_want && !flat_want && (!rt_want || water_mode == 2));
 }
 
 /* A state names a target picture: it is there, at the size the state's texture says? If not (the
@@ -1746,6 +1748,33 @@ static void mirror_rooms(const view_gpu_frame *f, unsigned drawn)
     }
 }
 
+/* Section 132: flat water (Background detail low): the reflection pass is not drawn, as for a mirror in
+ * the picture's place, and the water's picture is one plain color, the pass's own background color (a gray
+ * where the game gives none; times the polygon's own color, as its picture would be): a twin of that color where the traced frame's is black. flat_want: asked
+ * (any thread); t_under_flat[k]: twin k holds the plain color (else black) */
+static int t_under_flat[VIEW_GPU_TARGETS];
+static float t_under_rgb[VIEW_GPU_TARGETS][3];
+
+void gpu_render_flat_water(int on)
+{
+    flat_want = on != 0;
+}
+
+static int clear_to(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *t, const float *rgb)
+{
+    SDL_GPUColorTargetInfo ct;
+    SDL_zero(ct);
+    ct.texture = t;
+    ct.load_op = SDL_GPU_LOADOP_CLEAR;
+    ct.store_op = SDL_GPU_STOREOP_STORE;
+    ct.clear_color = (SDL_FColor){ rgb[0], rgb[1], rgb[2], 1 };
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1, NULL);
+    if (!rp)
+        return -1;
+    SDL_EndGPURenderPass(rp);
+    return 0;
+}
+
 static int clear_black(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *t)
 {
     SDL_GPUColorTargetInfo ct;
@@ -1761,15 +1790,20 @@ static int clear_black(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *t)
     return 0;
 }
 
-static unsigned mirror_under(SDL_GPUCommandBuffer *cmd, const view_gpu_frame *f, unsigned drawn, int traced)
+static unsigned mirror_under(SDL_GPUCommandBuffer *cmd, const view_gpu_frame *f, unsigned drawn, int traced, int flat)
 {
+    /* (the pass's own background color, what the game's picture holds where nothing is reflected; a mid gray
+     * for every stage was tried, and the maintainer chose this one) */
+    float plain[3] = { f->rt_mirror_bg[0], f->rt_mirror_bg[1], f->rt_mirror_bg[2] };
+    if (!(plain[0] + plain[1] + plain[2] > 0.02f))
+        plain[0] = plain[1] = plain[2] = 0.5f;      /* no color of the game's: a flat gray */
     unsigned named = mirror_named(f, drawn), under = 0;
     for (int k = 0; k < VIEW_GPU_TARGETS; k++) {
         if (!(named >> k & 1) || !t_pass[k])
             continue;
         if (t_pass_new[k] && clear_black(cmd, t_pass[k]) == 0)
             t_pass_new[k] = 0;
-        if (!traced)
+        if (!traced && !flat)
             continue;
         if (!t_under[k] || t_under_w[k] != t_pass_w[k] || t_under_h[k] != t_pass_h[k]) {
             if (t_under[k])
@@ -1789,6 +1823,17 @@ static unsigned mirror_under(SDL_GPUCommandBuffer *cmd, const view_gpu_frame *f,
             if (t_under[k] && clear_black(cmd, t_under[k])) {
                 SDL_ReleaseGPUTexture(gpu, t_under[k]);
                 t_under[k] = NULL;
+            }
+            t_under_flat[k] = 0;
+        }
+        /* what the twin holds follows the frame: black under a traced mirror, the plain color for flat water */
+        int want_flat = !traced && flat;
+        if (t_under[k] && (want_flat != t_under_flat[k] ||
+                           (want_flat && memcmp(plain, t_under_rgb[k], sizeof plain)))) {
+            static const float black[3] = { 0, 0, 0 };
+            if (clear_to(cmd, t_under[k], want_flat ? plain : black) == 0) {
+                t_under_flat[k] = want_flat;
+                memcpy(t_under_rgb[k], plain, sizeof plain);
             }
         }
         if (t_under[k])
@@ -2240,8 +2285,13 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
         water_mode = asked;
         passes_follow();
     }
-    view_host_rt_mirror(water_mode == 1 && rt && pass_want);
-    unsigned under = f->rt_mirror == 1 ? mirror_under(cmd, f, pass_done, rt) : 0;
+    int flat = flat_want && pass_want;      /* section 132 */
+    if (flat != flat_now) {
+        flat_now = flat;
+        passes_follow();
+    }
+    view_host_rt_mirror((water_mode == 1 && rt && pass_want) || flat);
+    unsigned under = f->rt_mirror == 1 ? mirror_under(cmd, f, pass_done, rt, flat) : 0;
     if (rt)
         ao = 0;
     SDL_GPUColorTargetInfo ct;

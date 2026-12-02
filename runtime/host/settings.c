@@ -31,6 +31,7 @@ const char *const settings_pacing_name[PACINGS] = { "game", "screen", "off" };
 const char *const settings_limiter_name[LIMITERS] = { "auto", "off", "60" };
 const char *const settings_lighting_name[LIGHTINGS] = { "cpu", "gpu" };
 const char *const settings_skip_name[SKIPS] = { "off", "half" };
+const char *const settings_detail_name[DETAILS] = { "full", "low" };
 const char *const settings_stats_name[STATS] = { "off", "numbers", "graph" };
 const char *const settings_occlusion_name[OCCLUSIONS] = { "off", "ssao" };
 const char *const settings_upscaler_name[UPSCALERS] = { "off", "dlss-quality", "dlss-balanced", "dlss-performance",
@@ -38,26 +39,28 @@ const char *const settings_upscaler_name[UPSCALERS] = { "off", "dlss-quality", "
 const char *const settings_raytracing_name[RAYTRACINGS] = { "off", "on" };
 const char *const settings_rayquality_name[RAYQUALITIES] = { "low", "medium", "high" };
 const char *const settings_graphics_name[GRAPHICS_KINDS] = { "vulkan", "directx" };
-const char *const settings_profile_name[PROFILES] = { "default", "arcade", "lowspec", "rtperformance", "rtquality",
+const char *const settings_profile_name[PROFILES] = { "default", "arcade", "potato", "superspud", "rtperformance", "rtquality",
                                                       "rtultra", "deck", "custom" };
-const char *const settings_profile_text[PROFILES] = { "Default", "Original Arcade", "Low spec", "RT Performance",
+const char *const settings_profile_text[PROFILES] = { "Default", "Original Arcade", "Potato Mode", "Super Spud", "RT Performance",
                                                       "RT Quality", "RT Ultra", "Steam Deck", "Custom" };
 
 /* What each profile owns beside the GPU renderer and the GPU's lighting (docs/design.md section
  * 107): the internal resolution, ambient occlusion, ray tracing on (1) or off, its quality (-1:
  * not owned), frame skip, the picture's shape (-1: not owned). Default is the game as installed.
- * Low spec is what brought a two-core laptop to full speed (section 71). RT Quality is Medium at
+ * Potato Mode is everything that is less work with every frame drawn, Super Spud that with every other
+ * frame drawn (section 133; what Low spec was, with more: section 71). upscaler: -1 not owned. RT Quality is Medium at
  * three times the size, RT Ultra High at that: the maintainer's choices. */
 static const struct profile {
-    int scale, occlusion, rt, quality, skip, picture;
+    int scale, occlusion, rt, quality, skip, picture, detail, upscaler;    /* (detail: section 132) */
 } profiles[PROFILE_CUSTOM] = {
-    [PROFILE_DEFAULT] = { 2, OCCLUSION_OFF, 0, -1, SKIP_OFF, -1 },
-    [PROFILE_ARCADE] = { 1, OCCLUSION_OFF, 0, -1, SKIP_OFF, PICTURE_4_3 },
-    [PROFILE_LOW] = { 1, OCCLUSION_OFF, 0, -1, SKIP_HALF, -1 },
-    [PROFILE_RT_PERFORMANCE] = { 2, OCCLUSION_OFF, 1, RAYQUALITY_MEDIUM, SKIP_OFF, -1 },
-    [PROFILE_RT_QUALITY] = { 3, OCCLUSION_OFF, 1, RAYQUALITY_MEDIUM, SKIP_OFF, -1 },
-    [PROFILE_RT_ULTRA] = { 3, OCCLUSION_OFF, 1, RAYQUALITY_HIGH, SKIP_OFF, -1 },
-    [PROFILE_DECK] = { 2, OCCLUSION_OFF, 0, -1, SKIP_OFF, PICTURE_16_10 },
+    [PROFILE_DEFAULT] = { 2, OCCLUSION_OFF, 0, -1, SKIP_OFF, -1, DETAIL_FULL, -1 },
+    [PROFILE_ARCADE] = { 1, OCCLUSION_OFF, 0, -1, SKIP_OFF, PICTURE_4_3, DETAIL_FULL, -1 },
+    [PROFILE_POTATO] = { 1, OCCLUSION_OFF, 0, -1, SKIP_OFF, PICTURE_4_3, DETAIL_LOW, UPSCALER_OFF },
+    [PROFILE_SPUD] = { 1, OCCLUSION_OFF, 0, -1, SKIP_HALF, PICTURE_4_3, DETAIL_LOW, UPSCALER_OFF },
+    [PROFILE_RT_PERFORMANCE] = { 2, OCCLUSION_OFF, 1, RAYQUALITY_MEDIUM, SKIP_OFF, -1, DETAIL_FULL, -1 },
+    [PROFILE_RT_QUALITY] = { 3, OCCLUSION_OFF, 1, RAYQUALITY_MEDIUM, SKIP_OFF, -1, DETAIL_FULL, -1 },
+    [PROFILE_RT_ULTRA] = { 3, OCCLUSION_OFF, 1, RAYQUALITY_HIGH, SKIP_OFF, -1, DETAIL_FULL, -1 },
+    [PROFILE_DECK] = { 2, OCCLUSION_OFF, 0, -1, SKIP_OFF, PICTURE_16_10, DETAIL_FULL, -1 },
 };
 
 int settings_profile_matches(const settings *s, int p)
@@ -67,8 +70,8 @@ int settings_profile_matches(const settings *s, int p)
     const struct profile *q = &profiles[p];
     return s->renderer == RENDERER_GPU && s->lighting == LIGHTING_GPU && s->scale == q->scale &&
            s->occlusion == q->occlusion && (s->raytracing != RAYTRACING_OFF) == q->rt &&
-           (q->quality < 0 || s->rayquality == q->quality) && s->skip == q->skip &&
-           (q->picture < 0 || s->picture == q->picture);
+           (q->quality < 0 || s->rayquality == q->quality) && s->skip == q->skip && s->detail == q->detail &&
+           (q->picture < 0 || s->picture == q->picture) && (q->upscaler < 0 || s->upscaler == q->upscaler);
 }
 
 void settings_profile_apply(settings *s, int p)
@@ -82,11 +85,14 @@ void settings_profile_apply(settings *s, int p)
         s->scale = q->scale;
         s->occlusion = q->occlusion;
         s->skip = q->skip;
+        s->detail = q->detail;
         s->raytracing = q->rt ? RAYTRACING_ON : RAYTRACING_OFF;
         if (q->quality >= 0)
             s->rayquality = q->quality;
         if (q->picture >= 0)
             s->picture = q->picture;
+        if (q->upscaler >= 0)
+            s->upscaler = q->upscaler;
     }
     s->profile = p;
 }
@@ -336,6 +342,7 @@ void settings_defaults(settings *s)
     s->vrr = 0;
     s->lighting = LIGHTING_GPU;
     s->skip = SKIP_OFF;
+    s->detail = DETAIL_FULL;
     s->occlusion = OCCLUSION_OFF;
     s->upscaler = UPSCALER_OFF;
     s->raytracing = RAYTRACING_OFF;
@@ -704,6 +711,9 @@ int settings_load(settings *s, const char *path, void (*say)(const char *msg))
             } else if (!strcmp(name, "frameskip")) {
                 if ((ok = choice(v, settings_skip_name, SKIPS, &x)))
                     s->skip = x;
+            } else if (!strcmp(name, "detail")) {
+                if ((ok = choice(v, settings_detail_name, DETAILS, &x)))
+                    s->detail = x;
             } else if (!strcmp(name, "stats")) {
                 if ((ok = choice(v, settings_stats_name, STATS, &x)))
                     s->stats = x;
@@ -729,6 +739,8 @@ int settings_load(settings *s, const char *path, void (*say)(const char *msg))
             } else if (!strcmp(name, "profile")) {
                 if ((ok = choice(v, settings_profile_name, PROFILES, &x)))
                     s->profile = x;
+                else if ((ok = !strcmp(v, "lowspec")))     /* to 0.5.33: Super Spud's settings but two */
+                    s->profile = PROFILE_SPUD;
             } else if (!strcmp(name, "pacing")) {
                 if ((ok = choice(v, settings_pacing_name, PACINGS, &x)))
                     s->pacing = x;
@@ -886,6 +898,11 @@ int settings_save(const settings *s, const char *path)
     PUT("frameskip = %s        # off | half: half draws every second picture (30 a second) while the game\n"
         "                       # keeps its full speed, for a PC whose processor cannot keep up\n",
         settings_skip_name[s->skip]);
+    PUT("detail = %s           # full | low: low leaves out a stage's audience and its falling leaves\n"
+        "                       # and draws its water flat, without the reflection,\n"
+        "                       # which takes work off a slow processor on the stages that have\n"
+        "                       # them. The fight is the same. In a two-PC game both PCs draw full\n",
+        settings_detail_name[s->detail]);
     PUT("stats = %s            # off | numbers | graph: the frame rate display at the window's bottom left\n"
         "                       # (pictures a second, the time between them, the game's and the ray\n"
         "                       # tracing's time a frame; graph adds a bar for each of the last 120)\n",
@@ -922,9 +939,11 @@ int settings_save(const settings *s, const char *path)
     {
         settings named = *s;
         settings_profile_settle(&named);
-        PUT("profile = %s      # default | arcade | lowspec | rtperformance | rtquality | rtultra | deck | custom:\n"
+        PUT("profile = %s      # default | arcade | potato | superspud | rtperformance | rtquality | rtultra |\n"
+            "                       # deck | custom:\n"
             "                       # the Profile row's name for the settings above (renderer, scale, lighting,\n"
-            "                       # frameskip, occlusion, raytracing, and for some rayquality or picture). It\n"
+            "                       # frameskip, detail, occlusion, raytracing, and for some rayquality, picture\n"
+            "                       # or upscaler). It\n"
             "                       # only names them: to take a profile, choose it in Settings or in the menu\n",
             settings_profile_name[named.profile]);
     }

@@ -60,6 +60,7 @@ static const uint ALL = 3, FIGHTERS = 1;
 // swing the mirrored picture by twice each height, several times what the game's own does).
 static const float WATER_ANGLE = 0.0, WATER_RIPPLE = 0.0, WATER_BUMP = 0.15, WATER_OVER = 1.0;
 static const float3 WATER_BODY = float3(0.02, 0.05, 0.07);
+static const float WATER_FAR_UNDER = 0.25;
 
 // A pixel's rays are not drawn by chance (docs/design.md section 80). The n rays of one use lie
 // on a spiral over the disk, one in each ring of equal area. Each pixel turns its spiral by an
@@ -579,8 +580,23 @@ void main(uint3 id : SV_DispatchThreadID)
     // the game's own colors for the polygon (mode 3: like the eye's ray, without the water)
     float3 wr = float3(0, 0, 0);
     float wF = 0.0;
-    if (h.ok && p_mirror.w != 0.0 && (tri[h.tri].flags & 64u) != 0u) {
-        float3 Pw = o0 + d * h.t, ngw = face_normal(h.tri);
+    // Section 131 (rt_light.comp says why): what the eye sees through the water's plane, past the game's
+    // grid, is water too
+    bool wgrid = h.ok && p_mirror.w != 0.0 && (tri[h.tri].flags & 64u) != 0u;
+    float wover0 = dot(p_mirror.xyz, o0) - p_mirror_bg.w, walong0 = dot(p_mirror.xyz, d);
+    float wt = wover0 > 0.0 && walong0 < -1e-4 ? -wover0 / walong0 : -1.0;
+    bool wfar = !wgrid && p_mirror.w != 0.0 && wt > tnear && wt < (h.ok ? h.t - WATER_FAR_UNDER : 1e9);
+    if (wfar && h.ok && (tri[h.tri].flags & 8u) != 0u)
+        wfar = false;
+    bool wshore = false;
+    if (!wgrid && !wfar && h.ok && p_mirror.w != 0.0 && (tri[h.tri].flags & 11u) == 0u) {
+        float3 Ph = o0 + d * h.t;
+        wshore = abs(dot(p_mirror.xyz, Ph) - p_mirror_bg.w) < WATER_FAR_UNDER && abs(dot(face_normal(h.tri), p_mirror.xyz)) > 0.98;
+    }
+    if (wgrid || wfar || wshore) {
+        float3 Pw = o0 + d * (wfar ? wt : h.t), ngw = p_mirror.xyz;
+        if (wgrid)
+            ngw = face_normal(h.tri);
         float3 Nw = dot(p_mirror.xyz, d) < 0.0 ? p_mirror.xyz : -p_mirror.xyz;
         float3 Nm = normalize(lerp(Nw, dot(ngw, d) < 0.0 ? ngw : -ngw, WATER_RIPPLE));
         float3 Rw = normalize(d - Nm * (2.0 * dot(d, Nm)));
@@ -595,8 +611,12 @@ void main(uint3 id : SV_DispatchThreadID)
         float3 seen = p_mirror_bg.rgb;
         if (q.ok)
             seen = water_fog(radiance(q, Ow, Rw), q.tri, (length(Pw) + q.t) * -d.z);
-        uint4 wc = tri[h.tri].col;
-        float3 tint = job[tri[h.tri].job].base.rgb / 255.0, add = float3(0, 0, 0);
+        uint4 wc = uint4(0, 0, 0, 0);
+        float3 tint = float3(1, 1, 1), add = float3(0, 0, 0);
+        if (wgrid) {
+            wc = tri[h.tri].col;
+            tint = job[tri[h.tri].job].base.rgb / 255.0;
+        }
         if ((wc.x | wc.y | wc.z) != 0u) {
             float w0 = 1.0 - h.b.x - h.b.y;
             tint = (unpack(wc.x).rgb * w0 + unpack(wc.y).rgb * h.b.x + unpack(wc.z).rgb * h.b.y) / 255.0;

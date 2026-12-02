@@ -42,6 +42,9 @@ SDL_GPUTexture *gpu_render_frame(SDL_GPUCommandBuffer *cmd, Uint32 *w, Uint32 *h
  * (the default), a frame is drawn as ever. A device that cannot draws as
  * with it off. */
 void gpu_render_occlusion(int on);
+/* Section 132, any thread: flat water. On: a stage's reflection pass is not drawn (nor worked out by the
+ * machine's view), and its water is one plain color. With ray tracing the water is a mirror all the same */
+void gpu_render_flat_water(int on);
 
 /* on the window's thread, at any time (before gpu_render_init too; it stays over a start again):
  * motion vectors (docs/design.md section 117). 1: each frame's solid 3D scene is drawn once more

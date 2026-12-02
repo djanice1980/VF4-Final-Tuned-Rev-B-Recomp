@@ -51,6 +51,11 @@ void game_machine_cull(int width)
     hle_cull_wide(width);
 }
 
+void game_machine_detail(int low)
+{
+    hle_detail(low);
+}
+
 void game_machine_every(int n)
 {
     view_host_every(n);

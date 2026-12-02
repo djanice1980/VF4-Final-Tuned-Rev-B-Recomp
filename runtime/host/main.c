@@ -3818,6 +3818,8 @@ static int menu_do(int a)
         game_machine_cull(cull_width());
         game_machine_lighting(cfg_.lighting == LIGHTING_GPU);
         game_machine_every(cfg_.skip == SKIP_HALF ? 2 : 1);
+        game_machine_detail(cfg_.detail == DETAIL_LOW && !in_session);    /* section 132 */
+        gpu_render_flat_water(cfg_.detail == DETAIL_LOW && !in_session);
         gpu_render_occlusion(cfg_.occlusion == OCCLUSION_SSAO);
         upscaler_apply();
         gpu_render_raytracing(raytracing_wanted(), cfg_.rayquality);
@@ -4642,13 +4644,13 @@ int main(int argc, char **argv)
     if (!fullscreen)
         fullscreen = fullscreen_wanted();
     logf_("settings: renderer %s x%d, coins %s, fullscreen %s, picture %s, filter %s, sound %s (volume %d%%), cards %s, "
-          "network %s, region %s, lighting %s, frame skip %s, ambient occlusion %s, upscaler %s, ray tracing %s (quality %s)",
+          "network %s, region %s, lighting %s, frame skip %s, background detail %s, ambient occlusion %s, upscaler %s, ray tracing %s (quality %s)",
           cfg_.renderer == RENDERER_GPU ? "gpu" : "software", cfg_.scale,
           cfg_.coins == COINS_ARCADE ? "arcade" : "free play",
           !fullscreen ? "off" : cfg_.fullscreen == FULLSCREEN_EXCLUSIVE ? "exclusive" : "borderless",
           settings_picture_name(cfg_.picture), cfg_.filter == FILTER_SHARP ? "sharp" : "smooth",
           silent ? "off" : "on", cfg_.volume, cfg_.cards ? "on" : "off", cfg_.network ? "on" : "off",
-          settings_region_text[cfg_.region], settings_lighting_name[cfg_.lighting], settings_skip_name[cfg_.skip],
+          settings_region_text[cfg_.region], settings_lighting_name[cfg_.lighting], settings_skip_name[cfg_.skip], settings_detail_name[cfg_.detail],
           settings_occlusion_name[cfg_.occlusion], settings_upscaler_name[cfg_.upscaler], settings_raytracing_name[cfg_.raytracing],
           settings_rayquality_name[cfg_.rayquality]);
     logf_("settings: gpu %s, display %s, screen mode %s", cfg_.gpu[0] ? cfg_.gpu : "auto",
@@ -4766,6 +4768,8 @@ int main(int argc, char **argv)
         game_machine_cull(cull_width());
         game_machine_lighting(cfg_.lighting == LIGHTING_GPU);
         game_machine_every(cfg_.skip == SKIP_HALF ? 2 : 1);
+        game_machine_detail(cfg_.detail == DETAIL_LOW && !in_session);    /* section 132 */
+        gpu_render_flat_water(cfg_.detail == DETAIL_LOW && !in_session);
         gpu_render_occlusion(cfg_.occlusion == OCCLUSION_SSAO);
         gpu_render_raytracing(raytracing_wanted(), cfg_.rayquality);
         settings_window_size(&cfg_, &room, &ww, &wh);

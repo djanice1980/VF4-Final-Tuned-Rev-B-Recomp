@@ -82,6 +82,9 @@ enum { LIMITER_AUTO, LIMITER_OFF, LIMITER_ON, LIMITERS };
 enum { LIGHTING_CPU, LIGHTING_GPU, LIGHTINGS };
 /* Frame skip (docs/design.md section 71): the screen drawn for every frame, or for every second one */
 enum { SKIP_OFF, SKIP_HALF, SKIPS };
+/* Background detail (docs/design.md section 132): everything the cabinet draws, or without a stage's
+ * audience and leaves, for a slow processor */
+enum { DETAIL_FULL, DETAIL_LOW, DETAILS };
 /* the frame rate display (docs/design.md section 88): off, its numbers, or the numbers and a graph */
 enum { STATS_OFF, STATS_NUMBERS, STATS_GRAPH, STATS };
 /* Ambient occlusion (docs/design.md section 73): none, as the cabinet draws; or SSAO, the GPU
@@ -134,7 +137,10 @@ enum { RAYQUALITY_LOW, RAYQUALITY_MEDIUM, RAYQUALITY_HIGH, RAYQUALITIES };
  * a profile that turns ray tracing on leaves a choice the player made and takes Vulkan
  * otherwise, and `graphics` is never touched. CUSTOM: the settings are no profile's. The word in
  * the file only names what the settings are: settings_profile_settle sets it right. */
-enum { PROFILE_DEFAULT, PROFILE_ARCADE, PROFILE_LOW, PROFILE_RT_PERFORMANCE, PROFILE_RT_QUALITY, PROFILE_RT_ULTRA,
+/* Potato Mode and Super Spud (section 133; Low spec's place, whose file word lowspec is read as Super
+ * Spud): everything that makes the picture cheaper, Super Spud with every other frame drawn besides. The
+ * two own the upscaler too (off) */
+enum { PROFILE_DEFAULT, PROFILE_ARCADE, PROFILE_POTATO, PROFILE_SPUD, PROFILE_RT_PERFORMANCE, PROFILE_RT_QUALITY, PROFILE_RT_ULTRA,
        PROFILE_DECK, PROFILE_CUSTOM, PROFILES };
 
 typedef struct settings {
@@ -168,6 +174,7 @@ typedef struct settings {
     int vrr;                /* 1: the screen's variable refresh is on in the system (the game cannot ask): off by default */
     int lighting;           /* LIGHTING_*: the GPU's by default */
     int skip;               /* SKIP_*: off by default */
+    int detail;             /* DETAIL_*: full by default */
     int stats;              /* STATS_*: the frame rate display, off by default */
     int occlusion;          /* OCCLUSION_*: off by default */
     int upscaler;           /* UPSCALER_*: off by default */
@@ -293,6 +300,7 @@ extern const char *const settings_region_text[REGIONS];      /* "Japan", "USA", 
 extern const char *const settings_latency_name[LATENCIES];   /* "auto", "on", "off" (settings.txt's) */
 extern const char *const settings_lighting_name[LIGHTINGS];   /* "cpu", "gpu" (settings.txt's) */
 extern const char *const settings_skip_name[SKIPS];           /* "off", "half" */
+extern const char *const settings_detail_name[DETAILS];       /* "full", "low" */
 extern const char *const settings_stats_name[STATS];          /* "off", "numbers", "graph" */
 extern const char *const settings_occlusion_name[OCCLUSIONS]; /* "off", "ssao" */
 extern const char *const settings_upscaler_name[UPSCALERS];   /* "off", "dlss-quality", ..., "fsr-quality", ... */

@@ -53,6 +53,10 @@ void game_machine_wide(int width);
  * is in the game's lists too. It changes what the machine does, so the two
  * PCs of a two-PC game need the same. Any thread, at any time. */
 void game_machine_cull(int width);
+/* Background detail (docs/design.md section 132): low leaves a stage's audience and leaves
+ * undrawn. Any thread; it takes hold with the next frame. Two PCs in one game both run with full: what
+ * the machine does must be the same on both */
+void game_machine_detail(int low);
 /* The GPU renderer's lights by the GPU's vertex shader (1) or by the machine's
  * thread as ever (0): docs/design.md section 67. Any thread, at any time. */
 void game_machine_lighting(int gpu);
