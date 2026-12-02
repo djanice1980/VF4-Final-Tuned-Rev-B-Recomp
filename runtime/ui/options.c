@@ -149,9 +149,9 @@ const option_info options[OPT_COUNT] = {
     [OPT_UPSCALER] = { "Upscaler",
 #ifdef _WIN32
                        "Off: the picture is drawn at the size it is shown at. DLSS, FSR: the 3D scene is drawn "
-                       "smaller (Quality two thirds, Performance half) and brought up by NVIDIA's DLSS (an NVIDIA "
-                       "RTX chip) or AMD's FSR (any chip); scores and bars stay sharp. Vulkan only. Each needs "
-                       "files of its maker's that the launcher fetches when you ask.", 0 },
+                       "smaller (Quality two thirds, Performance half) and brought up by NVIDIA's DLSS (an RTX "
+                       "chip) or AMD's FSR (any chip); scores and bars stay sharp. Vulkan only. Each needs its "
+                       "maker's files, which the launcher fetches.", 0 },
 #else
                        "Off: the picture is drawn at the size it is shown at. DLSS: the 3D scene is drawn smaller "
                        "(Quality two thirds, Performance half) and brought up by NVIDIA's DLSS Super Resolution; "
