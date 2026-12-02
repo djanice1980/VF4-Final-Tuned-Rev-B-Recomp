@@ -191,6 +191,7 @@
 #include "compositor.h"
 #include "devices.h"
 #include "game_machine.h"
+#include "music.h"
 #include "settings.h"
 #include "gpu_render.h"
 #include "menu.h"
@@ -1025,6 +1026,7 @@ static void session_load(void)
 }
 
 static SDL_AudioStream *audio;          /* NULL: no sound */
+static FILE *audio_dump;                /* --audio-dump FILE (a test's): the mixed sound, raw, dropped frames too */
 
 /* Sound: the chip's samples of this vertical blank go to the stream. The
  * device's clock is not the host's: the stream's frequency ratio is nudged
@@ -1038,10 +1040,18 @@ static unsigned audio_dropped;
 static void audio_frame(int ahead)
 {
     static short buf[2 * 4096];
+    static unsigned short mlevel[4096];     /* the game's music at each frame (section 134) */
+    static unsigned char mbank[4096];
     unsigned n, total = 0;
+    /* the player's own tune for what the game has loaded: the game's is then left out of the chip's mix */
+    game_machine_music_mute(audio && music_tune(game_machine_music_tune()));
     int queued = audio ? SDL_GetAudioStreamQueued(audio) / 4 : 0;
     int keep = audio && !ahead && queued < 4 * AUDIO_TARGET;
-    while ((n = game_machine_audio(buf, 4096)) > 0) {
+    while ((n = game_machine_audio_music(buf, mlevel, mbank, 4096)) > 0) {
+        if (keep || audio_dump)
+            music_mix(buf, mlevel, mbank, n);
+        if (audio_dump)
+            fwrite(buf, 4, n, audio_dump);
         if (keep)
             SDL_PutAudioStreamData(audio, buf, (int)n * 4);
         else
@@ -3845,6 +3855,7 @@ static int menu_do(int a)
         }
         if (audio)
             SDL_SetAudioStreamGain(audio, cfg_.volume / 100.0f);
+        music_volume(cfg_.music_volume);
         session_rollback(cfg_.latency);
         if (video_changed())
             video_redo = 1;     /* in the main loop, before the next frame */
@@ -4406,6 +4417,7 @@ int main(int argc, char **argv)
             }
         }
         else if (!strcmp(a, "--hash-every") && v) hash_every = (unsigned)strtoul(argv[++i], NULL, 10);
+        else if (!strcmp(a, "--audio-dump") && v) audio_dump = fopen(argv[++i], "wb");
         else if (!strcmp(a, "--snapshot-at") && v && i + 2 < argc) {
             snap_at = (unsigned)strtoul(argv[++i], NULL, 10);
             snap_path = argv[++i];
@@ -4743,6 +4755,8 @@ int main(int argc, char **argv)
             SDL_PutAudioStreamData(audio, quiet, sizeof quiet);
             SDL_SetAudioStreamGain(audio, cfg_.volume / 100.0f);
             SDL_ResumeAudioStreamDevice(audio);
+            music_init(user_dir, logf_);        /* section 134 */
+            music_volume(cfg_.music_volume);
             logf_("audio driver: %s", SDL_GetCurrentAudioDriver());
         }
     }
@@ -5892,6 +5906,9 @@ int main(int argc, char **argv)
         if (!failed && gu_by_launcher())
             failed = GU_EXIT_LAUNCHER;      /* the launcher that started the game shows itself */
     }
+    music_quit();
+    if (audio_dump)
+        fclose(audio_dump);
     logf_("clean exit");
     SDL_Quit();
     if (log_file && log_file != stderr)

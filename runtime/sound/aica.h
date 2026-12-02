@@ -33,6 +33,13 @@ int aica_main_irq(void);
  * returns how many. It holds about 1.5 s; older frames are dropped when no
  * one takes them. */
 unsigned aica_audio_take(int16_t *dst, unsigned max);
+/* The game's music (docs/design.md section 134). The take with, for each frame taken, how loud the game's
+ * music was at it (0: none sounded; else its loudest channel's gain) and which bank it was from (the
+ * driver's word for the music bank: the number's low 7 bits, and in bit 7 the word's top bit, which the
+ * game flips when it loads the same bank again); level and bank may be NULL. And the mute: the music's
+ * channels left out of the mix (any thread; it changes nothing of the chip's state). */
+unsigned aica_audio_take_music(int16_t *dst, uint16_t *level, uint8_t *bank, unsigned max);
+void aica_music_mute(int on);
 void aica_audio_discard(void);
 
 /* rollback's re-run frames were heard the first time: while dropping is on,

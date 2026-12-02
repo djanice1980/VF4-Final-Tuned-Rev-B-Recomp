@@ -25,6 +25,11 @@ void hle_cull_install(sh4 *c);      /* recomp: hle_cull.c: the game's edge tests
  * game's own, or wider: hle_cull.c) */
 void hle_cull_wide(int width);
 void hle_detail(int low);        /* Background detail (section 132): any thread */
+/* recomp: hle_music.c: the tune the game loaded last (section 134), any thread: a stage's is
+ * HLE_TUNE_STAGE + the game's stage number */
+enum { HLE_TUNE_NONE, HLE_TUNE_ATTRACT, HLE_TUNE_SELECT, HLE_TUNE_NAME_ENTRY, HLE_TUNE_ENDING, HLE_TUNE_STAGE = 16 };
+void hle_music_install(sh4 *c);
+int hle_music_tune(void);
 
 /* recomp (test mode): when set, service 0x44 (the BIOS's test menu) calls it
  * with the program to start (PROGRAM_TEST from the game, PROGRAM_MAIN from

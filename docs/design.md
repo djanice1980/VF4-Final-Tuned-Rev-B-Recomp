@@ -13099,3 +13099,86 @@ stepped to each (`work/sync-kit/s149prof.sh`): the names, 640 x 480,
 4:3 and the notes are right, and the profiles after them are as
 before. Not checked: the game's own menu, and a game played under
 either on a slow PC.
+
+## 134. The player's own music (2026-12-02)
+
+**Why** (issue 6): a player asked for his own music, as WAV, MP3 or
+Ogg files, for remixes and covers. The maintainer: files named by the
+stage or screen whose tune they replace (`stage1.ogg`,
+`playerselect.wav`); the game's music silenced, the voices kept.
+
+**How the game's music is made** (the decompilation's sound library,
+and a logged run of the select screen and a fight):
+
+- The game keeps its sounds in eight banks: 0 the system's effects, 1,
+  3 and 5 effects, 2 the stage's, 4 and 6 the two fighters' voices, and
+  7 the music, which holds one tune's pack at a time and nothing else.
+  Every tune goes there: a stage's (`stage_sound_banks_load`), the
+  select screen's, the name entry's and the ending's
+  (`other_bgm_load`), the attract sequence's.
+- A tune is recorded sound, not notes: long ADPCM pieces keyed on in
+  pairs (left and right), a new pair about every three seconds, from
+  the music bank's room in sound RAM.
+- In the run every music channel's sample started in that room and no
+  other channel's did, and no music channel sent anything to the DSP
+  (the reverb).
+- The driver's word at sound RAM 0x7C is the music bank's number (the
+  select screen's 0x1E, the cage's 0x10 in the run).
+
+(A first reading had the music as note sequences: wrong, the run
+showed it.)
+
+**What is done.**
+
+- `runtime/sound/aica.c`: the music bank's room is found by walking
+  the eight banks from the bank area's start (each begins "DTPK", its
+  room's size at +8). A channel whose sample starts there is the
+  music's. On the host's wish (`aica_music_mute`) such a channel is
+  left out of the mix. Nothing of the chip's state changes by it (no
+  DSP send), so a machine's fingerprints are the same with and without,
+  and the two PCs of a game may differ. Beside each sample kept for the
+  host go the music's level (its loudest channel's gain) and its bank.
+- `runtime/machine/hle_music.c`: a hook at the entry of the two loading
+  routines keeps which tune was asked for last: a stage's number, or
+  the select screen's, the name entry's, the ending's, the attract
+  sequence's. The machine never reads it.
+- `runtime/host/music.c`: for the tune loaded, a file of the player's
+  in `user/music`: `stage1` to `stage24` (the game's stage number plus
+  one), `playerselect`, `nameentry`, `ending`, `attract`; `.wav` (SDL),
+  `.ogg` (stb_vorbis), `.mp3` (dr_mp3). With a file the game's music is
+  muted in the chip and the file is mixed into the samples on their way
+  to the sound device: from its start when the game's music starts
+  (after a quarter of a second without any, or from another bank), at
+  the game's music's level against its loudest since the start (so the
+  game's fades and stops are followed), again from its start at its
+  end, at `musicvolume` per cent of its own level (`settings.txt`, 40
+  at first). Without the folder nothing is looked for.
+- `runtime/audio`: the two decoders as they were published
+  (ORIGIN.md), compiled in a file of their own, reading from memory.
+- `--audio-dump FILE`: a test's option, the mixed sound raw.
+
+**Checked** (the select screen and a fight on the cage, a hidden
+screen, the mixed sound dumped and measured five seconds at a time):
+
+- Silent files for both tunes: where only music sounded the dump is
+  silence (RMS 0 to 1 against about 1,950), and the fight's voices and
+  effects are there.
+- An Ogg file (mono, 48,000 Hz) for the select screen and an MP3
+  (stereo, 32,000 Hz) for the stage, each one tone: the tone is 100 %
+  of the sound where only music played, at the level the setting gives,
+  and each started with its screen. A WAV for the stage alone: the
+  select screen keeps the game's own tune.
+- A music folder with no file: the samples are the game's without the
+  folder, every one.
+- The machine's 18 fingerprints: the same with and without the files.
+- The Windows game under Proton: the same numbers as the Linux game.
+- The players' builder builds the game with the decoders, no warning.
+
+**Not checked.** Nothing was heard: every check is a number from a
+dump. The other stages, the ending, the name entry, the attract tune
+(same routines, not run). A fade of the game's: the level is followed
+by the rule above, but no fade came up in a run. Real music files of
+several minutes; a file with tags or cover art in it. Windows itself.
+A stage whose tune the game swaps (one stage's second tune, the old
+games' tunes a card can bring): the file named for the stage plays for
+both. No row in the menus: the folder is the switch.

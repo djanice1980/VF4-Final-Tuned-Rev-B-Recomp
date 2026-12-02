@@ -330,6 +330,7 @@ void settings_defaults(settings *s)
     s->scale = 2;
     s->sound = 1;
     s->volume = 100;
+    s->music_volume = 40;
     s->cards = 1;
     /* no card in either unit (s->card[] stays empty): a card is one
      * character's, and the select screen holds a player with a card to it,
@@ -685,6 +686,11 @@ int settings_load(settings *s, const char *path, void (*say)(const char *msg))
                 long l = strtol(v, &end, 10);
                 if ((ok = end != v && !*end && l >= 0 && l <= 100))
                     s->volume = (int)l;
+            } else if (!strcmp(name, "musicvolume")) {
+                char *end;
+                long l = strtol(v, &end, 10);
+                if ((ok = end != v && !*end && l >= 0 && l <= 100))
+                    s->music_volume = (int)l;
             } else if (!strcmp(name, "cards")) {
                 if ((ok = choice(v, onoff_names, 2, &x)))
                     s->cards = x;
@@ -860,6 +866,8 @@ int settings_save(const settings *s, const char *path)
         "                         # picture's width at a wide one), before it is scaled to the window\n", s->scale);
     PUT("sound = %s\n", onoff_names[s->sound]);
     PUT("volume = %d             # 0 to 100 (%%); the game's menu changes it too\n", s->volume);
+    PUT("musicvolume = %d         # 0 to 100 (%%): how loud your own music files play (user/music: stage1 to\n"
+        "                         # stage24, playerselect, nameentry, ending, attract; .wav, .ogg or .mp3)\n", s->music_volume);
     PUT("cards = %s            # the two card units\n", onoff_names[s->cards]);
     PUT("card1 = %s            # player 1's card: a profile in user/cards (NAME.card), or none\n",
         s->card[0][0] ? s->card[0] : "none");

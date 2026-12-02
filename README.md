@@ -795,6 +795,26 @@ the game is next opened or restarted from its menu: those put the
 and Service can be moved to other keys or pad buttons like any control;
 with only a gamepad, the menu's Operator test menu does the same.
 
+**Your own music.** Make a folder `music` in the player's folder (`user/music`
+beside the program) and put sound files in it, named after the tune each one
+replaces:
+
+- `stage1` to `stage24`: a stage's tune (`stage05` is read too);
+- `playerselect`: the character select screen's;
+- `nameentry`, `ending`, `attract`: the name entry's, the ending's and the
+  attract sequence's (which only sounds with the game's attract sound on).
+
+Each as `.wav`, `.ogg` (Ogg Vorbis) or `.mp3`, of any sample rate, mono or
+stereo: `stage23.mp3`, `playerselect.ogg`. A tune with a file plays your file,
+from its start whenever the game starts that tune, over and over while the
+game's would play, and fading where the game's fades. A tune without a file
+is the game's own. Voices and effects are never touched. Which number a
+stage has is said in `vf4ft.log` when its tune starts: a line like
+`music: stage23: the game's own (no stage23.wav, .ogg or .mp3 ...)`, written
+once the folder is there. How loud your files play is `musicvolume` in
+`settings.txt` (0 to 100, 40 at first; the game's Volume applies on top). In
+a two-PC game each PC plays its own.
+
 **The player's folder,** `user/` beside the program (or `--user DIR`):
 
 - `settings.txt`: what the launcher's Settings page writes, and the game
@@ -1093,6 +1113,9 @@ Others' work in it:
   two-PC game's join code: used under CC0 1.0, one of the two licenses its
   [LICENCE.md](runtime/crypto/LICENCE.md) offers (the other is BSD
   2-clause, whose notices are kept).
+- [stb_vorbis](runtime/audio/ORIGIN.md) 1.25 and
+  [dr_mp3](runtime/audio/ORIGIN.md), which read your own music's Ogg Vorbis
+  and MP3 files: each public domain or an MIT license, as its own end says.
 - Ko-fi's "Support me on Ko-fi" button
   ([runtime/ui/kofi_badge.png](runtime/ui/kofi_badge.png)), which Ko-fi
   gives creators to link to their page: it links to this project's.

@@ -58,15 +58,17 @@ def units(gen_dirs, tables_cs, tc, version):
     for tables_c in tables_cs:
         out.append((tables_c, mflags + ["-O0", "-g0"]))
     # runtime/vulkan first: Khronos's Vulkan headers for the ray tracing (rt_vk.c), whatever the system has
-    hflags = COMMON + ["-I" + R("vulkan")] + tc.sdl_cflags + MACHINE_INC + ["-I" + R("host"), "-I" + R("ui"), "-I" + R("crypto"),
+    hflags = COMMON + ["-I" + R("vulkan")] + tc.sdl_cflags + MACHINE_INC + ["-I" + R("host"), "-I" + R("ui"), "-I" + R("crypto"), "-I" + R("audio"),
                                                      '-DVF4FT_VERSION="%s"' % version,
                                                      '-DVF4FT_SOURCE="sources %s"' % source_id()]
     for s in ("main.c", "game_machine.c", "dimm_image.c", "settings.c", "gpu_render.c", "menu.c", "updates.c",
               "art.c", "cards.c", "udp.c", "session.c", "snap_patch.c", "secure.c", "devices.c", "compositor.c",
-              "vsync.c", "rt_scene.c", "rt_keep.c", "rt_vk.c", "sysidle.c", "perf.c", "vkshare.c", "dlss.c", "fsr.c"):
+              "vsync.c", "rt_scene.c", "rt_keep.c", "rt_vk.c", "sysidle.c", "perf.c", "vkshare.c", "dlss.c", "fsr.c", "music.c"):
         out.append((R("host", s), hflags))
     if tc.target == "windows":      # the ray tracing through DirectX 12 (toolchain.py links Windows' d3d12 and dxgi)
         out.append((R("host", "rt_dx12.c"), hflags))
+    # the music decoders as they came (runtime/audio/ORIGIN.md), their warnings off
+    out.append((R("audio", "decoders.c"), ["-O3", "-DNDEBUG", "-std=gnu11", "-w", "-msse2", "-I" + R("audio")]))
     for s in ("monocypher.c", "monocypher-ed25519.c"):    # the two-PC game's cryptography (runtime/crypto, ORIGIN.md)
         out.append((R("crypto", s), COMMON + ["-I" + R("crypto")]))
     for s in ("ui.c", "fonts.c", "options.c", "kofi_badge.c", "card_editor.c", "controls.c"):    # the menu's drawing kit (runtime/ui)

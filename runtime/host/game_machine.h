@@ -189,6 +189,12 @@ int game_machine_card_take(int side);
 /* from the frame function: the sound the chip made since the last call, up
  * to max stereo frames (44,100 a second); with sound_chip 0 there is none */
 unsigned game_machine_audio(short *dst, unsigned max);
+/* The player's own music (docs/design.md section 134): the same take with the chip's word on the game's
+ * music for each frame (aica.h); the tune the game loaded last (hle.h's HLE_TUNE_*); and the game's music
+ * left out of the chip's mix or not (any thread) */
+unsigned game_machine_audio_music(short *dst, unsigned short *level, unsigned char *bank, unsigned max);
+int game_machine_music_tune(void);
+void game_machine_music_mute(int on);
 
 /* Runs until game_machine_stop (or a fatal stop); returns 0 for a stop that
  * was asked for, else 1, with the reason in game_machine_why. */

@@ -162,6 +162,7 @@ typedef struct settings {
     int scale;              /* the GPU renderer's resolution: 1..4 times 640 x 480 */
     int sound;              /* 1 on */
     int volume;             /* 0..100 (%), the game's menu changes it while it plays */
+    int music_volume;       /* 0..100 (%): the player's own music files against their own level (section 134) */
     int cards;              /* 1: the cabinet has its two card units */
     char card[2][CARD_NAME_MAX];    /* the card profile in each player's unit: user/cards/NAME.card
                                      * (one not there yet: a card never used, kept under that name

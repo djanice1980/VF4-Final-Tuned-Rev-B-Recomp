@@ -433,6 +433,21 @@ unsigned game_machine_audio(short *dst, unsigned max)
     return hw_sound_chip ? aica_audio_take(dst, max) : 0;
 }
 
+unsigned game_machine_audio_music(short *dst, unsigned short *level, unsigned char *bank, unsigned max)
+{
+    return hw_sound_chip ? aica_audio_take_music(dst, level, bank, max) : 0;
+}
+
+int game_machine_music_tune(void)
+{
+    return hle_music_tune();
+}
+
+void game_machine_music_mute(int on)
+{
+    aica_music_mute(on);
+}
+
 static int region;      /* game_machine_region's country: game_machine_init clears cfg */
 static u32 clock_start; /* game_machine_clock's seconds; 0: the machine's own fixed date */
 

@@ -96,6 +96,17 @@ static u8 *ram;
 static s16 audio[AUDIO_FRAMES * 2];
 static u32 audio_w, audio_r;    /* frame counters; the buffer holds w - r frames */
 static int audio_drop;          /* aica_audio_drop: re-run frames' samples are not kept */
+/* The game's music (docs/design.md section 134). The game keeps its sounds in eight banks one after another
+ * in sound RAM, each beginning "DTPK" with its room's size at +8; the eighth holds the music and nothing
+ * else, and the driver's word at 0x7c is that bank's number. A channel whose sample starts in the eighth
+ * bank's room is the music's. mus_lo, mus_hi: that room (0: not found yet); mus_mute: the host's wish, the
+ * music's channels are left out of the mix (they send nothing to the DSP, so nothing of the state changes:
+ * the two PCs of a game may differ in it); mus_gain: this sample's loudest music channel (aica_gain's
+ * scale). None of it is the machine's state. */
+static u32 mus_lo, mus_hi, mus_gain, mus_found_logged;
+static int mus_mute;
+static u16 audio_mlv[AUDIO_FRAMES];     /* beside audio: the music's level at that sample */
+static u8 audio_mbank[AUDIO_FRAMES];    /* and its bank: the number's low 7 bits, bit 7 the word's bit 31 */
 static u32 audio_dropped;
 
 #define R(off) st.reg[(off) >> 2]
@@ -132,8 +143,39 @@ int aica_main_irq(void)
 
 #define CR(c, off) st.reg[((c) * 0x80 + (off)) >> 2]
 
+static void music_room_find(void)
+{
+    if (mus_hi && !memcmp(ram + mus_lo, "DTPK", 4))
+        return;
+    mus_lo = mus_hi = 0;
+    u32 a, size;
+    memcpy(&a, ram + 0x84, 4);
+    for (int slot = 0; slot < 8; slot++) {
+        if (a < 0x10000 || a > AICA_RAM_SIZE - 16 || memcmp(ram + a, "DTPK", 4))
+            return;
+        memcpy(&size, ram + a + 8, 4);
+        if (!size || size > AICA_RAM_SIZE - a)
+            return;
+        if (slot == 7) {
+            mus_lo = a;
+            mus_hi = a + size;
+        }
+        a += size;
+    }
+    if (!mus_found_logged) {
+        mus_found_logged = 1;
+        fprintf(stderr, "sound chip: the music's bank is sound RAM 0x%06x to 0x%06x\n", mus_lo, mus_hi);
+    }
+}
+
+void aica_music_mute(int on)
+{
+    __atomic_store_n(&mus_mute, on != 0, __ATOMIC_RELAXED);
+}
+
 static void key_on(int c)
 {
+    music_room_find();
     chan *h = &st.ch[c];
     memset(h, 0, sizeof *h);
     h->kon = 1;
@@ -313,6 +355,13 @@ static void chan_sample(int c, s32 *l, s32 *r)
     u32 tl = CR(c, 0x28) >> 8, dl = (CR(c, 0x24) >> 8) & 15, pan = CR(c, 0x24) & 31;
     u32 al, ar;
     pan_split(tl + send_level[dl], pan, &al, &ar);
+    if (mus_hi && sa >= mus_lo && sa < mus_hi) {         /* the game's music (section 134) */
+        u32 g = gain_of(eg_att + tl);
+        if (g > mus_gain)
+            mus_gain = g;
+        if (__atomic_load_n(&mus_mute, __ATOMIC_RELAXED))
+            s = 0;
+    }
     *l += (s32)(((s64)s * gain_of(eg_att + al)) >> 11);
     *r += (s32)(((s64)s * gain_of(eg_att + ar)) >> 11);
     u32 sendr = CR(c, 0x20), imxl = (sendr >> 4) & 15;     /* the DSP send: ISEL, IMXL */
@@ -715,6 +764,7 @@ void aica_run(unsigned n)
             R(0x28b8) &= (u16)~0x400;
 
         s32 l = 0, r = 0;
+        mus_gain = 0;
         for (int c = 0; c < 64; c++)
             if (st.ch[c].on)
                 chan_sample(c, &l, &r);
@@ -748,6 +798,12 @@ void aica_run(unsigned n)
         u32 i = audio_w % AUDIO_FRAMES;
         audio[2 * i] = (s16)l;
         audio[2 * i + 1] = (s16)r;
+        audio_mlv[i] = (u16)(mus_gain > 0xffff ? 0xffff : mus_gain);
+        {
+            u32 w;
+            memcpy(&w, ram + 0x7c, 4);
+            audio_mbank[i] = (u8)((w & 0x7f) | (w >> 31 << 7));
+        }
         audio_w++;
         if (audio_w - audio_r > AUDIO_FRAMES)
             audio_r = audio_w - AUDIO_FRAMES;
@@ -756,11 +812,20 @@ void aica_run(unsigned n)
 
 unsigned aica_audio_take(int16_t *dst, unsigned max)
 {
+    return aica_audio_take_music(dst, NULL, NULL, max);
+}
+
+unsigned aica_audio_take_music(int16_t *dst, uint16_t *level, uint8_t *bank, unsigned max)
+{
     unsigned n = 0;
     while (n < max && audio_r != audio_w) {
         u32 i = audio_r % AUDIO_FRAMES;
         dst[2 * n] = audio[2 * i];
         dst[2 * n + 1] = audio[2 * i + 1];
+        if (level)
+            level[n] = audio_mlv[i];
+        if (bank)
+            bank[n] = audio_mbank[i];
         audio_r++;
         n++;
     }
