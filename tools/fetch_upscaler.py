@@ -38,7 +38,8 @@ import threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from vf4build import toolchain  # noqa: E402
 
-NAME = "nvidia-dlss-linux"
+# which game this builder builds: the Windows one where Python is Windows' (also under Wine or Proton)
+NAME = "nvidia-dlss-windows" if os.name == "nt" else "nvidia-dlss-linux"
 FOLDER = "nvidia-dlss"          # in the game folder: the game looks here (runtime/host/main.c)
 
 
@@ -87,8 +88,8 @@ def main(argv):
         shutil.rmtree(os.path.join(game, FOLDER), ignore_errors=True)
         print("@removed")
         return 0
-    if not sys.platform.startswith("linux"):
-        print("error: NVIDIA's upscaler is in the Linux game only so far")
+    if not (sys.platform.startswith("linux") or os.name == "nt"):
+        print("error: NVIDIA's upscaler is in the Linux and Windows games only")
         return 1
     if "--launcher" in argv[2:]:
         # the launcher closes our standard input to cancel
@@ -109,7 +110,7 @@ def main(argv):
         os.replace(tmp, os.path.join(dest, filename))
         # one model in the folder: another version of it goes (NGX would be left to choose between them)
         for other in os.listdir(dest):
-            if other != filename and other.startswith("libnvidia-ngx-dlss.so"):
+            if other != filename and other.startswith(("libnvidia-ngx-dlss.so", "nvngx_dlss")) and not other.endswith(".part"):
                 os.remove(os.path.join(dest, other))
                 print("removed the older %s" % other, flush=True)
         with open(os.path.join(dest, ".vf4ft-sha256"), "w") as f:

@@ -634,7 +634,7 @@ leaves a tenth of the screen free); Internal resolution is the size the GPU rend
 the picture is scaled to the window or the screen. Ambient occlusion: SSAO
 makes corners, folds and the places where things meet (a foot on the
 floor) a little darker, which the cabinet's picture does not have; it is
-off by default. Upscaler (the native Linux game, on an NVIDIA RTX graphics
+off by default. Upscaler (the Vulkan renderer, on an NVIDIA RTX graphics
 chip): DLSS draws the 3D scene smaller (Quality two thirds of the size
 each way, Balanced a little under, Performance half) and brings it up with
 NVIDIA's DLSS Super Resolution, with the scores and bars drawn sharp over
@@ -835,7 +835,7 @@ with only a gamepad, the menu's Operator test menu does the same.
   `upscaler` (off | dlss-quality | dlss-balanced | dlss-performance: the
   GPU renderer's 3D scene drawn at two thirds, 0.58 or half the size each
   way and brought up with NVIDIA's DLSS Super Resolution; the
-  native Linux game on an NVIDIA RTX graphics chip, with NVIDIA's file,
+  Vulkan renderer on an NVIDIA RTX graphics chip, with NVIDIA's file,
   which the launcher fetches when you ask; default off:
   [design.md s122](docs/design.md#122-the-upscaler-as-a-setting-and-nvidias-file-fetched-by-the-launcher-2026-12-01)),
   `raytracing` (off | vulkan | directx: traces the light of the GPU

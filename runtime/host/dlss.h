@@ -9,7 +9,8 @@
  * Nothing of NVIDIA's SDK is in here: the library is loaded at run time and the declarations are our own,
  * from the interface's published facts.
  *
- * The Windows game has none of it so far: there every call says no. */
+ * The Windows game's Vulkan renderer has it too (section 127): there the driver's library is _nvngx.dll,
+ * found through the driver's registry entries, and the model nvngx_dlss.dll. */
 #ifndef VF4FT_DLSS_H
 #define VF4FT_DLSS_H
 

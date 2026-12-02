@@ -12688,3 +12688,77 @@ tracing; wide; software) or come from a file, one a line.
 Checked on Linux only: PowerShell parses it, and its case loop ran
 against a stand-in program (settings, command line, summary, zip,
 names taken out). The parts that ask Windows were not run.
+
+## 127. NVIDIA's upscaler in the Windows game (2026-12-01)
+
+Section 126 gave the Windows game's Vulkan renderer its device;
+this puts sections 121, 122 and 125 on it. The Windows game has the
+Upscaler row, the launcher's question and fetch, and DLSS at the
+three levels, through Vulkan. With DirectX chosen it cannot run and
+the picture is drawn as without; the log says why.
+
+Nothing of NVIDIA's is in the project here either: the driver's
+library is loaded at run time and the declarations are our own.
+
+### What differs from Linux
+
+- The driver's NGX library is `_nvngx.dll`, in the folder the
+  driver's registry entries name (`HKLM\SOFTWARE\NVIDIA
+  Corporation\Global\NGXCore`, value `FullPath`; else
+  `HKLM\SYSTEM\CurrentControlSet\Services\nvlddmkm\NGXCore`, value
+  `NGXPath`). It has the functions of the Linux library, by the same
+  names.
+- The parameters object's table of functions is laid out the other
+  way round: Microsoft's compiler puts functions of one name in the
+  reverse of the order they are declared in, so each group of eight
+  (the Sets, the Gets) is mirrored. That was reasoned, not read
+  anywhere, so the game tries it before anything depends on it: a
+  float, an unsigned, an int and a pointer set under names of its own
+  must come back by the Get of their kind, or there is no upscaler
+  (`params_fit`; on Linux too).
+- NVIDIA's model is `nvngx_dlss.dll`, the same version from the same
+  commit of NVIDIA's repository (`tools/vf4build/toolchain.py`,
+  `nvidia-dlss-windows`: 58,956,912 bytes; its SHA-256 from a copy
+  whose size and git blob id are that commit's listing's). The fetch
+  tool takes the Windows file where its Python is Windows'.
+- The launcher finds whether the driver has NGX by the same registry
+  entries.
+
+### Checked
+
+The Windows game under Proton Experimental (whose prefix has the
+driver's `_nvngx.dll` and the first registry entry), RTX 5070 Ti,
+hidden screen with its compositor on the Radeon, no network for any
+game:
+
+- Quality, Performance, and Quality with ray tracing Medium: the
+  whole attract sequence, no frame brought up the plain way; the
+  upscale's own time on the chip 0.39 to 0.42 ms at 1280 x 960, as on
+  Linux.
+- Upscaler off: the pictures are the Linux game's, byte for byte.
+- DLSS's pictures against the Linux game's at the same level: near
+  (mean difference 1.2 to 3.0), not the same; against upscaler off
+  they differ as the Linux game's do (11.0% of the pixels by more than
+  16, the Linux game's 11.0%). The runs under Proton upscale some 34
+  frames fewer (NGX starts more slowly there), which moves the
+  sequence of shifts: section 125 saw the same between two Linux runs.
+- DirectX with DLSS asked for: drawn as without.
+- The first run with DLSS stopped twice for over 2 s, starting NGX and
+  making the upscaler (section 125's first use); later runs did not.
+- The Linux game after the change: Quality's pictures as before, byte
+  for byte.
+- The fetch tool's Windows entry, against a local copy with no
+  network: the file is checked, put beside the game, an older one
+  removed.
+
+Not checked: a Windows PC (the registry entries as NVIDIA's installer
+writes them, the real `_nvngx.dll` beside its driver); the launcher's
+row, question and fetch in the Windows launcher (the code is the Linux
+launcher's but for the registry look); whether the variable that
+switches NGX's updater off is read by the Windows library.
+
+### Still to come
+
+An upscaler for graphics chips that are not NVIDIA's, on the same
+device (the reason the maintainer wanted the pass-through on Windows);
+the Direct3D 12 renderer's.

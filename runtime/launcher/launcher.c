@@ -55,6 +55,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32      /* (the registry: ngx_here) */
+#define WIN32_LEAN_AND_MEAN
+#define mouse_event windows_mouse_event     /* (Windows has a function of that name; so has this file) */
+#include <windows.h>
+#undef mouse_event
+#include <wchar.h>
+#endif
 
 #include "card_editor.h"
 #include "compositor.h"
@@ -1770,10 +1777,26 @@ static char upf_answer[16], upf_offered[80];
 
 static int ngx_here(void)
 {
-#ifdef _WIN32
-    return 0;
-#else
     static int known = -1;
+#ifdef _WIN32
+    /* (the folder the driver's registry entries name, as the game finds it: runtime/host/dlss.c) */
+    static const struct { const wchar_t *key, *value; } at[2] = {
+        { L"SOFTWARE\\NVIDIA Corporation\\Global\\NGXCore", L"FullPath" },
+        { L"SYSTEM\\CurrentControlSet\\Services\\nvlddmkm\\NGXCore", L"NGXPath" } };
+    for (int i = 0; i < 2 && known < 1; i++) {
+        wchar_t dir[512], file[600];
+        DWORD size = sizeof dir - sizeof dir[0];
+        known = 0;
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, at[i].key, at[i].value, RRF_RT_REG_SZ, NULL, dir, &size) != ERROR_SUCCESS || !dir[0])
+            continue;
+        dir[511] = 0;
+        size_t len = wcslen(dir);
+        _snwprintf(file, 600, L"%ls%ls_nvngx.dll", dir, dir[len - 1] == L'\\' || dir[len - 1] == L'/' ? L"" : L"\\");
+        file[599] = 0;
+        known = GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES;
+    }
+    return known > 0;
+#else
     if (known < 0) {
         SDL_SharedObject *o = SDL_LoadObject("libnvidia-ngx.so.1");
         known = o != NULL;
@@ -2074,12 +2097,8 @@ static const char *const tab_names[T_COUNT] = { "Game", "Cards", "Picture", "Sou
 /* the option tabs' rows (the Cards tab lists the card profiles, the
  * controls tabs the actions) */
 #define ST_ROWS 22      /* a tab's rows at most, with the -1 that ends them */
-/* the Upscaler row (docs/design.md section 122): the Linux game's alone so far */
-#ifdef _WIN32
-#define UPSCALER_ROW
-#else
+/* the Upscaler row (docs/design.md sections 122 and 127) */
 #define UPSCALER_ROW OPT_UPSCALER,
-#endif
 static const int tab_rows[T_COUNT][ST_ROWS] = {
     [T_GAME] = { OPT_CREDITS, OPT_CARDS, OPT_NETWORK, OPT_REGION, OPT_LATENCY, -1 },
     [T_CARDS] = { -1 },

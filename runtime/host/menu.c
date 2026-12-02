@@ -21,12 +21,8 @@ enum { A_RESUME = OPT_COUNT, A_TEST, A_RESTART, A_UPDATES, A_KOFI, A_LAUNCHER, A
 #define ROWS_X 70.0f        /* the rows' place on the panel (menu_draw), for the mouse */
 #define ROWS_W 640.0f
 #define ROW_H 39.0f
-/* the Upscaler row (docs/design.md section 122): the Linux game's alone so far */
-#ifdef _WIN32
-#define UPSCALER_ROW
-#else
+/* the Upscaler row (docs/design.md sections 122 and 127) */
 #define UPSCALER_ROW OPT_UPSCALER,
-#endif
 static const int tab_rows[TABS][ROWS] = {
     [TAB_GAME] = { A_RESUME, A_CODE, OPT_CREDITS, OPT_NETWORK, OPT_REGION, OPT_LATENCY, A_TEST, A_RESTART, A_UPDATES,
                    A_KOFI, A_LAUNCHER, A_QUIT, -1 },

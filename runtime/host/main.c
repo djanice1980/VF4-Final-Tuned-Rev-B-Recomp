@@ -95,8 +95,8 @@
  *                     (3: the depth made beside them, as the picture: section 118)
  *   --jitter X,Y|seq  for tests: the GPU renderer draws the 3D scene shifted by X, Y pixels of the
  *                     picture every frame, or by a sequence of places within a pixel (section 118)
- *   --dlss FOLDER     for tests (the Linux game): NVIDIA's upscaler, DLSS Super Resolution, brings the
- *                     picture to the shown size; FOLDER holds NVIDIA's model (libnvidia-ngx-dlss.so.*).
+ *   --dlss FOLDER     for tests: NVIDIA's upscaler, DLSS Super Resolution, brings the picture to the
+ *                     shown size; FOLDER holds NVIDIA's model (libnvidia-ngx-dlss.so.*; nvngx_dlss.dll).
  *                     The renderer switches on the vectors, the sequence of shifts and, unless
  *                     --upscale names another, a draw size of half the shown one (sections 121, 122).
  *                     Without it the setting rules (upscaler = dlss: the folder nvidia-dlss beside

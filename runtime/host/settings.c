@@ -897,7 +897,7 @@ int settings_save(const settings *s, const char *path)
         settings_occlusion_name[s->occlusion]);
     PUT("upscaler = %s         # off | dlss-quality | dlss-balanced | dlss-performance: the GPU renderer's 3D\n"
         "                       # scene is drawn smaller (two thirds of the size each way, 0.58 of it, half) and\n"
-        "                       # brought up by NVIDIA's DLSS Super Resolution (the Linux game, an NVIDIA RTX graphics\n"
+        "                       # brought up by NVIDIA's DLSS Super Resolution (graphics = vulkan, an NVIDIA RTX graphics\n"
         "                       # chip, and a file of NVIDIA's that the launcher fetches when you ask it to;\n"
         "                       # where it cannot run, the picture is drawn as with off)\n",
         settings_upscaler_name[s->upscaler]);

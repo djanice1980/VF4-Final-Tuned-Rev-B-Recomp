@@ -48,6 +48,7 @@ $builtin = @(
     "vulkan-rt|300|$shots|graphics = vulkan+raytracing = vulkan+rayquality = medium",
     "directx-rt|300|$shots|graphics = directx+raytracing = directx+rayquality = medium",
     "vulkan-wide|240|$shots|graphics = vulkan+picture = 16:9",
+    "vulkan-dlss|240|$shots|graphics = vulkan+upscaler = dlss-quality",
     "software|240|$shots|renderer = software"
 )
 $frames = 4400

@@ -61,6 +61,15 @@ FILES = {
          "version": NVIDIA_DLSS_VER,
          "repo": "github.com/NVIDIA/DLSS",
          "license": "github.com/NVIDIA/DLSS/blob/v%s/LICENSE.txt" % NVIDIA_DLSS_VER}),
+    # the same model for the Windows game (docs/design.md section 127)
+    "nvidia-dlss-windows": (
+        "https://raw.githubusercontent.com/NVIDIA/DLSS/%s/lib/Windows_x86_64/rel/nvngx_dlss.dll" % _NVIDIA_DLSS_COMMIT,
+        "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e", 58956912,
+        "nvngx_dlss.dll",
+        {"owner": "NVIDIA Corporation",
+         "version": NVIDIA_DLSS_VER,
+         "repo": "github.com/NVIDIA/DLSS",
+         "license": "github.com/NVIDIA/DLSS/blob/v%s/LICENSE.txt" % NVIDIA_DLSS_VER}),
 }
 
 

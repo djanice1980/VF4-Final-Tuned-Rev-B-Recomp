@@ -2457,7 +2457,8 @@ static void dl_settle(const view_gpu_frame *f)
         char why[240];
         dl_tried = 1;
         if (!share_ok)
-            SDL_snprintf(why, sizeof why, "the renderer's device is not shared: the pass-through is not in place");
+            SDL_snprintf(why, sizeof why, shader_dxil ? "the renderer draws through DirectX 12: the upscaler is the Vulkan renderer's"
+                                                      : "the renderer's device is not shared: the pass-through is not in place");
         dl_on = share_ok && dlss_start(&share, dl_models, dl_data, why, sizeof why);
         if (dl_on)
             SDL_Log("gpu_render: NVIDIA's upscaler (DLSS Super Resolution) started on the renderer's device; its model from %s", dl_models);

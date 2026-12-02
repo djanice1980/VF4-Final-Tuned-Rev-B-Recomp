@@ -1,54 +1,15 @@
 /* NVIDIA's upscaler on the renderer's own device: dlss.h, docs/design.md section 121. */
 #include "dlss.h"
 
-#ifdef _WIN32
-
-int dlss_start(const vkshare_dev *dev, const char *models, const char *data, char *why, size_t n)
-{
-    (void)dev;
-    (void)models;
-    (void)data;
-    SDL_snprintf(why, n, "not in the Windows game");
-    return 0;
-}
-int dlss_ready(void)
-{
-    return 0;
-}
-int dlss_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw, Uint32 rh, Uint32 ow, Uint32 oh,
-               int level, float jx, float jy, float mv_x, float mv_y, int reset, char *why, size_t n)
-{
-    (void)color; (void)depth; (void)motion; (void)out; (void)rw; (void)rh; (void)ow; (void)oh;
-    (void)level; (void)jx; (void)jy; (void)mv_x; (void)mv_y; (void)reset;
-    SDL_snprintf(why, n, "not in the Windows game");
-    return 0;
-}
-void dlss_forget(void)
-{
-}
-void dlss_stop(void)
-{
-}
-void dlss_counts(unsigned *frames, unsigned *made)
-{
-    *frames = *made = 0;
-}
-
-void dlss_chip_ms(double *mean, double *most, unsigned *frames)
-{
-    *mean = *most = 0;
-    *frames = 0;
-}
-
-#else
-
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
 
-#include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 /* ---- NGX's interface, in our own words. Nothing here is copied from NVIDIA's SDK: the names, the orders
  * and the numbers are the interface's published facts, and the functions are found by name in the driver's
@@ -65,30 +26,61 @@ typedef unsigned ngx_result;            /* 1: success; 0xBAD0xxxx: a failure */
  * sizes are ours */
 
 /* The parameters are a C++ object with virtual functions and no destructor: its first word points at a
- * table of functions, each taking the object first. The slots used (found by trying, noted in the
- * prototype's notes): 1 Set(float), 3 Set(unsigned), 4 Set(int), 7 Set(void *), 12 Get(int *) */
+ * table of functions, each taking the object first: eight Set, by the value's type (64-bit unsigned,
+ * float, double, unsigned, int, two of DirectX's, void *), the eight Get to match, and a Reset.
+ * Where each sits in the table is the compiler's doing that built NGX. The Linux library's (found by
+ * trying, in the prototype's notes): the order written. The Windows library's (section 127): each group
+ * of eight the other way round, as Microsoft's compiler lays out functions of one name. params_fit()
+ * tries the ones used before anything depends on them */
+#ifdef _WIN32
+enum { SET_F = 6, SET_U = 4, SET_I = 3, SET_P = 0, GET_F = 14, GET_U = 12, GET_I = 11, GET_P = 8 };
+#else
+enum { SET_F = 1, SET_U = 3, SET_I = 4, SET_P = 7, GET_F = 9, GET_U = 11, GET_I = 12, GET_P = 15 };
+#endif
 typedef struct ngx_param {
     void **vtbl;
 } ngx_param;
 static void set_f(ngx_param *p, const char *name, float v)
 {
-    ((void (*)(ngx_param *, const char *, float))p->vtbl[1])(p, name, v);
+    ((void (*)(ngx_param *, const char *, float))p->vtbl[SET_F])(p, name, v);
 }
 static void set_u(ngx_param *p, const char *name, unsigned v)
 {
-    ((void (*)(ngx_param *, const char *, unsigned))p->vtbl[3])(p, name, v);
+    ((void (*)(ngx_param *, const char *, unsigned))p->vtbl[SET_U])(p, name, v);
 }
 static void set_i(ngx_param *p, const char *name, int v)
 {
-    ((void (*)(ngx_param *, const char *, int))p->vtbl[4])(p, name, v);
+    ((void (*)(ngx_param *, const char *, int))p->vtbl[SET_I])(p, name, v);
 }
 static void set_p(ngx_param *p, const char *name, void *v)
 {
-    ((void (*)(ngx_param *, const char *, void *))p->vtbl[7])(p, name, v);
+    ((void (*)(ngx_param *, const char *, void *))p->vtbl[SET_P])(p, name, v);
 }
 static ngx_result get_i(ngx_param *p, const char *name, int *v)
 {
-    return ((ngx_result (*)(ngx_param *, const char *, int *))p->vtbl[12])(p, name, v);
+    return ((ngx_result (*)(ngx_param *, const char *, int *))p->vtbl[GET_I])(p, name, v);
+}
+
+/* 1 when a value of each kind set under a name of our own comes back by the Get of its kind: the table
+ * is laid out as written above. (Each Get writes at most eight bytes: v has them) */
+static int params_fit(ngx_param *p)
+{
+    static int mark;
+    union { float f; unsigned u; int i; void *p; unsigned long long all; } v;
+    int ok = 1;
+    set_f(p, "vf4ft.check.f", 1.25f);
+    set_u(p, "vf4ft.check.u", 0x80000001u);
+    set_i(p, "vf4ft.check.i", -77);
+    set_p(p, "vf4ft.check.p", &mark);
+    v.all = 0;
+    ok &= NGX_OK(((ngx_result (*)(ngx_param *, const char *, float *))p->vtbl[GET_F])(p, "vf4ft.check.f", &v.f)) && v.f == 1.25f;
+    v.all = 0;
+    ok &= NGX_OK(((ngx_result (*)(ngx_param *, const char *, unsigned *))p->vtbl[GET_U])(p, "vf4ft.check.u", &v.u)) && v.u == 0x80000001u;
+    v.all = 0;
+    ok &= NGX_OK(get_i(p, "vf4ft.check.i", &v.i)) && v.i == -77;
+    v.all = 0;
+    ok &= NGX_OK(((ngx_result (*)(ngx_param *, const char *, void **))p->vtbl[GET_P])(p, "vf4ft.check.p", &v.p)) && v.p == (void *)&mark;
+    return ok;
 }
 
 typedef void (*ngx_log_fn)(const char *message, int level, int feature);
@@ -115,7 +107,7 @@ typedef struct ngx_resource {
 } ngx_resource;
 
 /* ---- state (the thread that draws) ---- */
-static void *lib;
+static SDL_SharedObject *lib;
 static ngx_result (*ngx_evaluate)(VkCommandBuffer, const void *, const ngx_param *, void *);
 static ngx_result (*ngx_create)(VkDevice, VkCommandBuffer, int, ngx_param *, void **);
 static ngx_result (*ngx_release)(void *);
@@ -211,6 +203,43 @@ int dlss_ready(void)
     return ready;
 }
 
+/* The driver's NGX library. Linux: by its name, as the system finds libraries. Windows: _nvngx.dll in the
+ * folder the driver's own registry entries name (two places; the first is the one NVIDIA's installer and
+ * Proton both write). 1 with the name or path to load */
+#ifdef _WIN32
+#define CORE_NAME "_nvngx.dll"
+#define MODEL_NAME "nvngx_dlss.dll"
+static int core_path(char *out, size_t n)
+{
+    static const struct { const wchar_t *key, *value; } at[2] = {
+        { L"SOFTWARE\\NVIDIA Corporation\\Global\\NGXCore", L"FullPath" },
+        { L"SYSTEM\\CurrentControlSet\\Services\\nvlddmkm\\NGXCore", L"NGXPath" } };
+    for (int i = 0; i < 2; i++) {
+        wchar_t dir[512], file[600];
+        DWORD size = sizeof dir - sizeof dir[0];
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, at[i].key, at[i].value, RRF_RT_REG_SZ, NULL, dir, &size) != ERROR_SUCCESS || !dir[0])
+            continue;
+        dir[511] = 0;
+        size_t len = wcslen(dir);
+        _snwprintf(file, 600, L"%ls%ls_nvngx.dll", dir, dir[len - 1] == L'\\' || dir[len - 1] == L'/' ? L"" : L"\\");
+        file[599] = 0;
+        if (GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES)
+            continue;
+        if (WideCharToMultiByte(CP_UTF8, 0, file, -1, out, (int)n, NULL, NULL) > 0)
+            return 1;
+    }
+    return 0;
+}
+#else
+#define CORE_NAME "libnvidia-ngx.so.1"
+#define MODEL_NAME "libnvidia-ngx-dlss.so.*"
+static int core_path(char *out, size_t n)
+{
+    SDL_strlcpy(out, CORE_NAME, n);
+    return 1;
+}
+#endif
+
 void dlss_counts(unsigned *frames, unsigned *made)
 {
     *frames = stat_frames;
@@ -238,22 +267,25 @@ int dlss_start(const vkshare_dev *on, const char *models, const char *data, char
      * that is switched off here, by the variable NGX itself reads: with it NGX says "OTA disabled by
      * environment" and uses the model it is given. Set for this process alone, and not over a value the
      * player set */
-    setenv("__NGX_DISABLE_UPDATER", "1", 0);
-    lib = dlopen("libnvidia-ngx.so.1", RTLD_NOW | RTLD_LOCAL);
+    SDL_setenv_unsafe("__NGX_DISABLE_UPDATER", "1", 0);
+    char core[1100];
+    if (!core_path(core, sizeof core))
+        return SDL_snprintf(why, n, "the graphics driver brings no " CORE_NAME " (no NVIDIA driver with NGX is installed)"), 0;
+    lib = SDL_LoadObject(core);
     if (!lib)
-        return SDL_snprintf(why, n, "the graphics driver brings no libnvidia-ngx.so.1"), 0;
+        return SDL_snprintf(why, n, "the graphics driver's " CORE_NAME " did not load"), 0;
     ngx_result (*init)(unsigned long long, const wchar_t *, VkInstance, VkPhysicalDevice, VkDevice, PFN_vkGetInstanceProcAddr,
                        PFN_vkGetDeviceProcAddr, unsigned, const ngx_common_info *) =
         (ngx_result (*)(unsigned long long, const wchar_t *, VkInstance, VkPhysicalDevice, VkDevice, PFN_vkGetInstanceProcAddr,
-                        PFN_vkGetDeviceProcAddr, unsigned, const ngx_common_info *))dlsym(lib, "NVSDK_NGX_VULKAN_Init_Ext2");
-    ngx_result (*capability)(ngx_param **) = (ngx_result (*)(ngx_param **))dlsym(lib, "NVSDK_NGX_VULKAN_GetCapabilityParameters");
-    ngx_result (*allocate)(ngx_param **) = (ngx_result (*)(ngx_param **))dlsym(lib, "NVSDK_NGX_VULKAN_AllocateParameters");
-    ngx_create = (ngx_result (*)(VkDevice, VkCommandBuffer, int, ngx_param *, void **))dlsym(lib, "NVSDK_NGX_VULKAN_CreateFeature1");
-    ngx_evaluate = (ngx_result (*)(VkCommandBuffer, const void *, const ngx_param *, void *))dlsym(lib, "NVSDK_NGX_VULKAN_EvaluateFeature");
-    ngx_release = (ngx_result (*)(void *))dlsym(lib, "NVSDK_NGX_VULKAN_ReleaseFeature");
-    ngx_stop = (ngx_result (*)(void))dlsym(lib, "NVSDK_NGX_VULKAN_Shutdown");
+                        PFN_vkGetDeviceProcAddr, unsigned, const ngx_common_info *))SDL_LoadFunction(lib, "NVSDK_NGX_VULKAN_Init_Ext2");
+    ngx_result (*capability)(ngx_param **) = (ngx_result (*)(ngx_param **))SDL_LoadFunction(lib, "NVSDK_NGX_VULKAN_GetCapabilityParameters");
+    ngx_result (*allocate)(ngx_param **) = (ngx_result (*)(ngx_param **))SDL_LoadFunction(lib, "NVSDK_NGX_VULKAN_AllocateParameters");
+    ngx_create = (ngx_result (*)(VkDevice, VkCommandBuffer, int, ngx_param *, void **))SDL_LoadFunction(lib, "NVSDK_NGX_VULKAN_CreateFeature1");
+    ngx_evaluate = (ngx_result (*)(VkCommandBuffer, const void *, const ngx_param *, void *))SDL_LoadFunction(lib, "NVSDK_NGX_VULKAN_EvaluateFeature");
+    ngx_release = (ngx_result (*)(void *))SDL_LoadFunction(lib, "NVSDK_NGX_VULKAN_ReleaseFeature");
+    ngx_stop = (ngx_result (*)(void))SDL_LoadFunction(lib, "NVSDK_NGX_VULKAN_Shutdown");
     if (!init || !capability || !allocate || !ngx_create || !ngx_evaluate || !ngx_release || !ngx_stop)
-        return SDL_snprintf(why, n, "libnvidia-ngx.so.1 lacks a function this was written for"), 0;
+        return SDL_snprintf(why, n, CORE_NAME " lacks a function this was written for"), 0;
 
     dev = (VkDevice)on->device;
     queue = (VkQueue)on->queue;
@@ -291,10 +323,14 @@ int dlss_start(const vkshare_dev *on, const char *models, const char *data, char
     if (NGX_OK(r) && cap)
         get_i(cap, "SuperSampling.Available", &avail);
     if (!avail)
-        return SDL_snprintf(why, n, "NGX has no Super Resolution: no model of NVIDIA's (libnvidia-ngx-dlss.so.*) in %s", models), 0;
+        return SDL_snprintf(why, n, "NGX has no Super Resolution: no model of NVIDIA's (" MODEL_NAME ") in %s", models), 0;
     r = allocate(&par);
     if (!NGX_OK(r) || !par)
         return SDL_snprintf(why, n, "NGX gave no parameters (its answer 0x%x)", r), 0;
+    if (!params_fit(par)) {
+        par = NULL;
+        return SDL_snprintf(why, n, "NGX's parameters are not laid out as this was written for"), 0;
+    }
 
     VkCommandPoolCreateInfo pci = { .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
                                     .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = on->family };
@@ -538,5 +574,3 @@ int dlss_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw,
     stat_frames++;
     return 1;
 }
-
-#endif

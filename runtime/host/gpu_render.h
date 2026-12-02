@@ -87,7 +87,7 @@ void gpu_render_upscale_stats(unsigned *frames, Uint64 *over, Uint64 *under);
 /* the draw size in use as a share of the shown one: gpu_render_upscale's, or the one section 122's upscaler set */
 float gpu_render_upscale_ratio(void);
 /* Section 121, on the window's thread, before the first frame: NVIDIA's upscaler (DLSS Super Resolution;
- * dlss.h) in the plain one's place, where it can be had: the Linux game, the renderer's device shared
+ * dlss.h) in the plain one's place, where it can be had: the renderer's Vulkan device shared
  * through the pass-through and made with what the upscaler asks, NVIDIA's NGX library from the graphics
  * driver, and NVIDIA's model in the folder models (data: a folder NGX may write its own files into). It
  * works on what sections 117 to 120 make, so those are to be on: the vectors (gpu_render_motion(1)), the
