@@ -30,7 +30,7 @@ static const int tab_rows[TABS][ROWS] = {
     [TAB_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_PICTURE, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_FILTER,
                       OPT_RENDERER, OPT_GPU, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
                       OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
-    [TAB_SOUND] = { OPT_VOLUME, OPT_SOUND, -1 },
+    [TAB_SOUND] = { OPT_VOLUME, OPT_MUSICVOLUME, OPT_SOUND, -1 },
 };
 static int shown_rows[TABS][ROWS], nshown[TABS];   /* tab_rows without Updates and the launcher outside a release folder */
 
@@ -185,7 +185,7 @@ static int change(int d)
         gu_press();
     if (id >= OPT_COUNT)
         return MENU_STAY;
-    if (id == OPT_VOLUME && !run.sound)
+    if ((id == OPT_VOLUME || id == OPT_MUSICVOLUME) && !run.sound)
         return MENU_STAY;
     if ((id == OPT_SCALE || id == OPT_GPU || id == OPT_OCCLUSION || id == OPT_RAYTRACING || id == OPT_RAYQUALITY ||
          id == OPT_UPSCALER || id == OPT_LIGHTING) &&
@@ -196,7 +196,7 @@ static int change(int d)
     if (id == OPT_SCREENMODE && s->fullscreen != FULLSCREEN_EXCLUSIVE)
         return MENU_STAY;           /* Exclusive's alone (section 86) */
     option_change(s, id, d);
-    return id == OPT_PICTURE || id == OPT_FILTER || id == OPT_FULLSCREEN || id == OPT_WINDOW || id == OPT_VOLUME ||
+    return id == OPT_PICTURE || id == OPT_FILTER || id == OPT_FULLSCREEN || id == OPT_WINDOW || id == OPT_VOLUME || id == OPT_MUSICVOLUME ||
                    id == OPT_SCREENMODE || id == OPT_STATS ||
                    id == OPT_DISPLAY || id == OPT_RENDERER || id == OPT_GPU || id == OPT_SCALE || id == OPT_PACING ||
                    id == OPT_LIMITER || id == OPT_VRR ||
@@ -861,10 +861,10 @@ static void about_of(int id, const char **title, const char **text, const char *
         *text = option_about(id);
         if (id == OPT_CREDITS || id == OPT_NETWORK || id == OPT_REGION)
             *note = "Applies when the game restarts (Restart the game).";
-        else if (id == OPT_VOLUME && run.no_device)
+        else if ((id == OPT_VOLUME || id == OPT_MUSICVOLUME) && run.no_device)
             *note = "No sound: no audio device could be opened when the game started. Check the PC's sound "
                     "output, then quit and start the game again.";
-        else if (id == OPT_VOLUME && !run.sound)
+        else if ((id == OPT_VOLUME || id == OPT_MUSICVOLUME) && !run.sound)
             *note = "Sound is off: turn it on below, for the next start.";
         else if ((id == OPT_SCALE || id == OPT_GPU || id == OPT_OCCLUSION || id == OPT_RAYTRACING || id == OPT_RAYQUALITY ||
                   id == OPT_UPSCALER || id == OPT_LIGHTING) &&
@@ -1151,7 +1151,7 @@ void menu_draw(SDL_Renderer *r, int pw, int ph, SDL_Texture *backdrop)
                     w->later = later(id);
                 if (id == OPT_GPU)      /* off while Windows chooses the chip: the run draws through DirectX 12 */
                     w->off = s->renderer != RENDERER_GPU || (run.d3d12_now && *run.d3d12_now);
-                if (id == OPT_VOLUME && !run.sound)
+                if ((id == OPT_VOLUME || id == OPT_MUSICVOLUME) && !run.sound)
                     w->off = 1;
                 continue;
             }

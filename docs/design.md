@@ -13181,4 +13181,11 @@ by the rule above, but no fade came up in a run. Real music files of
 several minutes; a file with tags or cover art in it. Windows itself.
 A stage whose tune the game swaps (one stage's second tune, the old
 games' tunes a card can bring): the file named for the stage plays for
-both. No row in the menus: the folder is the switch.
+both. No row turns it on or off: the folder is the switch.
+
+**Custom music volume, a row** (2026-12-03). `OPT_MUSICVOLUME`, a slider in
+tens as Volume's, under Volume on the Sound tab of the launcher's
+Settings and of the game's menu; `musicvolume` is its setting. In the
+game a change applies at once (`music_volume`), and the row is off
+where Volume's is (sound off, or no audio device). It is there with
+or without a music folder: its text says what it is for.

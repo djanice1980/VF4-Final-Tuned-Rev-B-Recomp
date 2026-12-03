@@ -704,7 +704,8 @@ The launcher's own window is never Exclusive, and Fullscreen can always
 be set back there
 ([design.md s86](docs/design.md#86-fullscreens-two-kinds-borderless-window-and-exclusive-2026-11-26)).
 Picture, window size,
-scaling, fullscreen, screen mode, display, renderer, GPU, internal resolution and volume
+scaling, fullscreen, screen mode, display, renderer, GPU, internal resolution, volume and
+music volume
 change at once (the launcher's window follows Renderer and GPU too). In
 the Windows game, Renderer has a third value, GPU (DirectX 12): the same
 renderer and the same picture through Windows' DirectX 12 in place of
@@ -811,8 +812,10 @@ game's would play, and fading where the game's fades. A tune without a file
 is the game's own. Voices and effects are never touched. Which number a
 stage has is said in `vf4ft.log` when its tune starts: a line like
 `music: stage23: the game's own (no stage23.wav, .ogg or .mp3 ...)`, written
-once the folder is there. How loud your files play is `musicvolume` in
-`settings.txt` (0 to 100, 40 at first; the game's Volume applies on top). In
+once the folder is there. How loud your files play is Custom music volume, on the
+Sound tab of the launcher's Settings and of the game's menu, where a change
+applies at once (`musicvolume` in `settings.txt`: 0 to 100, 40 at first; the
+game's Volume applies on top). In
 a two-PC game each PC plays its own.
 
 **The player's folder,** `user/` beside the program (or `--user DIR`):

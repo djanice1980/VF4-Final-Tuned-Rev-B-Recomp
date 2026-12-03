@@ -94,6 +94,11 @@ const option_info options[OPT_COUNT] = {
                     "The sound processor and its effects. Off saves processor time, and the game is "
                     "silent.", 1 },
     [OPT_VOLUME] = { "Volume", "The game's volume.", 0 },
+    /* the player's own music files (section 134) */
+    [OPT_MUSICVOLUME] = { "Custom music volume",
+                         "How loud your own music files play: the ones in the user folder's music folder, "
+                         "named stage1 to stage24, playerselect, nameentry, ending or attract (.wav, .ogg "
+                         "or .mp3). The game's own tunes are not changed by it. Volume applies on top.", 0 },
     [OPT_NETWORK] = { "Network",
                       "The game's own network setting (its test menu's Game Assignments). Off, it skips "
                       "its network check as it starts. There is no network service yet: On only waits at "
@@ -523,6 +528,11 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
         row->level = s->volume;
         row->off = !s->sound;
         break;
+    case OPT_MUSICVOLUME:
+        row->kind = UI_ROW_SLIDER;
+        row->level = s->music_volume;
+        row->off = !s->sound;
+        break;
     case OPT_PROFILE: SDL_strlcpy(buf, settings_profile_text[profile_of(s)], n); break;
     }
 }
@@ -679,6 +689,11 @@ void option_change(settings *s, int o, int d)
         s->volume += 10 * d;
         if (s->volume < 0) s->volume = 0;
         if (s->volume > 100) s->volume = 100;
+        break;
+    case OPT_MUSICVOLUME:
+        s->music_volume += 10 * d;
+        if (s->music_volume < 0) s->music_volume = 0;
+        if (s->music_volume > 100) s->music_volume = 100;
         break;
     case OPT_PROFILE: profile_change(s, d); return;
     }

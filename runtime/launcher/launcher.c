@@ -2127,7 +2127,7 @@ static const int tab_rows[T_COUNT][ST_ROWS] = {
     [T_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_PICTURE, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_FILTER,
                     OPT_RENDERER, OPT_GPU, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
                     OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
-    [T_SOUND] = { OPT_SOUND, OPT_VOLUME, -1 },
+    [T_SOUND] = { OPT_SOUND, OPT_VOLUME, OPT_MUSICVOLUME, -1 },
     [T_PAD] = { -1 }, [T_KEYS] = { -1 },
 };
 static settings st;
@@ -4918,7 +4918,7 @@ int main(int argc, char **argv)
             {"files", P_FILES, 0}, {"build", P_BUILD, 0}, {"work", P_WORK, 0}, {"fail", P_FAIL, 0},
             {"play", P_PLAY, 0}, {"settings", P_SETTINGS, T_GAME}, {"picture", P_SETTINGS, T_PICTURE},
             {"pad", P_SETTINGS, T_PAD}, {"keys", P_SETTINGS, T_KEYS},
-            {"cards", P_SETTINGS, T_CARDS},
+            {"cards", P_SETTINGS, T_CARDS}, {"sound", P_SETTINGS, T_SOUND},
         };
         shot_mode = 1;
         for (size_t i = 0; i < SDL_arraysize(pages); i++)
