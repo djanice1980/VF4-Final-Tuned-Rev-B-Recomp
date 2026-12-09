@@ -50,8 +50,11 @@ void card_view_of(const Uint8 *card, card_view *v);
 extern const char *const card_chara_names[CARD_CHARAS];
 
 /* the rank as text: 10th kyu (0) to 1st kyu, 1st dan (10) to 10th dan (19),
- * above that the titles VF.NET gave ("title rank N") */
+ * then the titles a cabinet gave over its network: 20 to 31 by the names the
+ * game shows for them (read from its own screen and written in Latin letters),
+ * above that "title rank N" */
 #define CARD_TOP_RANK 19        /* the highest a card reaches without VF.NET */
+#define CARD_TOP_TITLE 30       /* the highest title the game gives (31 it shows and never gives) */
 const char *card_rank_text(int level, char *buf, size_t n);
 
 /* the ring name (20 bytes, EUC-JP, NULs after it) as text: its ASCII as it
@@ -82,6 +85,7 @@ typedef struct card_fields {
     int color[2][4];            /* per costume, its four parts */
     int hair[2], eye[2];
     int equip[2][4];            /* per costume, its four item slots */
+    int move[2];                /* move A and move B: 0 its first version, 1 its second (skill_sel) */
 } card_fields;
 
 void card_fields_get(const Uint8 *card, card_fields *f);

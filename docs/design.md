@@ -13465,3 +13465,48 @@ see".
 
 **Not done.** A picture of the item by itself, and the view aimed at
 the slot's part of the body.
+
+## 139. The editor's Move A and Move B rows, and the titles above 10th dan (2026-12-09)
+
+Issue 8 asked for both. What the game does with them was measured on
+2026-12-08 with test cards (`work/sync-kit/s153rank.sh`, `mkcard.c`).
+
+**Moves.** The card's header has two bits, one for each of two moves
+(`skill_sel`: record byte 18, bits 5 and 6; the header's copy at byte
+102 follows in `card_seal`). Only VF.NET's replies ever set them on a
+cabinet. The game reads them without a network: from round 1 on it
+shows "A1 B1" or "A2 B2" badges by the player's card mark and the
+character's move script takes the second version. `card_fields` has
+`move[2]`, and the Card tab two rows, Move A and Move B, each Version 1
+or Version 2. What each version is, per character, is in the game's
+move scripts and is not told in the editor.
+
+**Ranks.** The Rank row went from 10th kyu to 10th dan (levels 0 to
+19). It now goes on through levels 20 to 30, the eleven titles the game
+gives, by the names its own card screen shows for them, read from that
+screen and written here in Latin letters: Tsuwamono, Mosa, Ouja,
+Meisho, Chisho, Tosho, Kensei, Busei, Teisei, Shohaoh, Haoh. Level 31
+(Daihaoh) the game shows and never gives: a card that has it keeps it,
+the row does not offer it. Levels above 31 are further titles stored in
+pairs (an odd one is put back to 10th kyu after a versus match, by the
+game's code; not tested), so the row does not offer them either and
+shows such a card's as "title rank N", left only by going down.
+
+A title set here is shown by the game and stays as it is: promotion
+above 9th dan needs the cabinet's network, and no match moves a title
+without it. The row's text says so.
+
+**Checked.** On a hidden screen, the launcher's editor with a 10th dan
+Akira card: Rank three steps right to Ouja, both moves to Version 2,
+saved through the leave question. The saved card differs from the one
+before in the rank byte, byte 18 (0x03 to 0x63), the header's CRC and
+the header's copy, and nothing else. The game with that card shows the
+title on the select screen and in the match, and the A2 and B2 badges a
+few seconds into round 1. The game menu's way of keeping an edit
+(`card_edit_add`, `card_edit_apply`) carries both fields
+(`work/sync-kit/edit_moves_test.c`).
+
+**Not checked.** The two rows in the game's own menu on a screen;
+Windows itself; a match's effect on a title card's record; what each
+character's second version of a move is. Dural and one other character
+have no such moves and the rows are still shown for them.

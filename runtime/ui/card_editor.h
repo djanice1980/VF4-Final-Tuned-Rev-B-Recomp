@@ -18,7 +18,7 @@
 extern const char *const ced_tab_names[CED_TABS];      /* "Card", "Costume 1", "Costume 2" */
 
 /* the rows: the Card tab's, then each Costume tab's */
-enum { CED_NAME, CED_CHARA, CED_RANK, CED_PLAYS, CED_ITEMS, CED_CARD_ROWS };
+enum { CED_NAME, CED_CHARA, CED_RANK, CED_MOVE_A, CED_MOVE_B, CED_PLAYS, CED_ITEMS, CED_CARD_ROWS };
 enum { CED_COLOR = 0, CED_HAIR = 4, CED_EYES = 5, CED_SLOT = 6, CED_COSTUME_ROWS = 10 };
 
 typedef struct card_editor {

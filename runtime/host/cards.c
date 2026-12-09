@@ -112,10 +112,15 @@ static const char *ordinal(int k)
 
 const char *card_rank_text(int level, char *buf, size_t n)
 {
+    /* levels 20 to 31, as the game's card screen names them */
+    static const char *const titles[] = { "Tsuwamono", "Mosa", "Ouja", "Meisho", "Chisho", "Tosho", "Kensei",
+                                          "Busei", "Teisei", "Shohaoh", "Haoh", "Daihaoh" };
     if (level < 10)
         SDL_snprintf(buf, n, "%d%s kyu", 10 - level, ordinal(10 - level));
     else if (level <= CARD_TOP_RANK)
         SDL_snprintf(buf, n, "%d%s dan", level - 9, ordinal(level - 9));
+    else if (level <= CARD_TOP_TITLE + 1)
+        SDL_strlcpy(buf, titles[level - CARD_TOP_RANK - 1], n);
     else
         SDL_snprintf(buf, n, "title rank %d", level - CARD_TOP_RANK);
     return buf;
@@ -209,6 +214,9 @@ void card_fields_get(const Uint8 *card, card_fields *f)
         for (int i = 0; i < 4; i++)
             f->equip[c][i] = r[34 + 4 * c + i];
     }
+    /* skill_sel: the header's bits 5 and 6 of byte 18, a bit for each of the two moves */
+    f->move[0] = r[18] >> 5 & 1;
+    f->move[1] = r[18] >> 6 & 1;
 }
 
 void card_fields_put(Uint8 *card, const card_fields *f)
@@ -248,6 +256,7 @@ void card_fields_put(Uint8 *card, const card_fields *f)
             bit_put(r, 77 * 8 + c, 0);
         }
     }
+    r[18] = (Uint8)((r[18] & ~0x60) | (f->move[0] & 1) << 5 | (f->move[1] & 1) << 6);
     card_seal(card);
 }
 
@@ -262,6 +271,7 @@ static const field_at fields[] = {
     FIELD(hair[0]), FIELD(hair[1]), FIELD(eye[0]), FIELD(eye[1]),
     FIELD(equip[0][0]), FIELD(equip[0][1]), FIELD(equip[0][2]), FIELD(equip[0][3]),
     FIELD(equip[1][0]), FIELD(equip[1][1]), FIELD(equip[1][2]), FIELD(equip[1][3]),
+    FIELD(move[0]), FIELD(move[1]),
 };
 #undef FIELD
 

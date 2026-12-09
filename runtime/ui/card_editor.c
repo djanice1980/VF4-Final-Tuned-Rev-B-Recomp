@@ -123,11 +123,15 @@ void ced_change(card_editor *e, int d)
             while (f->chara == CARD_NOT_A_PLAYER);
             break;
         case CED_RANK:
-            /* a title rank (VF.NET's) is left only by going down */
-            if (f->level > CARD_TOP_RANK)
-                f->level = d < 0 ? CARD_TOP_RANK : f->level;
+            /* a rank above the titles the game gives is left only by going down */
+            if (f->level > CARD_TOP_TITLE)
+                f->level = d < 0 ? CARD_TOP_TITLE : f->level;
             else
-                f->level = (f->level + d + CARD_TOP_RANK + 1) % (CARD_TOP_RANK + 1);
+                f->level = (f->level + d + CARD_TOP_TITLE + 1) % (CARD_TOP_TITLE + 1);
+            break;
+        case CED_MOVE_A:
+        case CED_MOVE_B:
+            f->move[e->row - CED_MOVE_A] ^= 1;
             break;
         case CED_PLAYS: {
             int n = (int)SDL_arraysize(plays), v = f->plays_left, to = -1;
@@ -209,9 +213,24 @@ void ced_row(const card_editor *e, int i, ui_row *r, char *v, size_t n, const ch
         case CED_RANK:
             r->label = "Rank";
             card_rank_text(f->level, v, n);
-            *about = "From 10th kyu to 10th dan, the ranks a card reaches without VF.NET. A new rank starts with "
-                     "no progress toward the next.";
+            if (f->level > CARD_TOP_RANK)
+                *about = "A title above 10th dan, given only over a cabinet's network. Without it the game shows the "
+                         "title but never changes it. 10th dan and lower move with your matches.";
+            else
+                *about = "From 10th kyu to 10th dan, then the titles a cabinet gave only over its network "
+                         "(Tsuwamono to Haoh). A new rank starts with no progress toward the next.";
             break;
+        case CED_MOVE_A:
+        case CED_MOVE_B: {
+            int b = i - CED_MOVE_A;
+            r->label = b ? "Move B" : "Move A";
+            SDL_snprintf(v, n, "Version %d", f->move[b] + 1);
+            *about = b ? "Most characters have two moves with a second version, A and B, once chosen on VF.NET. "
+                         "This is move B: in a match the game shows B1 or B2 by the card's mark."
+                       : "Most characters have two moves with a second version, A and B, once chosen on VF.NET. "
+                         "This is move A: in a match the game shows A1 or A2 by the card's mark.";
+            break;
+        }
         case CED_PLAYS:
             r->label = "Games left";
             SDL_snprintf(v, n, f->plays_left ? "%d" : "None (used up)", f->plays_left);

@@ -764,8 +764,9 @@ no card), Edit opens the card editor, New makes a ready card (Akira,
 10th kyu, the ring name PLAYER, every item, 500 games) and opens it in
 the editor, and Copy, Rename and Delete do what they say (Delete asks
 first and moves the file to `cards/Deleted`). The **card editor** has a
-Card tab (ring name, character, rank from 10th kyu to 10th dan, games
-left, items owned) and a tab for each of the character's two costumes
+Card tab (ring name, character, rank from 10th kyu to 10th dan and the
+eleven titles above it, the second version of the character's moves A
+and B, games left, items owned) and a tab for each of the character's two costumes
 (four color parts with 19 colors each, hair and eye color, and the four
 items: head, face, upper body and lower body; with the fighter shown, each has its own list of
 the character's items, numbered from 1, and one the game leaves off with another's item is blank and
@@ -796,8 +797,10 @@ says "Loading the dressing room" for the few seconds the game takes to
 start, and the rows work meanwhile (where a Linux launcher plays the
 Windows game through Steam, the editor has its rows without the fighter). A two-PC game
 shows the rows without the fighter. On a cabinet the ring name was set
-on VF.NET and ranks above 10th dan came from it; here the editor sets the
-name, and a card goes as far as 10th dan.
+on VF.NET, and the titles above 10th dan and the choice of moves A and B
+came from it; here the editor sets them. A title set this way is shown
+by the game and never changes: without its network the game does not
+move a card's rank into the titles.
 
 **Test mode,** the operator's: Test (F2) opens the game's test menu (its
 own test program, `test.bin`, as the cabinet's BIOS starts it). Service
