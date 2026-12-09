@@ -154,6 +154,12 @@ int menu_capture(const SDL_Event *e);
 int menu_typing(void);
 void menu_text(const char *utf8);
 
+/* The launcher's Edit (main.c, --edit-card): with the menu open, the card editor on the card profile
+ * name, whichever cards the units hold; 0 when that card cannot be edited. menu_editing: 1 while the
+ * card editor is up. */
+int menu_edit_card(const char *name);
+int menu_editing(void);
+
 /* the menu over the whole of r's target, pw x ph pixels; backdrop is the
  * picture to show behind it (or NULL). r must be ui_init's renderer. */
 void menu_draw(SDL_Renderer *r, int pw, int ph, SDL_Texture *backdrop);

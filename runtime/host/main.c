@@ -43,6 +43,8 @@
  *                     glyphs): xbox, xbox360, ps5, ps4, ps3, switch, gamecube, deck, steamvirtual,
  *                     "pad2:..." and "pad2type=NAME" the same for a second virtual gamepad,
  *                     "text:WORDS" types WORDS ("_" a space) as the keyboard's text
+ *   --edit-card NAME  the launcher's Edit: once started up, the menu's card editor on the card profile
+ *                     NAME (with the dressing room); the game ends for the launcher when it closes
  *   --user DIR        the player's folder (default: user/ beside the executable): settings.txt,
  *                     backup.bin (the cabinet's battery-backed RAM and settings EEPROM), cards/
  *   --art DIR         no window: Steam's pictures for the launcher's entry, made from the attract
@@ -302,6 +304,8 @@ static SDL_AtomicInt restart_req;       /* GAME_COINS_*: the game starts again f
 static int net_first;                   /* a blank backup with the network wanted off: it goes in once the
                                          * game has made its settings record (on_frame) */
 static SDL_AtomicInt frame_now;         /* the machine's vertical blank */
+static SDL_AtomicInt booted_now;        /* 1 once the game's start-up is over */
+static const char *edit_card;           /* --edit-card (the launcher's Edit, below); NULL: an ordinary run */
 static SDL_AtomicInt perf_game_us;      /* what the machine took for its last frame, in microseconds (perf.h) */
 #define WATER_OVER_CAVE 25              /* the cave's traced mirror: percent of the angle's share (section 90) */
 static int water_over_test = -1;        /* --water-over: that percent on every stage */
@@ -899,7 +903,7 @@ static void backup_apply(const unsigned char *b, int coins, int network)
 static void backup_load(void)
 {
     unsigned char *b = backup_read();
-    backup_apply(b, cfg_.coins, cfg_.network);
+    backup_apply(b, cfg_.coins, edit_card ? 0 : cfg_.network);     /* (the launcher's Edit: nobody plays) */
     SDL_free(b);
 }
 
@@ -1441,6 +1445,8 @@ static void screen_line(void)
 /* machine thread, once per vertical blank (game_frame_fn) */
 static void on_frame(unsigned frame, const unsigned char *rgb, int w, int booting, game_input *in)
 {
+    if (!booting)
+        SDL_SetAtomicInt(&booted_now, 1);
     if (hash_every && frame % hash_every == 0) {        /* --hash-every: before this vertical blank's inputs */
         Uint64 t0 = SDL_GetTicksNS();
         unsigned long long h = game_machine_hash();
@@ -3625,8 +3631,52 @@ static void menu_show(void)
     menu_show_as(0);
 }
 
+/* ---- the launcher's Edit (--edit-card NAME; docs/design.md: the dressing room) ----
+ * The launcher has no game to draw a fighter with, so its Edit starts the game for the one card: once
+ * the game has started up, the menu opens with the card editor on that card (and with it the dressing
+ * room, as from the menu's Cards tab), and when the editor closes the game ends for the launcher. The
+ * Saved changes go onto the card's file as the machine stops (cards_edits). The network is off for
+ * this run: nobody plays in it. */
+static int edit_step;               /* 0 the game is starting up, 1 the editor is open, 2 over */
+
+static void menu_hide(void);
+
+/* called every turn of the window's loop; 0 when the run is over */
+static int edit_turn(int have_picture)
+{
+    if (!edit_card || edit_step == 2)
+        return 1;
+    if (edit_step == 0) {
+        if (!have_picture || !SDL_GetAtomicInt(&booted_now))
+            return 1;
+        if (!menu_on)
+            menu_show();
+        if (!menu_edit_card(edit_card)) {
+            logf_("edit card: %s cannot be edited (no such card, or not one the editor takes)", edit_card);
+            edit_step = 2;
+            menu_hide();
+            to_launcher = 1;
+            return 0;
+        }
+        logf_("edit card: the editor is open on %s at vertical blank %d", edit_card, SDL_GetAtomicInt(&frame_now));
+        edit_step = 1;
+        ov_dirty = 1;
+        return 1;
+    }
+    /* the editor closed (Save, Cancel, or the menu closed over it): the room's machine has given way
+     * to the kept one before the run ends, so that the run's end saves as an ordinary one does */
+    if ((menu_on && menu_editing()) || SDL_GetAtomicInt(&room_state) == 1 || SDL_GetAtomicInt(&room_req))
+        return 1;
+    edit_step = 2;
+    if (menu_on)
+        menu_hide();
+    to_launcher = 1;
+    logf_("quit: the card editor closed (the launcher's Edit)");
+    return 0;
+}
+
 /* ---- the first start's Ko-fi notice (docs/design.md section 26) ---- */
-static unsigned kofi_frame;         /* --kofi-notice: at this vertical blank */
+static unsigned kofi_frame;        /* --kofi-notice: at this vertical blank */
 static int kofi_due;                /* 1 until it is shown */
 static Uint64 kofi_after;           /* not before this (ms): set at the first picture */
 
@@ -4553,6 +4603,7 @@ int main(int argc, char **argv)
             game_machine_room_view(yaw, dist, 45.0f, 0.95f, 0.0f, 0.0f);
             game_machine_room(1);
         }
+        else if (!strcmp(a, "--edit-card") && v) edit_card = argv[++i];
         else if (!strcmp(a, "--silent")) silent = 1;
         else if (!strcmp(a, "--fullscreen")) fullscreen = 1;
         else if (!strcmp(a, "--gpu") && v) {
@@ -4819,8 +4870,12 @@ int main(int argc, char **argv)
         fprintf(stderr, "vf4ft: --rollback and --synctest are not for a two-PC game\n");
         return 2;
     }
-    kofi_setup(frames_max || nshots || presses || key_items || unpaced || in_session);
-    refresh_setup(frames_max || nshots || presses || key_items || unpaced || in_session);
+    if (edit_card && in_session) {
+        logf_("edit card: not in a two-PC game; an ordinary run");
+        edit_card = NULL;
+    }
+    kofi_setup(frames_max || nshots || presses || key_items || unpaced || in_session || edit_card);
+    refresh_setup(frames_max || nshots || presses || key_items || unpaced || in_session || edit_card);
     {
         char *sp = settings_path;
         SDL_snprintf(sp, sizeof settings_path, "%ssettings.txt", user_dir);
@@ -5666,6 +5721,8 @@ int main(int argc, char **argv)
         report_turn(now_ms, 0);
         kofi_turn(have_picture, now_ms);
         refresh_turn(have_picture, now_ms);
+        if (!edit_turn(have_picture))
+            running = 0;
         /* a two-PC game's note: waiting for the other player, or why it ended and what now (the
          * host's game going on alone: for 8 seconds) */
         static char note[320], said[320];

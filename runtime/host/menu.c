@@ -234,16 +234,21 @@ static int change(int d)
 
 /* player side's card as the menu shows it (a Saved edit in): 1 a card (in
  * card and v), 0 not made yet, -1 none or not a card; *held */
-static int card_state(int side, Uint8 *card, card_view *v, int *held)
+static int card_state_of(const char *name, Uint8 *card, card_view *v, int *held)
 {
     SDL_zerop(v);
     *held = 0;
-    if (!s->card[side][0] || !run.card_peek)
+    if (!name[0] || !run.card_peek)
         return -1;
-    int file = run.card_peek(s->card[side], card, held);
+    int file = run.card_peek(name, card, held);
     if (file > 0)
         card_view_of(card, v);
     return file;
+}
+
+static int card_state(int side, Uint8 *card, card_view *v, int *held)
+{
+    return card_state_of(s->card[side], card, v, held);
 }
 
 /* why player side's card cannot be edited now, or NULL; *held */
@@ -268,26 +273,44 @@ static const char *edit_why(int side, int *held)
     return "It is Dural's, whom no player can be.";
 }
 
-static void editor_open(int side)
+/* the editor on the card profile name; other 1: not the card the dressing room's game reads itself from
+ * player 1's unit. 0 when the card cannot be edited */
+static int editor_open_on(const char *name, int other)
 {
     Uint8 card[CARD_SIZE];
     card_view v;
-    int held, file = card_state(side, card, &v, &held);
-    if (!s->card[side][0] || !ced_editable(&v, file))
-        return;
+    int held, file = card_state_of(name, card, &v, &held);
+    if (!name[0] || !ced_editable(&v, file))
+        return 0;
     int fresh = file == 0 || v.blank;
     if (fresh)      /* as Save will make it (its number is the machine thread's to give) */
         card_starter(card, file > 0 ? (Uint32)card[4] << 24 | (Uint32)card[5] << 16 | (Uint32)card[6] << 8 | card[7]
                                     : 0x20050000u);
     ced_open(&ed, card, fresh);
     memcpy(ed_card, card, CARD_SIZE);
-    ed_side = side;
-    SDL_strlcpy(ed_name, s->card[side], sizeof ed_name);
+    ed_side = other;
+    SDL_strlcpy(ed_name, name, sizeof ed_name);
     ed_held = held;
     ed_on = 1;
     typing = 0;
     if (run.room)
         run.room(1);
+    return 1;
+}
+
+static void editor_open(int side)
+{
+    editor_open_on(s->card[side], side);
+}
+
+int menu_edit_card(const char *name)
+{
+    return s ? editor_open_on(name, 1) : 0;
+}
+
+int menu_editing(void)
+{
+    return s && ed_on;
 }
 
 /* Save (or Cancel): back to the Cards tab; a Saved change goes to main.c,

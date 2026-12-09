@@ -1019,6 +1019,8 @@ static int pump_process(void)
 
 static void take_game_request(void);
 static int upd_auto;        /* (updates, below) */
+static char edit_run[64];   /* the Cards tab's Edit started the game for this card (the dressing room, below) */
+static void edit_run_over(int code);
 
 static void watch_game(void)
 {
@@ -1030,6 +1032,11 @@ static void watch_game(void)
         game_proc = NULL;
         say("the game ended%s", code == GAME_EXIT_LAUNCHER ? ": its menu's Open the launcher" : "");
         take_game_request();        /* "Update when I quit" in the game's menu */
+        if (edit_run[0]) {
+            /* the card editor's run: back on the Cards tab however it ended (its window closed too) */
+            edit_run_over(code);
+            code = code == 0 ? GAME_EXIT_LAUNCHER : code;
+        }
         if (code == 0 && !upd_auto) {
             /* the game's Quit (or its window closed): the launcher goes too.
              * Its menu's Open the launcher is the way back here (code 64) */
@@ -2470,6 +2477,48 @@ static void ed_open(void)
     say("card editor: %s%s", ed_name, fresh ? " (made a ready card on Save)" : "");
 }
 
+/* The Cards tab's Edit (docs/design.md: the dressing room). The fighter can only be drawn by the game,
+ * so Edit starts the game for the one card (--edit-card): it opens its menu's card editor with the
+ * dressing room and ends when the editor closes, and this window comes back on the Cards tab. Where the
+ * game cannot be started that way (it plays through Steam, or under plain Wine, whose warning is Play's
+ * to give), or does not start, the editor here opens instead: the same rows without the fighter. */
+static void ed_start(void)
+{
+    if (st_row >= cp_n)
+        return;
+    int direct = built && !game_proc && !proc && !(plain_wine && !wine_warned);
+#ifndef _WIN32
+    direct = direct && built_linux;
+#endif
+    if (direct) {
+        char prog[1100];
+        program_path(prog, sizeof prog);
+        const char *args[] = {prog, "--edit-card", cp_names[st_row], NULL};
+        SDL_strlcpy(edit_run, cp_names[st_row], sizeof edit_run);
+        if (start(K_NONE, args, 0) == 0) {
+            say("card editor: started %s for %s (the dressing room)", prog, edit_run);
+            return;
+        }
+        edit_run[0] = 0;
+        say("card editor: the game did not start: the rows here");
+    }
+    ed_open();
+}
+
+/* that run ended: the card as it is now */
+static void edit_run_over(int code)
+{
+    char name[sizeof edit_run];
+    SDL_strlcpy(name, edit_run, sizeof name);
+    edit_run[0] = 0;
+    say("card editor: the game's editor closed for %s (code %d)", name, code);
+    page = P_SETTINGS;
+    st_tab = T_CARDS;
+    cp_refresh(name);
+    focus = B_CP_EDIT;
+    cp_focus_fix();
+}
+
 /* Save (or Cancel): back to the Cards tab */
 static void ed_close(int save)
 {
@@ -3430,7 +3479,7 @@ static void press(int b)
         break;
     case B_CP_P1:
     case B_CP_P2: cp_assign(b == B_CP_P2); break;
-    case B_CP_EDIT: ed_open(); break;
+    case B_CP_EDIT: ed_start(); break;
     case B_CP_NEW: cp_new(); break;
     case B_CP_COPY: cp_copy(); break;
     case B_CP_RENAME:
@@ -4889,6 +4938,17 @@ int main(int argc, char **argv)
             auto_upd = 0;
             do_failed = 1;
         }
+    } else if (opt_do && !strcmp(opt_do, "edit")) {
+        /* for tests: the Cards tab's Edit on the first card */
+        settings_open();
+        settings_from = page;
+        go(P_SETTINGS);
+        st_tab = T_CARDS;
+        st_row = 0;
+        int on = enabled(B_CP_EDIT);
+        say("--do edit (%s)", on ? "pressing" : "not available now");
+        if (on)
+            press(B_CP_EDIT);
     } else if (opt_do) {
         /* by name: the buttons' order (B_*) is not this list's */
         static const struct { const char *name; int button; } acts[] = {
@@ -4906,7 +4966,7 @@ int main(int argc, char **argv)
                     do_failed = 1;
             }
         if (!found) {
-            say("--do %s: not an action (set, build, update, play, steam, check, upgrade, upgrade-at-close)",
+            say("--do %s: not an action (set, build, update, play, steam, edit, check, upgrade, upgrade-at-close)",
                 opt_do);
             do_failed = 1;
         }
