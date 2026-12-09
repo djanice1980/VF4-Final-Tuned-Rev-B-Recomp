@@ -334,6 +334,19 @@ void ui_fill(float x, float y, float w, float h, SDL_Color c)
     px_fill(px(x), py(y), px(x + w), py(y + h), c);
 }
 
+void ui_hole(float x, float y, float w, float h, SDL_FRect *box)
+{
+    SDL_FRect r = { SDL_floorf(px(x)), SDL_floorf(py(y)), 0, 0 };
+    r.w = SDL_ceilf(px(x + w)) - r.x;
+    r.h = SDL_ceilf(py(y + h)) - r.y;
+    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
+    SDL_SetRenderDrawColor(ren, 0, 0, 0, 0);
+    SDL_RenderFillRect(ren, &r);
+    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+    if (box)
+        *box = r;
+}
+
 /* disks of r pixels: their quarters are the corners of rounded boxes */
 #define DISKS 32
 static struct { int r; SDL_Texture *t; } disks[DISKS];

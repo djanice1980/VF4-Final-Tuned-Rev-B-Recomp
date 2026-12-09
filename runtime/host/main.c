@@ -38,7 +38,7 @@
  *                     "shot=FILE" saves the window as shown (the menu included) to a BMP file,
  *                     "pad:a+x=N" holds buttons of a virtual gamepad (SDL's names) for N turns (6),
  *                     "mouse:KIND@XxY" the mouse at window point X, Y: KIND move, left or right
- *                     (a click), up or down (a turn of the wheel),
+ *                     (a click), up or down (a turn of the wheel), drag (the left button held, moved by X, Y),
  *                     "padtype=NAME" anywhere in the list gives that gamepad a real pad's ids (its
  *                     glyphs): xbox, xbox360, ps5, ps4, ps3, switch, gamecube, deck, steamvirtual,
  *                     "pad2:..." and "pad2type=NAME" the same for a second virtual gamepad,
@@ -451,10 +451,49 @@ static int press_parse(const char *list)
 
 static void backup_write(const unsigned char *b);
 
+/* ---- the dressing room (docs/design.md: the dressing room) ----
+ * The card editor's fighter stands in a run of the game of the room's own: as the editor opens, the
+ * machine as it is goes into memory (a snapshot) and the game starts again as the room; as the editor
+ * closes, the kept machine goes on from where it was. The room's run writes nothing: no backup, no card
+ * (room_active, on the machine's thread, holds those back). */
+static SDL_AtomicInt room_req;          /* the window's: ROOM_ENTER, ROOM_LEAVE (0: nothing asked) */
+static SDL_AtomicInt room_state;        /* for the window: 0 none, 1 the room's run, -1 refused */
+static int room_active, room_step;      /* the machine's thread; room_step 1: the snapshot is asked for */
+#define ROOM_YAW 150.0f
+static float room_yaw = ROOM_YAW;       /* the window's: where the camera stands around the fighter */
+static float room_zoom = 1.0f;          /* the window's: 1 the whole figure in the box, up to ROOM_ZOOM_MAX */
+static float room_lift;                 /* the window's: the view's middle above the figure's (meters) */
+#define ROOM_ZOOM_MAX 4.0f
+static unsigned char *room_snap;
+static size_t room_snap_n;
+enum { ROOM_ENTER = 1, ROOM_LEAVE = 2 };
+
+/* the menu's (the window's thread): the card editor opened (1) or closed (0) */
+static void room_ask(int on)
+{
+    if (!on && SDL_GetAtomicInt(&room_state) < 0)
+        SDL_SetAtomicInt(&room_state, 0);       /* a refusal ends with the editor that met it */
+    if (on) {
+        room_yaw = ROOM_YAW;
+        room_zoom = 1.0f;
+        room_lift = 0;
+    }
+    SDL_SetAtomicInt(&room_req, on ? ROOM_ENTER : ROOM_LEAVE);
+}
+
+/* 1: the fighter stands in the game's picture; 0: on its way; -1: no room */
+static int room_now(void)
+{
+    int st = SDL_GetAtomicInt(&room_state);
+    if (st < 0)
+        return -1;
+    return st == 1 && game_machine_room_ready();
+}
+
 static void backup_save(void)
 {
     static unsigned char b[GAME_BACKUP_SIZE];
-    if (!backup_ok)
+    if (!backup_ok || room_active)
         return;
     game_machine_backup_peek(b);
     backup_write(b);
@@ -491,6 +530,8 @@ static void card_path(char *buf, size_t n, int side)
 
 static void cards_save(void)
 {
+    if (room_active)        /* the dressing room's run: its cards are not the player's */
+        return;
     for (int side = 0; side < 2; side++) {
         unsigned char c[GAME_CARD_SIZE];
         char path[4300], tmp[4400];
@@ -561,6 +602,8 @@ static void cards_load(void)
 static void cards_swap(void)
 {
     static int waiting[2], held[2];
+    if (room_active)        /* the dressing room's run: its cards are not the player's */
+        return;
     for (int side = 0; side < 2; side++) {
         if (!SDL_GetAtomicInt(&card_swap[side]))
             continue;
@@ -671,6 +714,8 @@ static int card_edited(const char *name, const card_pending *p, Uint8 *card)
  * stops, every edit onto its file as the cards are now) */
 static void cards_edits(int final)
 {
+    if (room_active)        /* the dressing room's run: its cards are not the player's */
+        return;
     for (int side = 0; side < 2; side++) {      /* what the menu shows */
         int held = game_machine_card_held(side);
         SDL_LockMutex(shared.lock);
@@ -1440,7 +1485,7 @@ static void on_frame(unsigned frame, const unsigned char *rgb, int w, int bootin
             screen_line();
         }
     }
-    audio_frame((booting && !real_boot) || unpaced);
+    audio_frame((booting && !real_boot) || unpaced || room_active);    /* (the room is not heard) */
     SDL_LockMutex(shared.lock);
     if (rgb && machine_path != 1 && w >= PIC_W && w <= PIC_W_MAX) {     /* the GPU renderer's: not this */
         pics_made++;
@@ -1591,11 +1636,69 @@ static void on_frame(unsigned frame, const unsigned char *rgb, int w, int bootin
 
     /* the menu: the machine waits while it is open; a restart from it
      * leaves this function for the power-on state (rt_native_restart) */
-    if (SDL_GetAtomicInt(&menu_pause)) {
+    if (SDL_GetAtomicInt(&menu_pause) && !room_active) {
         cards_save();       /* the units' cards in their files, for the menu's Cards tab */
-        while (SDL_GetAtomicInt(&menu_pause))
+        while (SDL_GetAtomicInt(&menu_pause) && !SDL_GetAtomicInt(&room_req))
             SDL_Delay(5);
         due = 0;
+    }
+    /* the dressing room: the card editor opened or closed (the menu is open: the machine waited above) */
+    if (room_step || SDL_GetAtomicInt(&room_req)) {
+        int req = SDL_GetAtomicInt(&room_req);
+        if (room_step) {
+            /* the machine as it was at the end of the last vertical blank, kept; the game starts again
+             * as the room (free play: its Start needs no coin of the player's; the network off) */
+            unsigned f = 0;
+            room_step = 0;
+            SDL_SetAtomicInt(&room_req, 0);
+            free(room_snap);
+            room_snap = NULL;
+            if (game_machine_snapshot_get(&room_snap, &room_snap_n, &f) != 1) {
+                logf_("dressing room: the machine could not be kept at vertical blank %u; the editor shows its "
+                      "rows alone", frame);
+                SDL_SetAtomicInt(&room_state, -1);
+            } else {
+                backup_save();
+                cards_save();
+                room_active = 1;
+                SDL_SetAtomicInt(&room_state, 1);
+                game_machine_room(1);
+                logf_("dressing room: the machine kept at vertical blank %u (%.1f MiB); the game starts again as "
+                      "the room", f, (double)room_snap_n / 1048576.0);
+                due = 0;
+                busy_since = 0;
+                game_machine_restart(GAME_COINS_FREE_PLAY, GAME_NET_OFF);
+                logf_("dressing room: the machine's power-on state was not kept; no room");
+                game_machine_room(0);
+                room_active = 0;
+                SDL_SetAtomicInt(&room_state, -1);
+            }
+        } else if (req == ROOM_ENTER && !room_active) {
+            if (in_session || game_machine_program()) {
+                SDL_SetAtomicInt(&room_req, 0);
+                SDL_SetAtomicInt(&room_state, -1);
+            } else {
+                game_machine_snapshot_ask();
+                room_step = 1;
+            }
+        } else if (req == ROOM_LEAVE && room_active) {
+            SDL_SetAtomicInt(&room_req, 0);
+            game_machine_room(0);
+            room_active = 0;
+            SDL_SetAtomicInt(&room_state, 0);
+            logf_("dressing room: closed at vertical blank %u; the kept machine goes on", frame);
+            due = 0;
+            busy_since = 0;
+            game_machine_resume(room_snap, room_snap_n);
+            /* (not reached when it worked) the kept machine cannot go on: the game starts again */
+            logf_("dressing room: %s; the game starts again", game_machine_why());
+            game_machine_restart(start_cfg.coins == COINS_ARCADE ? GAME_COINS_ARCADE : GAME_COINS_FREE_PLAY,
+                                 start_cfg.network ? GAME_NET_ON : GAME_NET_OFF);
+        } else {
+            SDL_SetAtomicInt(&room_req, 0);
+            if (req == ROOM_LEAVE)
+                SDL_SetAtomicInt(&room_state, 0);
+        }
     }
     /* the renderer the window's thread has now (section 53): its passes to
      * the GPU renderer, or the software picture, from the next one on */
@@ -1753,6 +1856,13 @@ static int SDLCALL machine_main(void *arg)
         SDL_SetAtomicInt(&machine_state, 1);
         int bad = game_machine_run();
         logf_("machine stopped%s: %s", bad ? " by itself" : "", game_machine_why());
+        if (room_active) {
+            /* stopped inside the dressing room: the room's machine is not the player's game, so nothing of
+             * it is saved below (room_active holds the saves back). The player's game was saved as the
+             * room opened, and it has not run since */
+            game_machine_room(0);
+            logf_("dressing room: the run ends with the room open; the game's files are as saved when it opened");
+        }
         if (snap_path)
             snapshot_file();
         backup_save();
@@ -3482,6 +3592,9 @@ static void menu_show_as(int notice)
     r.test_program = SDL_GetAtomicInt(&program_now);
     r.card_peek = card_peek;
     r.card_edit = card_edit_save;
+    r.room = in_session ? NULL : room_ask;
+    r.room_now = in_session ? NULL : room_now;
+    r.room_look = in_session ? NULL : game_machine_room_look;
     r.refresh = screen_rate(NULL, NULL, NULL, &r.refresh_own);
     r.gpu_now = gpu_now;                /* as it is now: video_switch changes it while the menu is open */
     r.d3d12_now = &d3d12_now;
@@ -3709,6 +3822,8 @@ static void kofi_open(void)
 static void menu_hide(void)
 {
     menu_on = 0;
+    if (SDL_GetAtomicInt(&room_state) == 1 || SDL_GetAtomicInt(&room_req) == ROOM_ENTER)
+        room_ask(0);        /* closed with the card editor still up */
     ov_dirty = 1;
     if (ovl.backdrop) {
         SDL_DestroyTexture(ovl.backdrop);
@@ -4091,6 +4206,52 @@ static void picture_rect(Uint32 w, Uint32 h, Uint32 *x0, Uint32 *y0, Uint32 *dw,
 
 /* the picture at its shape (or stretched) in the middle of a w x h target,
  * and the menu (ov 1) or the operator bar (2) over it when ovl holds it */
+static int ovl_hole[4];         /* the menu's see-through box (x, y, w, h in the window's pixels); w 0: none */
+
+/* The dressing room's view (the window's thread). The box as the menu last drew it gives the camera's
+ * distance for the whole figure (room_far) and where the box's middle lies off the picture's, in half
+ * picture heights (room_sx, room_sy); the player turns the camera around the fighter (room_yaw), comes
+ * nearer (room_zoom) and, when nearer, looks higher or lower (room_lift). */
+static float room_far, room_sx, room_sy;    /* room_far 0: no box */
+static int room_drag;                       /* the mouse's left button went down in the box */
+
+static void room_view_send(void)
+{
+    if (room_far <= 0)
+        return;
+    const float t = 0.41421356f;        /* the tangent of half the picture's 45 degrees */
+    room_zoom = SDL_clamp(room_zoom, 1.0f, ROOM_ZOOM_MAX);
+    float reach = 0.95f * (1.0f - 1.0f / room_zoom);    /* the whole figure: no looking up or down */
+    room_lift = SDL_clamp(room_lift, -reach, reach);
+    room_yaw = SDL_fmodf(room_yaw, 360.0f);
+    float dist = room_far / room_zoom;
+    game_machine_room_view(room_yaw, dist, 45.0f, 0.95f + room_lift, -room_sx * dist * t, room_sy * dist * t);
+}
+
+/* the camera turned by degrees (the fighter's front follows a drag to the right), nearer by a factor,
+ * raised by meters */
+static void room_view_move(float turn, float nearer, float raise)
+{
+    room_yaw -= turn;
+    room_zoom *= nearer;
+    room_lift += raise;
+    room_view_send();
+}
+
+static void room_view_reset(void)
+{
+    room_yaw = ROOM_YAW;
+    room_zoom = 1.0f;
+    room_lift = 0;
+    room_view_send();
+}
+
+static int room_box_has(float x, float y)
+{
+    return ovl_hole[2] > 0 && x >= (float)ovl_hole[0] && x < (float)(ovl_hole[0] + ovl_hole[2]) &&
+           y >= (float)ovl_hole[1] && y < (float)(ovl_hole[1] + ovl_hole[3]);
+}
+
 static void compose(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, Uint32 w, Uint32 h, SDL_GPUTexture *src,
                     Uint32 src_w, Uint32 src_h, int have_picture, int ov)
 {
@@ -4152,15 +4313,33 @@ static void compose(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, Uint32 w,
     SDL_GPUBlitInfo bl;
     SDL_zero(bl);
     bl.source.texture = ovl.tex;
+    bl.destination.texture = target;
+    bl.load_op = SDL_GPU_LOADOP_LOAD;
+    bl.filter = SDL_GPU_FILTER_NEAREST;
+    if (ov == 1 && ovl_hole[2] > 0 && ovl_hole[3] > 0 && ovl_hole[0] >= 0 && ovl_hole[1] >= 0 &&
+        (Uint32)(ovl_hole[0] + ovl_hole[2]) <= w && (Uint32)(ovl_hole[1] + ovl_hole[3]) <= h) {
+        /* the dressing room's box: the menu is laid around it (above, below, left and right of it), and
+         * the game's picture, the fighter, shows in it */
+        Uint32 hx = (Uint32)ovl_hole[0], hy = (Uint32)ovl_hole[1], hw = (Uint32)ovl_hole[2], hh = (Uint32)ovl_hole[3];
+        const Uint32 part[4][4] = { { 0, 0, w, hy }, { 0, hy + hh, w, h - hy - hh }, { 0, hy, hx, hh },
+                                    { hx + hw, hy, w - hx - hw, hh } };
+        for (int i = 0; i < 4; i++) {
+            if (!part[i][2] || !part[i][3])
+                continue;
+            bl.source.x = bl.destination.x = part[i][0];
+            bl.source.y = bl.destination.y = part[i][1];
+            bl.source.w = bl.destination.w = part[i][2];
+            bl.source.h = bl.destination.h = part[i][3];
+            SDL_BlitGPUTexture(cmd, &bl);
+        }
+        return;
+    }
     bl.source.w = ov == 1 ? w : dw;
     bl.source.h = ov == 1 ? h : (Uint32)ovl.bar_h;
-    bl.destination.texture = target;
     bl.destination.x = ov == 1 ? 0 : x0;
     bl.destination.y = ov == 1 ? 0 : y0;
     bl.destination.w = bl.source.w;
     bl.destination.h = bl.source.h;
-    bl.load_op = SDL_GPU_LOADOP_LOAD;
-    bl.filter = SDL_GPU_FILTER_NEAREST;
     SDL_BlitGPUTexture(cmd, &bl);
 }
 
@@ -4238,6 +4417,13 @@ static void key_mouse(SDL_Window *w, const char *what)
         e.type = SDL_EVENT_MOUSE_MOTION;
         e.motion.windowID = SDL_GetWindowID(w);
         e.motion.x = x, e.motion.y = y;
+        SDL_PushEvent(&e);
+    } else if (!strcmp(kind, "drag")) {
+        /* the left button held, moved by X and Y (after a "left" where the drag starts) */
+        e.type = SDL_EVENT_MOUSE_MOTION;
+        e.motion.windowID = SDL_GetWindowID(w);
+        e.motion.state = SDL_BUTTON_LMASK;
+        e.motion.xrel = x, e.motion.yrel = y;
         SDL_PushEvent(&e);
     } else if (!strcmp(kind, "left") || !strcmp(kind, "right")) {
         e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
@@ -4358,6 +4544,15 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--dimm") && v) dimm_path = argv[++i];
         else if (!strcmp(a, "--unpaced")) unpaced = 1;
         else if (!strcmp(a, "--real-boot")) real_boot = 1;
+        else if (!strcmp(a, "--dressing-room")) {
+            /* the dressing room's scene alone (a test hook for now): YAW,DISTANCE may follow */
+            float yaw = 135.0f, dist = 2.8f;
+            if (v && (v[0] == '-' ? (v[1] >= '0' && v[1] <= '9') : (v[0] >= '0' && v[0] <= '9'))) {
+                sscanf(argv[++i], "%f,%f", &yaw, &dist);
+            }
+            game_machine_room_view(yaw, dist, 45.0f, 0.95f, 0.0f, 0.0f);
+            game_machine_room(1);
+        }
         else if (!strcmp(a, "--silent")) silent = 1;
         else if (!strcmp(a, "--fullscreen")) fullscreen = 1;
         else if (!strcmp(a, "--gpu") && v) {
@@ -5037,6 +5232,17 @@ int main(int argc, char **argv)
                         cmd = MENU_PREV;
                     else if (!ev.key.repeat && (key == SDLK_E || key == SDLK_PAGEDOWN))
                         cmd = MENU_NEXT;
+                    else if (ovl_hole[2] > 0) {
+                        /* the dressing room's view: A and D turn, W and S come nearer and go back, R and
+                         * F look higher and lower, X is the view as it opened */
+                        if (key == SDLK_A) room_view_move(-10.0f, 1.0f, 0);
+                        else if (key == SDLK_D) room_view_move(10.0f, 1.0f, 0);
+                        else if (key == SDLK_W) room_view_move(0, 1.15f, 0);
+                        else if (key == SDLK_S) room_view_move(0, 1.0f / 1.15f, 0);
+                        else if (key == SDLK_R) room_view_move(0, 1.0f, 0.08f);
+                        else if (key == SDLK_F) room_view_move(0, 1.0f, -0.08f);
+                        else if (key == SDLK_X) room_view_reset();
+                    }
                 }
                 if (cmd >= 0 && !menu_do(menu_command(cmd)))
                     running = 0;
@@ -5049,7 +5255,9 @@ int main(int argc, char **argv)
                     break;                      /* a controls cell's button (section 72) */
                 /* recomp (section 97): the Guide button is not the menu's any more: Steam's
                  * overlay and the system's own take it (View + Menu held, below) */
-                if (menu_on && face == UI_IN_OK) {
+                if (menu_on && b == SDL_GAMEPAD_BUTTON_RIGHT_STICK && ovl_hole[2] > 0) {
+                    room_view_reset();          /* the dressing room's view as it opened */
+                } else if (menu_on && face == UI_IN_OK) {
                     if (!menu_do(menu_command(MENU_OK)))
                         running = 0;
                 } else if (menu_on && (face == UI_IN_BACK || b == SDL_GAMEPAD_BUTTON_START)) {
@@ -5074,9 +5282,19 @@ int main(int argc, char **argv)
                  * mouse is in window units (logical on Wayland) */
                 float k = SDL_GetWindowPixelDensity(win), mx, my;
                 int what, d = 0;
+                if (k <= 0)
+                    k = 1;
                 if (ev.type == SDL_EVENT_MOUSE_MOTION) {
                     what = MENU_MOUSE_MOVE;
                     mx = ev.motion.x, my = ev.motion.y;
+                    if (room_drag && ovl_hole[3] > 0 && (ev.motion.state & SDL_BUTTON_LMASK)) {
+                        /* the dressing room: a drag turns the camera, 0.4 degrees a pixel, and moves the
+                         * view up and down as far as the pointer moved on the fighter */
+                        room_view_move(ev.motion.xrel * k * 0.4f, 1.0f,
+                                       ev.motion.yrel * k * 2.3f / room_zoom / (float)ovl_hole[3]);
+                        break;
+                    }
+                    room_drag = 0;
                 } else if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
                     what = MENU_MOUSE_WHEEL;
                     mx = ev.wheel.mouse_x, my = ev.wheel.mouse_y;
@@ -5084,11 +5302,22 @@ int main(int argc, char **argv)
                     d = wy > 0 ? -1 : wy < 0 ? 1 : 0;   /* up the list for a turn away */
                     if (!d)
                         break;
+                    if (room_box_has(mx * k, my * k)) {
+                        room_view_move(0, d < 0 ? 1.15f : 1.0f / 1.15f, 0);     /* nearer for a turn away */
+                        break;
+                    }
                 } else {
                     if (ev.button.button != SDL_BUTTON_LEFT && ev.button.button != SDL_BUTTON_RIGHT)
                         break;
                     what = ev.button.button == SDL_BUTTON_LEFT ? MENU_MOUSE_LEFT : MENU_MOUSE_RIGHT;
                     mx = ev.button.x, my = ev.button.y;
+                    if (room_box_has(mx * k, my * k)) {
+                        if (what == MENU_MOUSE_LEFT)
+                            room_drag = 1;
+                        else
+                            room_view_reset();      /* the right button: the view as it opened */
+                        break;
+                    }
                 }
                 int a = menu_mouse(what, mx * (k > 0 ? k : 1), my * (k > 0 ? k : 1), d);
                 if (a >= 0 && !menu_do(a))
@@ -5213,6 +5442,29 @@ int main(int argc, char **argv)
                 else if (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_DPAD_DOWN) || y > 0.6f) dir = MENU_DOWN;
                 else if (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_DPAD_LEFT) || x < -0.6f) dir = MENU_LEFT;
                 else if (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || x > 0.6f) dir = MENU_RIGHT;
+            }
+            /* the dressing room's view: the right stick turns the camera and looks higher and lower, the
+             * triggers come nearer (right) and go back (left); by the time since the last turn */
+            static Uint64 view_at;
+            Uint64 view_now = SDL_GetTicksNS();
+            float dt = view_at ? (float)(view_now - view_at) / 1e9f : 0;
+            view_at = view_now;
+            if (ovl_hole[2] > 0 && !menu_capturing() && dt > 0 && dt < 0.25f) {
+                float rx = 0, ry = 0, zr = 0;
+                for (int i = 0; ids && i < n; i++) {
+                    SDL_Gamepad *g = SDL_GetGamepadFromID(ids[i]);
+                    if (!g)
+                        continue;
+                    float x = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTX) / 32767.0f;
+                    float y = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTY) / 32767.0f;
+                    float z = (SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) -
+                               SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER)) / 32767.0f;
+                    if (SDL_fabsf(x) > 0.2f) rx += x;
+                    if (SDL_fabsf(y) > 0.2f) ry += y;
+                    if (SDL_fabsf(z) > 0.1f) zr += z;
+                }
+                if (rx != 0 || ry != 0 || zr != 0)
+                    room_view_move(rx * 150.0f * dt, SDL_expf(zr * 1.2f * dt), -ry * 0.9f * dt);
             }
             SDL_free(ids);
             int fire = 0;
@@ -5456,6 +5708,13 @@ int main(int argc, char **argv)
         }
         /* the menu (1), the operator bar (2) or the two-PC game's note (3), drawn again when it
          * changed; the menu's first turn shows the picture alone and takes it (grab) */
+        {
+            static int room_was;        /* the editor's box changes with the room's state */
+            int rn = room_now();
+            if (menu_on && rn != room_was)
+                ov_dirty = 1;
+            room_was = rn;
+        }
         int ov = menu_on ? 1 : bar_on && now_ms < bar_until ? 2 : note[0] ? 3 : 0, grab = 0;
         ov_shown = ov;
         if (ov) {
@@ -5473,6 +5732,25 @@ int main(int argc, char **argv)
             int rw = ovl.w, rh = ovl.h;
             if (ov == 1) {
                 menu_draw(ovl.ren, ovl.w, ovl.h, ovl.backdrop);
+                /* the dressing room: the game's camera so that the fighter stands in the editor's box, a
+                 * figure in 2.3 m filling the box's height (the picture's height is 45 degrees) */
+                float bx, by, bw, bh;
+                ovl_hole[2] = 0;
+                room_far = 0;
+                if (menu_room_box(&bx, &by, &bw, &bh) && pdh > 0 && bh > 0) {
+                    ovl_hole[0] = (int)bx;
+                    ovl_hole[1] = (int)by;
+                    ovl_hole[2] = (int)bw;
+                    ovl_hole[3] = (int)bh;
+                    const float t = 0.41421356f;
+                    float half = (float)pdh / 2;
+                    room_far = 2.3f / (2 * t) * (float)pdh / bh;
+                    room_sx = (bx + bw / 2 - ((float)px0 + (float)pdw / 2)) / half;
+                    room_sy = (by + bh / 2 - ((float)py0 + (float)pdh / 2)) / half;
+                    room_view_send();
+                } else {
+                    room_drag = 0;
+                }
             } else {
                 rw = (int)pdw;
                 rh = menu_bar_height((int)pdh) < ovl.h ? menu_bar_height((int)pdh) : ovl.h;

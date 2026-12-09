@@ -1861,7 +1861,7 @@ the game's menu took keys and pads only).
 - Mouse events are taken only while the menu is open; the operator bar
   takes none.
 - For tests, `--keys` has `mouse:KIND@XxY` (move, left, right, up, down at
-  a window point).
+  a window point; drag: the left button held, moved by X and Y).
 
 **Checked** natively, offscreen (1280 x 960, density 1), by `--keys`:
 hover chose Credits, a click made it Arcade coins (with its dot); a click

@@ -16,6 +16,7 @@ int hle_init(sh4 *c)
     hle_waits_install(c);
     hle_cull_install(c);        /* recomp: hle_cull.c */
     hle_music_install(c);       /* recomp: hle_music.c */
+    hle_room_install(c);        /* recomp: hle_room.c */
     return 0;
 }
 

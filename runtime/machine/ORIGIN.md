@@ -263,6 +263,12 @@ What the recomp changed:
   kinds are not merged). `view_gpu_frame.jitter` is the host's own: the
   machine leaves it 0. The host shifts the draws with `strip` set by
   part of a pixel and leaves the 2D layer where it is.
+- The dressing room (2026-12-08). `hle_room.c` is the recomp's own file:
+  hooks that make a match a still scene for the card editor (one fighter
+  on stage 18, no HUD, the host's camera) and, at a frame's end, call
+  the game's own routines to load the fighter again from an edited card
+  (`hle_room_look`). `hle.h` declares it and `hle.c` installs it. Off
+  (the default) the hooks do nothing.
 - `runtime/headless/main.c` (M4): `--sound chip|mailbox`, `--arm-budget N`
   and `--wav FILE`. (M6) It keeps the power-on state for test mode
   (`rt_native_power_on`) and reports the program switches.

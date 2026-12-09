@@ -71,6 +71,15 @@ typedef struct menu_run {
      * never used or not made yet, which becomes a ready card) */
     int (*card_peek)(const char *name, Uint8 *card, int *held);
     void (*card_edit)(const char *name, const card_fields *from, const card_fields *to, int fresh);
+    /* the dressing room (main.c, docs/design.md: the dressing room): room(1) as the card editor opens and
+     * room(0) as it closes; room_now is 1 while the fighter stands in the game's picture (the editor then
+     * leaves a see-through box for it, menu_room_box), 0 while it is on its way, -1 when there is none
+     * (the editor is its rows alone). NULL: no room */
+    void (*room)(int on);
+    int (*room_now)(void);
+    /* the card as the editor has it now (CARD_SIZE bytes), its character, the costume its tab shows
+     * (0, 1; -1 the Card tab: as worn) */
+    void (*room_look)(const unsigned char *card, int chara, int costume, int edited);
     float refresh;          /* the window's screen's refresh rate in Hz (0 not known; section 44) */
     int refresh_own;        /* that rate is the game's own count of its presents, not the system's report:
                              * it is said as a guess (section 61) */
@@ -148,6 +157,10 @@ void menu_text(const char *utf8);
 /* the menu over the whole of r's target, pw x ph pixels; backdrop is the
  * picture to show behind it (or NULL). r must be ui_init's renderer. */
 void menu_draw(SDL_Renderer *r, int pw, int ph, SDL_Texture *backdrop);
+
+/* the card editor's see-through box as menu_draw last drew it, in the target's pixels: 1, or 0 when it
+ * drew none */
+int menu_room_box(float *x, float *y, float *w, float *h);
 
 /* the operator bar's height in pixels over a picture ph pixels high */
 int menu_bar_height(int ph);

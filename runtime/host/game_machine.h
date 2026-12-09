@@ -195,6 +195,17 @@ unsigned game_machine_audio(short *dst, unsigned max);
 unsigned game_machine_audio_music(short *dst, unsigned short *level, unsigned char *bank, unsigned max);
 int game_machine_music_tune(void);
 void game_machine_music_mute(int on);
+/* The dressing room (docs/design.md, the dressing room): with it on, the machine takes itself from the
+ * attract sequence into a fight held still (player 1's fighter alone on the game's stage 18, no console
+ * drawings) and reports booting until that scene stands; the controls the frame function fills in are not
+ * used meanwhile. The camera looks at the fighter from yaw_degrees around it, distance away, up above
+ * its feet. Never in a two-PC game. Any thread. */
+void game_machine_room(int on);
+int game_machine_room_ready(void);
+/* the card as the editor has it (128 bytes; edited 0: the card as the unit of player 1 holds it), its character, the costume to wear (0, 1; -1 as
+ * worn): the room's fighter is loaded again when it differs from what it wears */
+void game_machine_room_look(const unsigned char *card, int chara, int costume, int edited);
+void game_machine_room_view(float yaw_degrees, float distance, float fov_degrees, float up, float pan_x, float pan_y);
 
 /* Runs until game_machine_stop (or a fatal stop); returns 0 for a stop that
  * was asked for, else 1, with the reason in game_machine_why. */

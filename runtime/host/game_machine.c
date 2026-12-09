@@ -387,7 +387,17 @@ static void host_frame(sh4 *c)
     } else {
         int pw = VIEW_W;
         const u8 *rgb = view_host_picture(&pw);
-        frame_fn(machine_frame, rgb, pw, !booted, &in);
+        /* the dressing room: its way into the scene is start-up too (unpaced, unheard), and the
+         * controls on that way are the room's */
+        int room = hle_room_wanted();
+        frame_fn(machine_frame, rgb, pw, !booted || (room && !hle_room_ready()), &in);
+        unsigned p1 = 0;
+        int coin = 0;
+        if (booted && hle_room_frame(c, &p1, &coin)) {
+            memset(&in, 0, sizeof in);
+            in.player[0] = p1;
+            in.coin[0] = coin;
+        }
     }
     inputs.player[0] = in.player[0];
     inputs.player[1] = in.player[1];
@@ -426,6 +436,26 @@ unsigned long long game_machine_hash(void)
     for (size_t i = 0; i < sizeof regs / sizeof regs[0]; i++)
         r = (r ^ regs[i]) * m;
     return r;
+}
+
+void game_machine_room(int on)
+{
+    hle_room_want(on);
+}
+
+int game_machine_room_ready(void)
+{
+    return hle_room_seen();
+}
+
+void game_machine_room_look(const unsigned char *card, int chara, int costume, int edited)
+{
+    hle_room_look(card, chara, costume, edited);
+}
+
+void game_machine_room_view(float yaw_degrees, float distance, float fov_degrees, float up, float pan_x, float pan_y)
+{
+    hle_room_view(yaw_degrees, distance, fov_degrees, up, pan_x, pan_y);
 }
 
 unsigned game_machine_audio(short *dst, unsigned max)

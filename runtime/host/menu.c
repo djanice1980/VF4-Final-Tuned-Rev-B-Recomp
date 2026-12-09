@@ -44,6 +44,27 @@ static int kofi_said = -1;          /* the Ko-fi page was opened (1) or not (0) 
  * opening: the hit tests are its), the notice's buttons and Ko-fi's badge
  * (logical units; w 0 when not drawn) */
 static int drawn_w, drawn_h;
+static SDL_FRect room_box;      /* the card editor's see-through box as last drawn (w 0: none) */
+
+/* the card editor with the dressing room: its rows are narrower, the fighter's box stands beside them */
+#define ED_ROOM_ROWS_W 440.0f
+#define ED_ROOM_W 250.0f
+
+static float ed_rows_w(void)
+{
+    return run.room_now && run.room_now() >= 0 ? ED_ROOM_ROWS_W : ROWS_W;
+}
+
+int menu_room_box(float *x, float *y, float *w, float *h)
+{
+    if (room_box.w <= 0)
+        return 0;
+    *x = room_box.x;
+    *y = room_box.y;
+    *w = room_box.w;
+    *h = room_box.h;
+    return 1;
+}
 static SDL_FRect notice_btn[2], badge_at;
 
 /* the card editor (docs/design.md section 42): in the tabs' place while it
@@ -51,6 +72,8 @@ static SDL_FRect notice_btn[2], badge_at;
 static int ed_on, ed_held;          /* ed_held: a game is using the card (its Save waits for the game) */
 static card_editor ed;
 static char ed_name[CARD_NAME_MAX];
+static int ed_side;                     /* whose card the editor is on (0, 1) */
+static Uint8 ed_card[CARD_SIZE];        /* the card the editor opened on (the dressing room shows it as edited) */
 static SDL_FRect ed_btn[2];         /* Save, Cancel (for the mouse) */
 static int typing, ty_fresh, ty_focus;      /* ty_focus: 0 OK, 1 Cancel */
 static unsigned edits;              /* Saves so far: the Cards tab reads its card again after one */
@@ -257,10 +280,14 @@ static void editor_open(int side)
         card_starter(card, file > 0 ? (Uint32)card[4] << 24 | (Uint32)card[5] << 16 | (Uint32)card[6] << 8 | card[7]
                                     : 0x20050000u);
     ced_open(&ed, card, fresh);
+    memcpy(ed_card, card, CARD_SIZE);
+    ed_side = side;
     SDL_strlcpy(ed_name, s->card[side], sizeof ed_name);
     ed_held = held;
     ed_on = 1;
     typing = 0;
+    if (run.room)
+        run.room(1);
 }
 
 /* Save (or Cancel): back to the Cards tab; a Saved change goes to main.c,
@@ -272,6 +299,8 @@ static void editor_close(int save)
         edits++;
     }
     ed_on = typing = 0;
+    if (run.room)
+        run.room(0);
 }
 
 static void typing_open(void)
@@ -579,7 +608,8 @@ int menu_mouse(int what, float px, float py, int d)
             {
                 /* a choice's left half goes back, its right half on (ui_rows:
                  * the value's box ends 0.35 rows in from the right) */
-                float right = ROWS_X + ROWS_W - ROW_H * 0.35f, bw = SDL_min(ROWS_W * 0.42f, ROW_H * 5.6f);
+                float rw = ed_rows_w();
+                float right = ROWS_X + rw - ROW_H * 0.35f, bw = SDL_min(rw * 0.42f, ROW_H * 5.6f);
                 int was = ed.row;
                 ed.row = r;
                 if (ced_on_name(&ed))
@@ -1051,8 +1081,35 @@ static void draw_editor(float X, float Y, float W, float H)
     for (int i = 0; i < n; i++)
         ced_row(&ed, i, &rows[i], vals[i], sizeof vals[i], &abouts[i]);
     float ry = Y + 150, rh = H - 150 - 76;
-    ui_rows(ROWS_X, ry, ROWS_W, rh, ROW_H, rows, n, ed.row, &ed.top);
-    ui_about(X + 694, ry, W - 694 - 30, rh, rows[ed.row].label, abouts[ed.row], ed_held ? HELD_NOTE : ced_note(&ed));
+    ui_rows(ROWS_X, ry, ed_rows_w(), rh, ROW_H, rows, n, ed.row, &ed.top);
+    /* the dressing room: the fighter in a box of the panel's height between the rows (narrower then) and
+     * the row's text; the box is a hole in the menu, and the game's picture beneath shows the fighter
+     * there (main.c aims the game's camera at it) */
+    float ax = X + 694, aw = W - 694 - 30;
+    int room = run.room_now ? run.room_now() : -1;
+    room_box.w = 0;
+    if (room >= 0) {
+        if (run.room_look) {
+            /* the card as it would be saved now, in the costume of the tab shown */
+            Uint8 now[CARD_SIZE];
+            memcpy(now, ed_card, CARD_SIZE);
+            card_fields_put(now, &ed.f);
+            run.room_look(now, ed.f.chara, ed.tab ? ed.tab - 1 : -1, ed.fresh || ed_side || ced_changed(&ed));
+        }
+        float bx = ROWS_X + ED_ROOM_ROWS_W + 16, bw = ED_ROOM_W;
+        ui_round_line(bx, ry, bw, rh, 14, 1, UI_LINE, UI_BG);
+        if (room > 0)
+            ui_hole(bx + 6, ry + 6, bw - 12, rh - 12, &room_box);
+        else
+            ui_wrap(UI_REGULAR, 15, bx + 30, ry + rh / 2 - 22, bw - 60, 22, UI_FAINT, "Preparing the dressing room");
+        ax = bx + bw + 14;
+        aw = X + W - 30 - ax;
+    }
+    ui_about(ax, ry, aw, rh, rows[ed.row].label, abouts[ed.row], ed_held ? HELD_NOTE : ced_note(&ed));
+    if (room > 0)       /* how the fighter's view is moved, at the text's foot */
+        ui_wrap(UI_REGULAR, 13.5f, ax + 22, ry + rh - 82, aw - 44, 19, UI_FAINT,
+                "Turn the fighter: drag it, the right stick, or A and D. Nearer: the wheel, the triggers, or "
+                "W and S. Higher: R and F. X or a right click resets.");
 
     ui_fill(X + 30, Y + H - 62, W - 60, 1, UI_LINE);
     static const ui_hint hints[] = {
@@ -1096,6 +1153,7 @@ static void draw_typing(void)
 void menu_draw(SDL_Renderer *r, int pw, int ph, SDL_Texture *backdrop)
 {
     (void)r;
+    room_box.w = 0;
     ui_set_scale(1, 0, 0);
     if (backdrop)
         ui_image(backdrop, 0, 0, (float)pw, (float)ph);     /* blurred and darkened already (main.c) */

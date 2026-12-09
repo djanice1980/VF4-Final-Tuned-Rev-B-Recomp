@@ -30,6 +30,20 @@ void hle_detail(int low);        /* Background detail (section 132): any thread 
 enum { HLE_TUNE_NONE, HLE_TUNE_ATTRACT, HLE_TUNE_SELECT, HLE_TUNE_NAME_ENTRY, HLE_TUNE_ENDING, HLE_TUNE_STAGE = 16 };
 void hle_music_install(sh4 *c);
 int hle_music_tune(void);
+/* recomp: hle_room.c: the dressing room's scene. hle_room_want, hle_room_wanted, hle_room_ready and
+ * hle_room_view from any thread; hle_room_frame once per vertical blank on the machine's thread (1 while
+ * the room is wanted: *player and *coin are then player 1's controls for this vertical blank) */
+void hle_room_install(sh4 *c);
+void hle_room_want(int want);
+int hle_room_wanted(void);
+int hle_room_ready(void);
+/* hle_room_seen: the scene has stood since the room was asked for (it stays 1 through a reload).
+ * hle_room_look: the card (its 128 bytes; edited 0: as the unit holds it), the character and the costume (0, 1; -1 as worn) the
+ * fighter is to show; any thread */
+int hle_room_seen(void);
+void hle_room_look(const unsigned char *card, int chara, int costume, int edited);
+void hle_room_view(float yaw_degrees, float distance, float fov_degrees, float up, float pan_x, float pan_y);
+int hle_room_frame(sh4 *c, unsigned *player, int *coin);
 
 /* recomp (test mode): when set, service 0x44 (the BIOS's test menu) calls it
  * with the program to start (PROGRAM_TEST from the game, PROGRAM_MAIN from

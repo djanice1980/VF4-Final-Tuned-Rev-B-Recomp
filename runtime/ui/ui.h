@@ -73,6 +73,9 @@ int ui_wrap_lines(int face, float size, float w, const char *s);
 
 /* ---- shapes ---- */
 void ui_fill(float x, float y, float w, float h, SDL_Color c);
+/* a hole: the box's pixels made see-through, for a picture shown beneath the target; *box (or NULL) gets
+ * it in the target's pixels */
+void ui_hole(float x, float y, float w, float h, SDL_FRect *box);
 void ui_round(float x, float y, float w, float h, float r, SDL_Color c);
 /* a rounded box with a border t wide (fill must be opaque) */
 void ui_round_line(float x, float y, float w, float h, float r, float t, SDL_Color line, SDL_Color fill);
