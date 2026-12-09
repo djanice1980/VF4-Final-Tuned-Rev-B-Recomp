@@ -136,6 +136,8 @@ void game_machine_cards(int on);
  * so: before game_machine_init, or on the machine's thread before
  * game_machine_restart. */
 void game_machine_region(int country);
+/* the game's messages in English (docs/design.md section 141): 1 on, 0 the game's own; at any time */
+void game_machine_language(int english_on);
 
 /* The board's clock (docs/design.md section 77): what it shows as the
  * machine starts, in its own count, seconds from 1950-01-01 00:00:00; it

@@ -105,9 +105,12 @@ const option_info options[OPT_COUNT] = {
                       "the start and reports a time-out.", 1 },
     [OPT_REGION] = { "Region",
                      "The board's region, as the cabinet's BIOS gives it. Japan shows a warning screen as "
-                     "the game starts, win streaks in Japanese, and Shun Di reddening as he drinks. The "
-                     "others skip the warning and show win streaks in English, and USA adds a rating "
-                     "screen to the attract loop. The game's text is the same in every region.", 1 },
+                     "the game starts and win streaks in Japanese. The others skip the warning and show "
+                     "win streaks in English, and USA adds a rating screen to the attract loop. The "
+                     "game's text is the same in every region: see Language.", 1 },
+    [OPT_LANGUAGE] = { "Language",
+                       "The game's own text is Japanese. English puts this project's translation in place of "
+                       "the card and network messages; the rest is as the game has it. Not in a two-PC game.", 0 },
     [OPT_LATENCY] = { "Latency optimization",
                       "For two PCs over a slow connection. On, this PC doesn't wait for the other player's late "
                       "controls: it guesses them, and puts a wrong guess right at once, unseen (rollback). Off, "
@@ -394,6 +397,7 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
     case OPT_CARDS: row->kind = UI_ROW_TOGGLE; row->on = s->cards; break;
     case OPT_NETWORK: row->kind = UI_ROW_TOGGLE; row->on = s->network; break;
     case OPT_REGION: SDL_strlcpy(buf, settings_region_text[s->region], n); break;
+    case OPT_LANGUAGE: SDL_strlcpy(buf, s->english ? "English" : "Japanese", n); break;
     case OPT_LATENCY: {
         static const char *const lt[LATENCIES] = { "Auto", "On", "Off" };
         SDL_strlcpy(buf, lt[s->latency], n);
@@ -648,6 +652,7 @@ void option_change(settings *s, int o, int d)
     case OPT_CARDS: s->cards = !s->cards; break;
     case OPT_NETWORK: s->network = !s->network; break;
     case OPT_REGION: s->region = wrap(s->region, d, REGIONS); break;
+    case OPT_LANGUAGE: s->english = !s->english; break;
     case OPT_LATENCY: s->latency = wrap(s->latency, d, LATENCIES); break;
     case OPT_PACING: s->pacing = wrap(s->pacing, d, PACINGS); break;
     case OPT_LIMITER: s->limiter = wrap(s->limiter, d, LIMITERS); break;

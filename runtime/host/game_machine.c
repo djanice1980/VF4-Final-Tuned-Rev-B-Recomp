@@ -393,6 +393,8 @@ static void host_frame(sh4 *c)
         frame_fn(machine_frame, rgb, pw, !booted || (room && !hle_room_ready()), &in);
         unsigned p1 = 0;
         int coin = 0;
+        if (booted)
+            hle_locale_frame();
         if (booted && hle_room_frame(c, &p1, &coin)) {
             memset(&in, 0, sizeof in);
             in.player[0] = p1;
@@ -860,6 +862,11 @@ void game_machine_cards(int on)
 }
 
 /* ---- the board's region ---- */
+
+void game_machine_language(int english_on)
+{
+    hle_locale_language(english_on);
+}
 
 void game_machine_region(int country)
 {

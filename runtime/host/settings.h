@@ -169,6 +169,7 @@ typedef struct settings {
                                      * once the game has written it); "" none (the unit stays empty) */
     int network;            /* 1: the game's own NETWORK setting on; 0 off (the default: no network check at start) */
     int region;             /* REGION_*: the board's region, Japan by default (the game reads it as it starts) */
+    int english;            /* 1: the game's messages in English where the project has them; 0 (the default) as the game has them */
     int latency;            /* LATENCY_*: Auto by default; this PC's own choice in a two-PC game */
     int pacing;             /* PACING_*: Game clock by default */
     int limiter;            /* LIMITER_*: Auto by default */

@@ -337,6 +337,7 @@ void settings_defaults(settings *s)
      * so without one every player picks freely (docs/design.md section 42) */
     s->network = 0;
     s->region = REGION_JAPAN;
+    s->english = 0;
     s->latency = LATENCY_AUTO;
     s->pacing = PACING_GAME;
     s->limiter = LIMITER_AUTO;
@@ -467,6 +468,7 @@ static int choice(const char *v, const char *const *names, int count, int *out)
 static const char *const coins_names[] = { "free play", "arcade" };
 static const char *const onoff_names[] = { "off", "on" };
 static const char *const region_names[REGIONS] = { "japan", "usa", "export", "korea", "australia" };
+static const char *const language_names[] = { "japanese", "english" };
 static const char *const picture_names[PICTURES] = { "4:3", "16:10", "16:9", "21:9", "stretch" };
 
 const char *settings_picture_name(int picture)
@@ -706,6 +708,9 @@ int settings_load(settings *s, const char *path, void (*say)(const char *msg))
             } else if (!strcmp(name, "region")) {
                 if ((ok = choice(v, region_names, REGIONS, &x)))
                     s->region = x;
+            } else if (!strcmp(name, "language")) {
+                if ((ok = choice(v, language_names, 2, &x)))
+                    s->english = x;
             } else if (!strcmp(name, "latency")) {
                 if ((ok = choice(v, settings_latency_name, LATENCIES, &x)))
                     s->latency = x;
@@ -877,6 +882,8 @@ int settings_save(const settings *s, const char *path)
     PUT("region = %s            # japan | usa | export | korea | australia: the board's region, as the\n"
         "                       # cabinet's BIOS gives it (the warning screen, win streaks, ...)\n",
         region_names[s->region]);
+    PUT("language = %s       # japanese | english: the game's card and network messages as the game has\n"
+        "                       # them, or in English (the project's own translation)\n", language_names[s->english]);
     PUT("latency = %s          # auto | on | off: latency optimization in a two-PC game (rollback): this PC\n"
         "                       # guesses the other player's late controls and puts a wrong guess right\n"
         "                       # instead of waiting; auto turns it on when the connection needs it. It\n"

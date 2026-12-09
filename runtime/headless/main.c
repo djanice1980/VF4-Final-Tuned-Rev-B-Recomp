@@ -62,6 +62,7 @@ static void usage(void)
         "  --coverage        the same: record which instructions ran\n"
         "  --out DIR         where the reports go (default: out)\n"
         "  --hw-trace        print each new hardware access as it happens (twice: every access)\n"
+        "  --english         the game's messages in English where the project has them (recomp)\n"
         "  --cards           the cabinet has its two card reader/writer units (default: none, as before)\n"
         "  --net             the DIMM board's network side answers, with a stand-in for the servers behind it\n"
         "                    (default: no answer, as before; no real connection is made either way)\n"
@@ -114,6 +115,9 @@ static void wav_header(FILE *f, unsigned long long frames)
 static void wav_frame(sh4 *c)
 {
     (void)c;
+    hle_locale_frame();                 /* recomp: --english */
+    if (!wav_f)
+        return;
     int16_t buf[2 * 2048];
     unsigned n;
     while ((n = aica_audio_take(buf, 2048)) > 0) {
@@ -186,6 +190,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--coverage")) cfg.coverage = 1;
         else if (!strcmp(a, "--hw-trace")) cfg.hw_trace++;
         else if (!strcmp(a, "--cards")) hw_card_option = 1;
+        else if (!strcmp(a, "--english")) { hle_locale_language(1); machine_host_frame = wav_frame; }    /* recomp */
         else if (!strcmp(a, "--net")) hw_net_option = 1;
         else if (!strcmp(a, "--list-hle")) list_hle = 1;
         else if (!strcmp(a, "--interp")) interp = 1;      /* recomp */

@@ -13600,3 +13600,56 @@ its box in both.
 with nobody to throw (Goh's move B in its second version shows the
 reach alone). The editor does not take a Dural card, so her case does
 not arise there.
+
+## 141. Shun Di reddens in every region; English card and network messages (2026-12-09)
+
+**Why.** The board is a Japanese release. Its region setting changes
+eight things only (section 41), and one of them is that Shun Di's skin
+reddens as he drinks in Japan alone. Its text is Japanese in every
+region. Both were asked for: the reddening everywhere, and English for
+the menus and messages.
+
+**Shun Di.** `shun_drink_tint_apply` asks `system_param_country_get`
+and does nothing unless the answer is 0. `hle_locale.c` hooks its
+entry and writes 0 over the country word, and hooks
+`obj_set_materials_tint`, the first routine called after the question,
+to write the country back. Nothing else reads the word in between.
+
+**English.** A survey of the image found about 245 Japanese strings
+(EUC-JP), drawn with a font that has Latin letters too, and about 20
+pictures of Japanese messages. This first step covers the 90 strings
+of the card unit, card renewal, the network notices and the quest
+notices. `english_texts.h` has one row a string: its offset in
+main.bin, its length, the CRC-32 of its bytes and the English, written
+for this project. None of the game's text is in the repository. Once a
+vertical blank `hle_locale_frame` compares the Language setting with
+what is in memory; to switch, it checks each string's length, end and
+CRC, keeps the game's bytes in memory, and writes the English, which
+the generator has checked fits the room up to the next string. Back to
+Japanese restores the kept bytes. Lines of one message are separate
+strings of about 30 letters, so each English line is written to fit
+its own.
+
+**Setting.** `language = japanese | english` in settings.txt, a
+Language row on the Game tab of the menu and of the launcher,
+Japanese by default, applied at once. Off in a two-PC game, so both
+machines' memory stays alike.
+
+**Checked** (Linux, headless and hidden screen). All 90 strings
+replaced in the image; the card prompt on the character select screen
+reads in English in the game's font. In the Export region Shun Di's
+tint word went from FFFFFF to FFE3E3 over seven drinks and the country
+word still read 2 afterward. The menu row switches and the setting is
+written to the file.
+
+**Not checked.** Most of the 90 messages on screen (card faults and
+renewal need states not set up here). Switching back to Japanese in a
+run. The launcher's row. Windows. The Game tab of a release build,
+which has two rows more than the dev build tested: with Language it has
+eleven, and the note in menu.c says ten fit without scrolling. No
+control run of the game without the Shun Di hook was made; that it
+does nothing outside Japan is read from its code.
+
+**Left.** Mission and quest goals (about 147 strings, some joined
+from pieces in Japanese word order), command notes (23), and the
+pictures of text: card record labels, banners, region emblems.

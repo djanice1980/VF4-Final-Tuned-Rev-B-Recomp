@@ -1845,6 +1845,7 @@ static int SDLCALL machine_main(void *arg)
     }
     game_machine_cards(in_session ? sess.cards : cfg_.cards);
     game_machine_region(in_session ? sess.region : cfg_.region);
+    game_machine_language(!in_session && cfg_.english);     /* a two-PC game: both machines' memory alike */
     game_machine_clock(clock_start);
     int made = !game_machine_init(image_path, dimm_path, dimm_key, in_session || !silent, on_frame);
     if (made) {
@@ -4216,6 +4217,7 @@ static int menu_do(int a)
         game_machine_lighting(cfg_.lighting == LIGHTING_GPU);
         game_machine_every(cfg_.skip == SKIP_HALF ? 2 : 1);
         game_machine_detail(cfg_.detail == DETAIL_LOW && !in_session);    /* section 132 */
+        game_machine_language(cfg_.english && !in_session);      /* section 141 */
         gpu_render_flat_water(cfg_.detail == DETAIL_LOW && !in_session);
         gpu_render_occlusion(cfg_.occlusion == OCCLUSION_SSAO);
         upscaler_apply();

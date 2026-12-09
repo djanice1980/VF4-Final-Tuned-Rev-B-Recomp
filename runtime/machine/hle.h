@@ -33,6 +33,11 @@ int hle_music_tune(void);
 /* recomp: hle_room.c: the dressing room's scene. hle_room_want, hle_room_wanted, hle_room_ready and
  * hle_room_view from any thread; hle_room_frame once per vertical blank on the machine's thread (1 while
  * the room is wanted: *player and *coin are then player 1's controls for this vertical blank) */
+/* recomp: hle_locale.c: Shun Di reddens in every region; the game's messages in English when the host
+ * asks (hle_locale_language from any thread, hle_locale_frame once a vertical blank on the machine's) */
+void hle_locale_install(sh4 *c);
+void hle_locale_language(int english_on);
+void hle_locale_frame(void);
 void hle_room_install(sh4 *c);
 void hle_room_want(int want);
 int hle_room_wanted(void);

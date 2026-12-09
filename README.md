@@ -723,10 +723,14 @@ next restart. Network is the game's own network setting, off by default: off,
 the game skips its network check as it starts (there is no network
 service yet, so on only waits and reports a time-out). Region is the
 board's region, which on a cabinet comes from its BIOS: Japan (the
-default) shows the warning screen at power on, win streaks in Japanese
-and Shun Di reddening as he drinks; USA, Export, Korea and Australia skip
-the warning and show win streaks in English, and USA adds a rating screen
-to the attract loop. The game's text is the same in every region. Operator
+default) shows the warning screen at power on and win streaks in
+Japanese; USA, Export, Korea and Australia skip the warning and show win
+streaks in English, and USA adds a rating screen to the attract loop.
+Shun Di reddens as he drinks in every region (after 0.5.41; the game does
+it in Japan only). The game's text is the same in every region, and it is
+Japanese: Language (after 0.5.41) puts this project's English in place of
+the card and network messages, and leaves the rest as the game has it. It
+is off in a two-PC game. Operator
 test menu presses the cabinet's Test switch and shows the operator bar,
 where A is Test and X is Service until B or the test menu's EXIT. Restart
 the game turns the cabinet off and on (records, settings and cards are
