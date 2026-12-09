@@ -156,7 +156,7 @@ gamepad's View + Menu held): it pauses the game, changes
 settings, reaches test mode from a gamepad, restarts and quits. Two
 players can play each other on two PCs on one network, and a PC can join
 a game going on with the host's join code. The latest
-release, 0.5.36 (Windows, and the Steam Deck through Proton), is on the
+release, 0.5.37 (Windows, and the Steam Deck through Proton), is on the
 Releases page; from 0.5.31 on it has a package for Linux PCs too, whose
 launcher builds the native game. The plan, with its
 milestones: [docs/design.md](docs/design.md).
@@ -779,7 +779,18 @@ the game has written it). Its **Edit player 1's card** and **Edit player
 2's card** open the same card editor in the menu (Esc or B saves and goes
 back, Cancel at its foot leaves the card as it was); the changes go onto
 the card as the menu closes, and onto a card a game is using (from Start
-to the end of the match) once the game lets go of it, keeping the game's own record and games left. On a cabinet the ring name was set
+to the end of the match) once the game lets go of it, keeping the game's own record and games left. Since
+0.5.37 the editor is a **dressing room**: the card's fighter stands
+beside the rows on the game's plain stage, wearing what the card says,
+and follows each change before it is saved. Drag the fighter to turn it
+(or A and D, or a gamepad's right stick), come nearer with the wheel (W
+and S, the triggers), look higher and lower with R and F, and reset with
+X or a right click. Your game is kept while the editor is open and goes
+on where it was when it closes. Only the game can draw a fighter, so the
+launcher's Edit starts the game for that one card and comes back when
+the editor closes (where a Linux launcher plays the Windows game through Steam, the launcher's
+own editor opens: the same rows without the fighter). A two-PC game
+shows the rows without the fighter. On a cabinet the ring name was set
 on VF.NET and ranks above 10th dan came from it; here the editor sets the
 name, and a card goes as far as 10th dan.
 
