@@ -13309,3 +13309,68 @@ attract sequence was tried. Player 2's card from the menu.
 **Open.** An item number the character does not have shows nothing:
 the valid numbers are in the game's own table, not read yet. The rows
 show numbers, not names. Moves and the title rank have no rows.
+
+## 136. The dressing room inside the launcher (2026-12-09)
+
+**Why.** Section 135's launcher Edit started the game with its window:
+the launcher hid, the game opened as its settings say (full screen for
+most), started up, and only then showed the editor; closing it brought
+the launcher back. It worked and felt heavy: a screen taken over and
+given back for one card.
+
+**What.** The launcher keeps its window and its own card editor (the
+same rows, `card_editor.h`). Beside the rows is the fighter's box. The
+game runs without a window (`--room-serve WxH`, beside `--art`'s
+windowless run): it starts straight as the dressing room
+(`game_machine_room(1)` before the machine starts: one start-up, not a
+start-up and then the room's), with a blank cabinet and the default
+settings, on the GPU the player chose for the game, silent, and writes
+nothing of the player's (its log is `room.log`, so `vf4ft.log` stays the
+last game's). Each new picture of the standing fighter is cut to the
+box's shape around the picture's middle, brought to the size the
+launcher asked for (its box in the window's pixels, 720 high at most)
+and written to the game's standard output: 16 bytes of heading ("VFRM",
+width, height, the vertical blank) and the pixels. Nothing while the
+game starts up or loads a fighter again: the launcher's box says
+"Loading the dressing room" first and keeps the last picture later.
+
+The launcher writes lines to the game's standard input: `look` with the
+card as the rows have it now (256 hex digits), its character and the
+costume set of the tab shown, whenever that changes; `view` with a turn,
+a zoom factor and a raise; `reset`; `quit`. The input's end is quit
+too, so the game never outlives the launcher. The game's own printing
+is taken off its standard output first (`pipe_io.c`: the output is kept
+aside and the C library's is pointed nowhere), so that only pictures
+travel there.
+
+A thread of the launcher's reads the pictures as they come (the game
+waits for its reader) and keeps the newest whole one; the loop puts it
+into a texture and draws it in the box. On Linux the pipe is made 1 MiB.
+
+The view's moves are the menu's: a drag, the wheel over the box, a right
+click, A D W S R F X, a gamepad's right stick and triggers.
+
+**One way out here too.** Back (Esc or B) leaves; with a change it asks
+Save, Don't save or Keep editing (the game's menu has asked since
+0.5.38). The page's Save and Cancel buttons are gone.
+
+**Where there is no box.** A Linux launcher with the Windows game (it
+plays through Steam), plain Wine before Play's warning, no GPU renderer
+(the game ends with 3), a game that does not know the option or ends:
+the rows alone, at their full width.
+
+`--edit-card` (section 135) stays in the game; the launcher no longer
+uses it.
+
+**Tests.** `work/sync-kit/serve_drive.py` stands in for the launcher
+(the game alone, Linux and the Windows game under Wine). The launcher's
+`--shot-keys` took `press:edit`, `wait:room`, `sleep:MS` and
+`save:FILE` for the whole thing on a hidden screen: the Linux pair
+under gamescope, the Windows pair under Wine in a nested KWin (told it
+is Proton). Seen: the loading box, the fighter, a costume's tab, a turn
+by keys, a color change, the question on leaving, Don't save leaving
+the card's file as it was, and no game left running. Not tried: the
+mouse and a gamepad in the box, Windows itself, a 4K window.
+
+**Open.** The fighter takes about six seconds to appear (the game's
+start-up to the room, 4600 vertical blanks as fast as they go).

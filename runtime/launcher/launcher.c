@@ -673,6 +673,7 @@ static void program_path(char *out, size_t n)
 enum { K_NONE, K_BUILD, K_UPDATE, K_STEAM, K_STEAM_PLAY, K_STEAM_CHECK, K_ART };
 static SDL_Process *proc;
 static SDL_Process *game_proc;      /* the game, while it runs (the launcher hides meanwhile) */
+static SDL_Process *room_proc;      /* the game without a window, for the card editor's dressing room (below) */
 static SDL_IOStream *proc_out, *proc_in;
 static int proc_kind, last_kind;     /* last_kind: the last build's (Try again does it again) */
 static Uint64 proc_t0, cancel_at;   /* ms */
@@ -698,7 +699,7 @@ static void win_show(void);
 
 /* a note over the Play page (Add to Steam's, and Play's under plain Wine): only its buttons answer */
 enum { POP_NONE, POP_FROM_STEAM, POP_CLOSE_STEAM, POP_ADDED, POP_WINE, POP_RENAME, POP_DELETE, POP_RINGNAME, POP_TWO,
-       POP_JOIN, POP_CODE, POP_UPSCALER, POP_DLSS_ASK };
+       POP_JOIN, POP_CODE, POP_UPSCALER, POP_DLSS_ASK, POP_LEAVE };
 static int pop;
 static int steam_proton;            /* the tool set Proton for the entry */
 static void pop_open(int kind);
@@ -1019,8 +1020,6 @@ static int pump_process(void)
 
 static void take_game_request(void);
 static int upd_auto;        /* (updates, below) */
-static char edit_run[64];   /* the Cards tab's Edit started the game for this card (the dressing room, below) */
-static void edit_run_over(int code);
 
 static void watch_game(void)
 {
@@ -1032,11 +1031,6 @@ static void watch_game(void)
         game_proc = NULL;
         say("the game ended%s", code == GAME_EXIT_LAUNCHER ? ": its menu's Open the launcher" : "");
         take_game_request();        /* "Update when I quit" in the game's menu */
-        if (edit_run[0]) {
-            /* the card editor's run: back on the Cards tab however it ended (its window closed too) */
-            edit_run_over(code);
-            code = code == 0 ? GAME_EXIT_LAUNCHER : code;
-        }
         if (code == 0 && !upd_auto) {
             /* the game's Quit (or its window closed): the launcher goes too.
              * Its menu's Open the launcher is the way back here (code 64) */
@@ -1557,6 +1551,8 @@ static Sint32 loop_wait_ms(void)
         due = SDL_min(due, now + SDL_MS_TO_NS(50));
     if (game_proc)
         due = SDL_min(due, now + SDL_MS_TO_NS(100));
+    if (room_proc)      /* the dressing room: its reader wakes the loop for a picture; this for a gamepad's stick */
+        due = SDL_min(due, now + SDL_MS_TO_NS(16));
     /* hidden or minimized, nothing moving is seen (and the game's run skips draw(), which would
      * have moved wake_due on); shown again, SDL's event about it wakes the loop */
     if (wake_due && !(SDL_GetWindowFlags(win) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED)))
@@ -1610,7 +1606,7 @@ enum {
     B_REBUILD, B_FILES, B_UPDATE, B_DONE, B_UPD_NOW, B_UPD_CLOSE, B_UPD_CANCEL, B_CHECK, B_USE_FOUND, B_GAME_DIR,
     B_DIRECT, B_POP_OK, B_POP_RETRY, B_POP_PLAY, B_POP_STEAM, B_POP_YES,
     B_CP_P1, B_CP_P2, B_CP_EDIT, B_CP_NEW, B_CP_COPY, B_CP_RENAME, B_CP_DELETE, B_ED_SAVE, B_ED_CANCEL,
-    B_TWO, B_POP_HOST, B_POP_HOST2, B_POP_JOIN, B_POP_JOIN_GO, B_POP_CODE_GO, B_POP_FETCH, B_POP_DLSS_YES, B_COUNT
+    B_TWO, B_POP_HOST, B_POP_HOST2, B_POP_JOIN, B_POP_JOIN_GO, B_POP_CODE_GO, B_POP_FETCH, B_POP_DLSS_YES, B_POP_NOSAVE, B_COUNT
 };
 static int focus = -1;
 #define HITS 24
@@ -1683,7 +1679,7 @@ static int enabled(int b)
     case B_CP_P1: case B_CP_P2: case B_CP_EDIT: case B_CP_NEW: case B_CP_COPY: case B_CP_RENAME:
     case B_CP_DELETE: case B_POP_YES:
         return cp_enabled(b);
-    case B_ED_SAVE: case B_ED_CANCEL: return 1;
+    case B_ED_SAVE: case B_ED_CANCEL: case B_POP_NOSAVE: return 1;
 #ifdef _WIN32
     case B_TARGET: return 0;
 #endif
@@ -2042,8 +2038,10 @@ static int page_buttons(int *ids)
         }
         if (pop == POP_CLOSE_STEAM)
             ids[n++] = B_POP_RETRY;
-        if (pop == POP_RENAME || pop == POP_DELETE || pop == POP_RINGNAME)
+        if (pop == POP_RENAME || pop == POP_DELETE || pop == POP_RINGNAME || pop == POP_LEAVE)
             ids[n++] = B_POP_YES;
+        if (pop == POP_LEAVE)
+            ids[n++] = B_POP_NOSAVE;
         if (pop == POP_TWO) {
             ids[n++] = B_POP_HOST;
             ids[n++] = B_POP_HOST2;
@@ -2102,7 +2100,7 @@ static int page_buttons(int *ids)
             ids[n++] = B_CHECK;
         break;
     case P_SETTINGS: ids[n++] = B_DONE; break;
-    case P_EDIT: ids[n++] = B_ED_CANCEL; ids[n++] = B_ED_SAVE; break;
+    case P_EDIT: break;         /* its way out is Back, which asks (ed_back) */
     }
     return n;
 }
@@ -2477,56 +2475,313 @@ static void ed_open(void)
     say("card editor: %s%s", ed_name, fresh ? " (made a ready card on Save)" : "");
 }
 
-/* The Cards tab's Edit (docs/design.md section 135). The fighter can only be drawn by the game,
- * so Edit starts the game for the one card (--edit-card): it opens its menu's card editor with the
- * dressing room and ends when the editor closes, and this window comes back on the Cards tab. Where the
- * game cannot be started that way (it plays through Steam, or under plain Wine, whose warning is Play's
- * to give), or does not start, the editor here opens instead: the same rows without the fighter. */
-static void ed_start(void)
+/* The dressing room in the card editor (docs/design.md section 136). The fighter can only be drawn by
+ * the game, so the editor starts the game without a window (--room-serve): it starts up as the dressing
+ * room and writes each picture of the fighter to its standard output, which is shown in a box between
+ * the rows and the row's text. Its standard input takes the card as the rows have it and the view's
+ * moves. Until the first picture the box says that it is loading; the rows work meanwhile. Where the
+ * game cannot be started so (it is the Windows game on a Linux launcher, or runs under plain Wine before
+ * Play's warning), or does not start, or ends, there is no box: the rows as before. */
+#define ROOM_ROWS_W 340.0f
+#define ROOM_X 396.0f
+#define ROOM_W 224.0f
+#define ROOM_TEXT_X 634.0f
+static SDL_IOStream *room_out, *room_in;
+/* the reader's thread takes what the game writes as it comes (the game waits for its reader), and keeps
+ * the newest whole picture for the loop */
+static SDL_Thread *room_thread;
+static SDL_Mutex *room_lock;
+static Uint8 *room_new;             /* under room_lock: the newest whole picture, not shown yet */
+static int room_new_w, room_new_h, room_new_on;
+static SDL_AtomicInt room_end;      /* the loop's: the reader stops */
+static SDL_AtomicInt room_bad;      /* the reader's: what came is not a picture */
+static SDL_Texture *room_tex;       /* the newest picture */
+static int room_tw, room_th, room_pics;
+static int room_on;                 /* 0 no box, 1 loading, 2 a picture is shown */
+static char room_look[400];         /* the card line sent last */
+static int room_drag;               /* the left button went down in the box */
+static float room_zoom = 1.0f;      /* as the game has it: a drag up or down counts for less when near */
+static Uint64 room_tick;
+
+static float ed_rows_w(void)
 {
-    if (st_row >= cp_n)
-        return;
-    int direct = built && !game_proc && !proc && !(plain_wine && !wine_warned);
-#ifndef _WIN32
-    direct = direct && built_linux;
-#endif
-    if (direct) {
-        char prog[1100];
-        program_path(prog, sizeof prog);
-        const char *args[] = {prog, "--edit-card", cp_names[st_row], NULL};
-        SDL_strlcpy(edit_run, cp_names[st_row], sizeof edit_run);
-        if (start(K_NONE, args, 0) == 0) {
-            say("card editor: started %s for %s (the dressing room)", prog, edit_run);
-            return;
-        }
-        edit_run[0] = 0;
-        say("card editor: the game did not start: the rows here");
+    return room_on ? ROOM_ROWS_W : 540.0f;
+}
+
+static int room_has(float x, float y)
+{
+    return room_on == 2 && x >= ROOM_X && x < ROOM_X + ROOM_W && y >= 164 && y < 164 + 336;
+}
+
+static void room_say(const char *line)
+{
+    if (room_in && SDL_WriteIO(room_in, line, strlen(line)) != strlen(line)) {
+        SDL_CloseIO(room_in);       /* the game has gone: room_poll sees its end */
+        room_in = NULL;
     }
-    ed_open();
 }
 
-/* that run ended: the card as it is now */
-static void edit_run_over(int code)
+/* the view moved: turned by degrees, nearer by a factor, raised by meters, and by a drag's share of the
+ * figure's height */
+static void room_view(float turn, float nearer, float raise, float drag)
 {
-    char name[sizeof edit_run];
-    SDL_strlcpy(name, edit_run, sizeof name);
-    edit_run[0] = 0;
-    say("card editor: the game's editor closed for %s (code %d)", name, code);
-    page = P_SETTINGS;
-    st_tab = T_CARDS;
-    cp_refresh(name);
-    focus = B_CP_EDIT;
-    cp_focus_fix();
+    char line[120];
+    if (room_on != 2)
+        return;
+    room_zoom = SDL_clamp(room_zoom * nearer, 1.0f, 4.0f);
+    SDL_snprintf(line, sizeof line, "view %.3f %.4f %.4f %.4f\n", turn, nearer, raise, drag);
+    room_say(line);
 }
 
-/* Save (or Cancel): back to the Cards tab */
+static void room_reset(void)
+{
+    room_zoom = 1.0f;
+    room_say("reset\n");
+}
+
+static void room_stop(void)
+{
+    if (room_proc) {
+        room_say("quit\n");
+        if (room_in)
+            SDL_CloseIO(room_in);
+        room_in = NULL;
+        Uint64 t = SDL_GetTicks();
+        int code = 0;
+        bool over;
+        /* (it may be in the middle of writing a picture: the reader still reads) */
+        while (!(over = SDL_WaitProcess(room_proc, false, &code)) && SDL_GetTicks() - t < 1500)
+            SDL_Delay(5);
+        if (!over) {
+            SDL_KillProcess(room_proc, true);
+            SDL_WaitProcess(room_proc, true, &code);
+        }
+        SDL_SetAtomicInt(&room_end, 1);
+        if (room_thread)
+            SDL_WaitThread(room_thread, NULL);
+        room_thread = NULL;
+        say("dressing room: the game's run ended%s (%d pictures shown)", over ? "" : " (stopped)", room_pics);
+        SDL_DestroyProcess(room_proc);
+    }
+    room_proc = NULL;
+    room_out = room_in = NULL;
+    room_on = room_drag = 0;
+    room_look[0] = 0;
+}
+
+static void wake_loop(void);
+
+/* the reader: pictures are 16 bytes of heading ("VFRM", width, height, vertical blank, 0) and their pixels */
+static int SDLCALL room_reader(void *arg)
+{
+    SDL_IOStream *in = arg;
+    Uint8 *buf = NULL;
+    size_t len = 0, cap = 0;
+    while (!SDL_GetAtomicInt(&room_end)) {
+        if (cap - len < 262144) {
+            size_t more = cap ? cap * 2 : 4u << 20;
+            Uint8 *b = SDL_realloc(buf, more);
+            if (!b)
+                break;
+            buf = b;
+            cap = more;
+        }
+        size_t n = SDL_ReadIO(in, buf + len, cap - len);
+        if (!n) {
+            if (SDL_GetIOStatus(in) != SDL_IO_STATUS_NOT_READY)
+                break;              /* its end: the loop sees the process end */
+            SDL_Delay(1);
+            continue;
+        }
+        len += n;
+        size_t at = 0;
+        const Uint8 *newest = NULL;
+        int nw = 0, nh = 0;
+        while (len - at >= 16) {
+            const Uint8 *h = buf + at;
+            int w = h[4] | h[5] << 8, hh = h[6] | h[7] << 8;
+            if (memcmp(h, "VFRM", 4) || w < 16 || hh < 16 || w > 1280 || hh > 1920) {
+                SDL_SetAtomicInt(&room_bad, 1);
+                SDL_free(buf);
+                wake_loop();
+                return 0;
+            }
+            size_t all = 16 + (size_t)w * hh * 4;
+            if (len - at < all)
+                break;
+            newest = h + 16;
+            nw = w;
+            nh = hh;
+            at += all;
+        }
+        if (newest) {
+            SDL_LockMutex(room_lock);
+            if (nw != room_new_w || nh != room_new_h) {
+                SDL_free(room_new);
+                room_new = SDL_malloc((size_t)nw * nh * 4);
+                room_new_w = nw;
+                room_new_h = nh;
+            }
+            if (room_new) {
+                memcpy(room_new, newest, (size_t)nw * nh * 4);
+                room_new_on = 1;
+            }
+            SDL_UnlockMutex(room_lock);
+            wake_loop();
+        }
+        if (at) {
+            memmove(buf, buf + at, len - at);
+            len -= at;
+        }
+    }
+    SDL_free(buf);
+    return 0;
+}
+
+static void room_start(void)
+{
+    room_stop();
+    int can = built && !game_proc && !proc && !(plain_wine && !wine_warned);
+#ifndef _WIN32
+    can = can && built_linux;
+#endif
+    if (!can) {
+        say("dressing room: not here (the game cannot be started for it): the rows alone");
+        return;
+    }
+    /* the box in the window's pixels, no higher than 720: larger is drawn larger from that */
+    int pw = 0, ph = 0;
+    SDL_GetRenderOutputSize(ren, &pw, &ph);
+    float k = SDL_min((float)pw / LW, (float)ph / LH);
+    int h = SDL_clamp((int)(336 * k + 0.5f), 240, 720) & ~1, w = (int)(h * ROOM_W / 336.0f + 0.5f) & ~1;
+    char prog[1100], size[32];
+    program_path(prog, sizeof prog);
+    SDL_snprintf(size, sizeof size, "%dx%d", w, h);
+    const char *args[] = {prog, "--room-serve", size, NULL};
+    SDL_PropertiesID pr = SDL_CreateProperties();
+    SDL_SetPointerProperty(pr, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
+    SDL_SetNumberProperty(pr, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
+    SDL_SetNumberProperty(pr, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+    SDL_SetNumberProperty(pr, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
+    room_proc = SDL_CreateProcessWithProperties(pr);
+    SDL_DestroyProperties(pr);
+    if (!room_proc) {
+        say("dressing room: cannot start %s: %s: the rows alone", prog, SDL_GetError());
+        return;
+    }
+    room_out = SDL_GetProcessOutput(room_proc);
+    room_in = SDL_GetProcessInput(room_proc);
+    if (!room_lock)
+        room_lock = SDL_CreateMutex();
+    SDL_SetAtomicInt(&room_end, 0);
+    SDL_SetAtomicInt(&room_bad, 0);
+    room_new_on = 0;
+    room_thread = room_out ? SDL_CreateThread(room_reader, "room reader", room_out) : NULL;
+    if (!room_thread) {
+        say("dressing room: no reader for the game's pictures: the rows alone");
+        room_on = 0;
+        room_stop();
+        return;
+    }
+    room_on = 1;
+    room_pics = 0;
+    room_zoom = 1.0f;
+    room_tick = SDL_GetTicksNS();
+    say("dressing room: started %s --room-serve %s", prog, size);
+}
+
+/* a turn of the loop: the card as the rows have it now goes to the game when it changed; the pictures
+ * that came are read, and the newest whole one is shown; a gamepad's right stick and triggers move the view */
+static void room_poll(void)
+{
+    if (!room_proc)
+        return;
+    if (page != P_EDIT) {
+        room_stop();
+        return;
+    }
+    Uint64 now = SDL_GetTicksNS();
+    float dt = SDL_min((float)(now - room_tick) / 1e9f, 0.1f);
+    room_tick = now;
+    {
+        static const char hex[] = "0123456789abcdef";
+        Uint8 card[CARD_SIZE];
+        char line[sizeof room_look];
+        memcpy(card, ed_card, CARD_SIZE);
+        card_fields_put(card, &ed.f);
+        int at = SDL_snprintf(line, sizeof line, "look %d %d ", ed.f.chara, ed.tab ? ed.tab - 1 : -1);
+        for (int i = 0; i < CARD_SIZE; i++) {
+            line[at++] = hex[card[i] >> 4];
+            line[at++] = hex[card[i] & 15];
+        }
+        line[at++] = '\n';
+        line[at] = 0;
+        if (strcmp(line, room_look)) {
+            SDL_strlcpy(room_look, line, sizeof room_look);
+            room_say(line);
+        }
+    }
+    if (SDL_GetAtomicInt(&room_bad)) {
+        say("dressing room: what the game wrote is not a picture: the rows alone");
+        room_stop();
+        return;
+    }
+    SDL_LockMutex(room_lock);
+    if (room_new_on) {
+        int nw = room_new_w, nh = room_new_h;
+        if (!room_tex || nw != room_tw || nh != room_th) {
+            if (room_tex)
+                SDL_DestroyTexture(room_tex);
+            room_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, nw, nh);
+            room_tw = nw;
+            room_th = nh;
+        }
+        if (room_tex && SDL_UpdateTexture(room_tex, NULL, room_new, nw * 4)) {
+            if (!room_pics++)
+                say("dressing room: the first picture, %d x %d", nw, nh);
+            room_on = 2;
+        }
+        room_new_on = 0;
+    }
+    SDL_UnlockMutex(room_lock);
+    int code = 0;
+    if (SDL_WaitProcess(room_proc, false, &code)) {
+        say("dressing room: the game's run ended by itself (code %d): the rows alone", code);
+        room_stop();
+        return;
+    }
+    /* a gamepad: the right stick turns and looks higher or lower, the triggers come nearer and go back */
+    if (room_on == 2 && !pop) {
+        float rx = 0, ry = 0, zr = 0;
+        int count = 0;
+        SDL_JoystickID *ids = SDL_GetGamepads(&count);
+        for (int i = 0; ids && i < count; i++) {
+            SDL_Gamepad *g = SDL_GetGamepadFromID(ids[i]);
+            if (!g)
+                continue;
+            float x = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTX) / 32767.0f;
+            float y = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTY) / 32767.0f;
+            float z = (SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) -
+                       SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER)) / 32767.0f;
+            if (SDL_fabsf(x) > 0.25f) rx += x;
+            if (SDL_fabsf(y) > 0.25f) ry += y;
+            if (SDL_fabsf(z) > 0.15f) zr += z;
+        }
+        SDL_free(ids);
+        if (rx != 0 || ry != 0 || zr != 0)
+            room_view(rx * 150.0f * dt, SDL_expf(zr * 1.2f * dt), -ry * 0.9f * dt, 0);
+    }
+}
+
+/* the editor closes, with its changes saved or not: back to the Cards tab */
 static void ed_close(int save)
 {
+    room_stop();
     if (save && (ed.fresh || ced_changed(&ed))) {
         card_fields_put(ed_card, &ed.f);
         cp_write(ed_name, ed_card);
     } else {
-        say("card editor: %s %s", ed_name, save ? "unchanged" : "left as it was (Cancel)");
+        say("card editor: %s %s", ed_name, save ? "unchanged" : "left as it was");
     }
     page = P_SETTINGS;
     st_tab = T_CARDS;
@@ -2556,6 +2811,15 @@ static void ed_name_set(void)
     focus = -1;
 }
 
+/* Back: a card with changes asks what to do with them first (POP_LEAVE) */
+static void ed_back(void)
+{
+    if (ed.fresh || ced_changed(&ed))
+        pop_open(POP_LEAVE);
+    else
+        ed_close(0);
+}
+
 static void ed_event(const SDL_Event *e)
 {
     if (e->type != SDL_EVENT_KEY_DOWN && e->type != SDL_EVENT_GAMEPAD_BUTTON_DOWN)
@@ -2580,8 +2844,20 @@ static void ed_event(const SDL_Event *e)
     else if (k == SDLK_BACKSPACE || face == UI_IN_DEFAULT) {
         ced_undo(&ed);
         say("card editor: changes undone");
-    } else if (k == SDLK_ESCAPE || face == UI_IN_BACK)
-        ed_close(1);
+    } else if (k == SDLK_ESCAPE || face == UI_IN_BACK) {
+        ed_back();
+    } else if (room_on == 2 && k >= 0) {
+        /* the dressing room's view, as in the game's menu */
+        if (k == SDLK_A) room_view(-10.0f, 1.0f, 0, 0);
+        else if (k == SDLK_D) room_view(10.0f, 1.0f, 0, 0);
+        else if (k == SDLK_W) room_view(0, 1.15f, 0, 0);
+        else if (k == SDLK_S) room_view(0, 1.0f / 1.15f, 0, 0);
+        else if (k == SDLK_R) room_view(0, 1.0f, 0.08f, 0);
+        else if (k == SDLK_F) room_view(0, 1.0f, -0.08f, 0);
+        else if (k == SDLK_X) room_reset();
+    } else if (room_on == 2 && g == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
+        room_reset();
+    }
 }
 
 /* the Cards tab's keys and buttons (its own: the list, then the bar) */
@@ -3472,14 +3748,18 @@ static void press(int b)
             break;
         }
         focus = pop == POP_WINE ? B_PLAY : pop == POP_RENAME ? B_CP_RENAME : pop == POP_DELETE ? B_CP_DELETE
-              : pop == POP_RINGNAME ? -1 : pop == POP_TWO ? B_TWO : B_STEAM;
+              : pop == POP_RINGNAME || pop == POP_LEAVE ? -1 : pop == POP_TWO ? B_TWO : B_STEAM;
         if (pop == POP_WINE)
             two_req[0] = 0;         /* Cancel: not a two-PC game either */
         pop = POP_NONE;
         break;
     case B_CP_P1:
     case B_CP_P2: cp_assign(b == B_CP_P2); break;
-    case B_CP_EDIT: ed_start(); break;
+    case B_CP_EDIT:
+        ed_open();
+        if (page == P_EDIT)
+            room_start();
+        break;
     case B_CP_NEW: cp_new(); break;
     case B_CP_COPY: cp_copy(); break;
     case B_CP_RENAME:
@@ -3494,6 +3774,14 @@ static void press(int b)
             cp_delete();
         else if (pop == POP_RINGNAME)
             ed_name_set();
+        else if (pop == POP_LEAVE) {
+            pop = POP_NONE;
+            ed_close(1);
+        }
+        break;
+    case B_POP_NOSAVE:
+        pop = POP_NONE;
+        ed_close(0);
         break;
     case B_ED_SAVE: ed_close(1); break;
     case B_ED_CANCEL: ed_close(0); break;
@@ -4046,20 +4334,33 @@ static void draw_edit(void)
     int n = ced_rows(&ed);
     for (int i = 0; i < n; i++)
         ced_row(&ed, i, &rows[i], vals[i], sizeof vals[i], &abouts[i]);
-    float ry = 164, rh = 336;
-    ui_rows(40, ry, 540, rh, 42, rows, n, ed.row, &ed.top);
-    ui_about(604, ry, LW - 40 - 604, rh, rows[ed.row].label, abouts[ed.row], ced_note(&ed));
+    float ry = 164, rh = 336, ax = 604;
+    ui_rows(40, ry, ed_rows_w(), rh, 42, rows, n, ed.row, &ed.top);
+    if (room_on) {
+        /* the dressing room's box: the game's pictures of the fighter (room_poll) */
+        ui_round_line(ROOM_X, ry, ROOM_W, rh, 14, 1, UI_LINE, UI_BG);
+        if (room_on == 2 && room_tex)
+            ui_image(room_tex, ROOM_X + 4, ry + 4, ROOM_W - 8, rh - 8);
+        else
+            ui_wrap(UI_REGULAR, 14.5f, ROOM_X + 28, ry + rh / 2 - 20, ROOM_W - 56, 21, UI_FAINT,
+                    "Loading the dressing room");
+        ax = ROOM_TEXT_X;
+    }
+    /* with the box, the text's panel ends above the lines on how the view is moved */
+    ui_about(ax, ry, LW - 40 - ax, room_on == 2 ? rh - 66 : rh, rows[ed.row].label, abouts[ed.row], ced_note(&ed));
+    if (room_on == 2)
+        ui_wrap(UI_REGULAR, 12.5f, ax + 6, ry + rh - 46, LW - 40 - ax - 12, 17, UI_FAINT,
+                "Turn: drag, the right stick, or A and D. Nearer: the wheel, the triggers, or W and S. "
+                "Higher: R and F. X or a right click resets.");
     static const ui_hint hints[] = {
         { "Choose", { UI_IN_UPDOWN, UI_IN_NONE } }, { "Change", { UI_IN_LEFTRIGHT, UI_IN_NONE } },
         { "Tabs", { UI_IN_PREV, UI_IN_NEXT } }, { "Undo", { UI_IN_DEFAULT, UI_IN_NONE } },
     };
     ui_fill(40, 516, LW - 80, 1, UI_LINE);
     ui_hints(40, 558, 24, hints, 4, 0);
-    static const ui_hint save_hint[] = { { "Save", { UI_IN_BACK, UI_IN_NONE } } };
-    float w = button_w("Save"), cw = button_w("Cancel");
-    button(B_ED_SAVE, LW - 40 - w, 536, w, 44, "Save", 1, -1);
-    button(B_ED_CANCEL, LW - 40 - w - 12 - cw, 536, cw, 44, "Cancel", 0, -1);
-    ui_hints(LW - 40 - w - 12 - cw - 24, 558, 24, save_hint, 1, 2);
+    /* one way out: Back, which asks about changes (ed_back) */
+    static const ui_hint back_hint[] = { { "Back", { UI_IN_BACK, UI_IN_NONE } } };
+    ui_hints(LW - 40, 558, 24, back_hint, 1, 2);
 }
 
 /* the Picture tab's GPU and Display lists (devices.h). The GPUs are listed
@@ -4247,13 +4548,14 @@ static void pop_open(int kind)
               : kind == POP_RENAME      ? "Cards: Rename"
               : kind == POP_DELETE      ? "Cards: Delete (it asks first)"
               : kind == POP_RINGNAME    ? "card editor: the ring name"
+              : kind == POP_LEAVE       ? "card editor: Back with changes (Save, Don't save, Keep editing)"
               : kind == POP_TWO         ? "Two PCs: Host as player 1, Host as player 2, or Join"
               : kind == POP_JOIN        ? "Two PCs: Join's page, the host's address"
               : kind == POP_CODE        ? "Two PCs: Join's page, the host's join code"
                                         : "Add to Steam: the note that it was added");
     pop = kind;
     focus = kind == POP_CLOSE_STEAM ? B_POP_RETRY : kind == POP_WINE ? B_POP_STEAM
-          : kind == POP_RENAME || kind == POP_RINGNAME ? B_POP_YES
+          : kind == POP_RENAME || kind == POP_RINGNAME || kind == POP_LEAVE ? B_POP_YES
           : kind == POP_TWO ? (two_choice == TWO_HOST2 ? B_POP_HOST2 : two_choice == TWO_JOIN ? B_POP_JOIN : B_POP_HOST)
           : kind == POP_JOIN ? B_POP_JOIN_GO : kind == POP_CODE ? B_POP_CODE_GO
           : kind == POP_UPSCALER && upf == UF_ASK ? B_POP_FETCH : kind == POP_DLSS_ASK ? B_POP_DLSS_YES : B_POP_OK;
@@ -4357,6 +4659,10 @@ static void draw_pop(void)
         text = "The six digits the host's game shows with its address (and in its menu, Join code). Each code "
                "works once.";
         break;
+    case POP_LEAVE:
+        t = "Leave the card editor";
+        text = ed.fresh ? "This card is new. Save it?" : "This card has changes. Save them?";
+        break;
     case POP_RINGNAME:
         t = "Ring name";
         text = "The name the game shows for this player: up to 20 letters (A to Z, without accents), numbers, "
@@ -4410,7 +4716,14 @@ static void draw_pop(void)
                    "On a Steam Deck, Steam + X shows the keyboard.");
     }
     float by = y0 + h - 36 - BTN_H, bx = x0 + w - 36;
-    if (pop == POP_RENAME || pop == POP_DELETE || pop == POP_RINGNAME) {
+    if (pop == POP_LEAVE) {     /* Back and Esc keep editing: a second press never saves or loses anything */
+        bx -= button_w("Keep editing");
+        button(B_POP_OK, bx, by, 0, BTN_H, "Keep editing", 0, -1);
+        bx -= 14 + button_w("Don't save");
+        button(B_POP_NOSAVE, bx, by, 0, BTN_H, "Don't save", 0, -1);
+        bx -= 14 + button_w("Save");
+        button(B_POP_YES, bx, by, 0, BTN_H, "Save", 1, -1);
+    } else if (pop == POP_RENAME || pop == POP_DELETE || pop == POP_RINGNAME) {
         const char *yes = pop == POP_RENAME ? "Rename" : pop == POP_DELETE ? "Delete" : "OK";
         bx -= button_w("Cancel");
         button(B_POP_OK, bx, by, 0, BTN_H, "Cancel", 0, -1);
@@ -4594,7 +4907,23 @@ static void mouse_event(SDL_Event *e)
                 settings_press(r);
         }
     }
-    if (page == P_EDIT && !pop && e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+    if (page == P_EDIT && !pop && e->type == SDL_EVENT_MOUSE_MOTION) {
+        /* a drag in the dressing room's box turns the fighter and looks higher or lower */
+        if (room_drag && room_on == 2 && (e->motion.state & SDL_BUTTON_LMASK)) {
+            float x1, y1, x0, y0;
+            ui_to_logical(e->motion.x - e->motion.xrel, e->motion.y - e->motion.yrel, &x0, &y0);
+            ui_to_logical(e->motion.x, e->motion.y, &x1, &y1);
+            room_view((x1 - x0) * 0.8f, 1.0f, 0, (y1 - y0) * 2.3f / 336.0f);
+        } else {
+            room_drag = 0;
+        }
+    }
+    if (page == P_EDIT && !pop && e->type == SDL_EVENT_MOUSE_BUTTON_DOWN && room_has(x, y)) {
+        if (e->button.button == SDL_BUTTON_LEFT)
+            room_drag = 1;
+        else if (e->button.button == SDL_BUTTON_RIGHT)
+            room_reset();       /* the view as it opened */
+    } else if (page == P_EDIT && !pop && e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         int t = ui_tabs_hit(x, y), r = ui_rows_hit(x, y);
         if (t == UI_TAB_PREV || t == UI_TAB_NEXT)
             ced_tab_to(&ed, ed.tab + (t == UI_TAB_PREV ? -1 : 1));
@@ -4603,7 +4932,8 @@ static void mouse_event(SDL_Event *e)
         else if (r >= 0) {
             /* a choice's left half goes back, its right half on (ui_rows: the
              * value's box ends 0.35 rows in from the right) */
-            float right = 40 + 540 - 42 * 0.35f, bw = SDL_min(540 * 0.42f, 42 * 5.6f);
+            float rw = ed_rows_w();
+            float right = 40 + rw - 42 * 0.35f, bw = SDL_min(rw * 0.42f, 42 * 5.6f);
             int was = ed.row;
             ed.row = r;
             if (ced_on_name(&ed))
@@ -4635,6 +4965,16 @@ static void wheel_event(const SDL_Event *e)
     int d = -steps;                             /* up the list for a turn away */
     if (!d || pop)
         return;
+    if (page == P_EDIT) {       /* over the dressing room's box: nearer for a turn away */
+        float mx, my, x, y;
+        SDL_GetMouseState(&mx, &my);
+        SDL_RenderCoordinatesFromWindow(ren, mx, my, &mx, &my);
+        ui_to_logical(mx, my, &x, &y);
+        if (room_has(x, y)) {
+            room_view(0, d < 0 ? 1.15f : 1.0f / 1.15f, 0, 0);
+            return;
+        }
+    }
     if (page == P_SETTINGS && controls_tab()) {
         if (!ctl.capturing)
             ctl_move(&ctl, d, 0);
@@ -4691,6 +5031,27 @@ static void shot_keys_run(const char *list)
                 SDL_Delay(20);
             }
             say("--shot-keys: the fetch %s", fproc ? "did not end in 30 s" : "has ended");
+        } else if (!SDL_strcmp(tok, "press:edit")) {
+            press(B_CP_EDIT);       /* the Cards tab's Edit on the chosen card */
+        } else if (!SDL_strcmp(tok, "wait:room") || !SDL_strncmp(tok, "sleep:", 6)) {
+            /* the dressing room's first picture (40 s at most), or so many ms, the room's pictures read meanwhile */
+            Uint64 t0 = SDL_GetTicks(), most = tok[0] == 'w' ? 40000 : (Uint64)SDL_atoi(tok + 6);
+            while (SDL_GetTicks() - t0 < most && !(tok[0] == 'w' && room_on != 1)) {
+                room_poll();
+                SDL_Delay(4);
+            }
+            if (tok[0] == 'w')
+                say("--shot-keys: the dressing room %s after %.1f s", room_on == 2 ? "shows" : room_on ? "does not show" : "is off",
+                    (SDL_GetTicks() - t0) / 1000.0);
+        } else if (!SDL_strncmp(tok, "save:", 5)) {
+            /* the window as it is now, into a file of its own */
+            draw();
+            draw_unshown = 1;
+            draw();
+            draw_unshown = 0;
+            SDL_Surface *sf = SDL_RenderReadPixels(ren, NULL);
+            say("--shot-keys: %s %s", tok + 5, sf && SDL_SaveBMP(sf, tok + 5) ? "saved" : "not saved");
+            SDL_DestroySurface(sf);
         } else if (!SDL_strncmp(tok, "text:", 5)) {
             for (char *c = tok + 5; *c; c++)
                 if (*c == '_')
@@ -5253,9 +5614,11 @@ int main(int argc, char **argv)
             running = 0;
             continue;
         }
+        room_poll();
         frame_gap();
         draw();
     }
+    room_stop();
     if (proc) {
         /* the launcher closes: the builder sees its input end and stops */
         cancel();

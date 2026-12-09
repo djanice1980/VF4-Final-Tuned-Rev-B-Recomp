@@ -787,9 +787,11 @@ and follows each change before it is saved. Drag the fighter to turn it
 and S, the triggers), look higher and lower with R and F, and reset with
 X or a right click. Your game is kept while the editor is open and goes
 on where it was when it closes. Only the game can draw a fighter, so the
-launcher's Edit starts the game for that one card and comes back when
-the editor closes (where a Linux launcher plays the Windows game through Steam, the launcher's
-own editor opens: the same rows without the fighter). A two-PC game
+launcher's Edit starts the game without a window, and the game sends its
+pictures of the fighter into a box of the launcher's own editor; the box
+says "Loading the dressing room" for the few seconds the game takes to
+start, and the rows work meanwhile (where a Linux launcher plays the
+Windows game through Steam, the editor has its rows without the fighter). A two-PC game
 shows the rows without the fighter. On a cabinet the ring name was set
 on VF.NET and ranks above 10th dan came from it; here the editor sets the
 name, and a card goes as far as 10th dan.

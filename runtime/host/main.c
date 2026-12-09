@@ -45,6 +45,11 @@
  *                     "text:WORDS" types WORDS ("_" a space) as the keyboard's text
  *   --edit-card NAME  the launcher's Edit: once started up, the menu's card editor on the card profile
  *                     NAME (with the dressing room); the game ends for the launcher when it closes
+ *   --room-serve WxH  no window: the dressing room alone, for the launcher's card editor (docs/design.md
+ *                     section 136). The game starts as the room and writes the fighter's picture, W x H
+ *                     pixels, to its standard output whenever a new one is drawn; its standard input
+ *                     takes the card to show and the view's moves, a line each. It ends when its
+ *                     input ends. Nothing of the player's is written (the log is room.log)
  *   --user DIR        the player's folder (default: user/ beside the executable): settings.txt,
  *                     backup.bin (the cabinet's battery-backed RAM and settings EEPROM), cards/
  *   --art DIR         no window: Steam's pictures for the launcher's entry, made from the attract
@@ -188,6 +193,7 @@
 #include <string.h>
 
 #include "art.h"
+#include "pipe_io.h"
 #include "card_editor.h"
 #include "cards.h"
 #include "compositor.h"
@@ -281,6 +287,8 @@ static const char *image_path, *dimm_path, *dimm_key;
 static const char *art_dir;             /* --art: Steam's artwork, no window (art.h) */
 static const unsigned *art_list;        /* the vertical blanks it takes */
 static int art_n, art_i;
+static int serve_w, serve_h;            /* --room-serve: the picture's size for the launcher; no window */
+#define NO_WINDOW (art_dir || serve_w)
 static int unpaced, real_boot, silent;
 static settings cfg_;                   /* user/settings.txt over the defaults */
 static settings start_cfg;              /* as this run started (what applies at the next start differs) */
@@ -2117,6 +2125,200 @@ static int art_loop(SDL_GPUDevice *gpu, SDL_Thread *machine)
     return taken == art_n && ctx.made ? 0 : 1;
 }
 
+/* --room-serve (docs/design.md section 136): the dressing room for the launcher's card editor. The game
+ * has no window. It starts as the room; each new picture of the standing fighter is cut to the box's
+ * shape around the picture's middle, brought to the size asked for and written to the standard output
+ * (pipe_io.h): "VFRM", the width and height (16 bits each, low byte first), the vertical blank (32
+ * bits), 32 bits of zero, then the pixels, four bytes each (red, green, blue, 255). The standard input
+ * is lines:
+ *   look CHARA COSTUME HEX   the card to show (256 hex digits), its character, the costume's set (0, 1;
+ *                            -1 as worn)
+ *   view TURN NEARER RAISE DRAG   the camera turned by degrees, nearer by a factor, raised by meters,
+ *                            and raised by DRAG meters of the figure as it is seen now (a drag)
+ *   reset                    the view as it opened
+ *   quit
+ * The input's end is quit too: the game never outlives the launcher. */
+static void room_view_send(void);
+static void room_view_move(float turn, float nearer, float raise);
+static void room_view_reset(void);
+static float room_far;
+static SDL_AtomicInt serve_quit;
+
+static int hex_val(int c)
+{
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+static void serve_line(char *line)
+{
+    float a, b, c, d;
+    int chara, costume, at = 0;
+    if (!strcmp(line, "quit")) {
+        SDL_SetAtomicInt(&serve_quit, 1);
+    } else if (!strcmp(line, "reset")) {
+        room_view_reset();
+    } else if (sscanf(line, "view %f %f %f %f", &a, &b, &c, &d) == 4) {
+        if (b > 0.2f && b < 5.0f)
+            room_view_move(a, b, c + d / room_zoom);
+    } else if (sscanf(line, "look %d %d %n", &chara, &costume, &at) >= 2 && at) {
+        unsigned char card[CARD_SIZE];
+        const char *h = line + at;
+        for (int i = 0; i < CARD_SIZE; i++) {
+            int hi = hex_val(h[2 * i]), lo = hi < 0 ? -1 : hex_val(h[2 * i + 1]);
+            if (lo < 0)
+                return;
+            card[i] = (unsigned char)(hi << 4 | lo);
+        }
+        game_machine_room_look(card, chara, costume < 0 ? -1 : costume & 1, 1);
+    }
+}
+
+static int SDLCALL serve_input(void *arg)
+{
+    (void)arg;
+    static char line[1024];
+    size_t n = 0;
+    for (;;) {
+        char buf[512];
+        int got = pipe_io_read(buf, sizeof buf);
+        if (got <= 0)
+            break;
+        for (int i = 0; i < got; i++) {
+            if (buf[i] == '\n' || buf[i] == '\r') {
+                line[n] = 0;
+                if (n)
+                    serve_line(line);
+                n = 0;
+            } else if (n + 1 < sizeof line) {
+                line[n++] = buf[i];
+            }
+        }
+    }
+    SDL_SetAtomicInt(&serve_quit, 1);
+    return 0;
+}
+
+static int serve_loop(SDL_GPUDevice *gpu, SDL_Thread *machine)
+{
+    Uint32 sw = (Uint32)serve_w, sh = (Uint32)serve_h;
+    SDL_GPUTextureCreateInfo ti;
+    SDL_zero(ti);
+    ti.type = SDL_GPU_TEXTURETYPE_2D;
+    ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    ti.width = sw;
+    ti.height = sh;
+    ti.layer_count_or_depth = 1;
+    ti.num_levels = 1;
+    SDL_GPUTexture *small = SDL_CreateGPUTexture(gpu, &ti);
+    SDL_GPUTransferBufferCreateInfo bi;
+    SDL_zero(bi);
+    bi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+    bi.size = sw * sh * 4;
+    SDL_GPUTransferBuffer *tb = small ? SDL_CreateGPUTransferBuffer(gpu, &bi) : NULL;
+    int code = 0, running = small && tb;
+    if (!running) {
+        logf_("room serve: %s", SDL_GetError());
+        code = 1;
+    }
+    /* the whole figure in the picture's height, in its middle */
+    room_far = 2.3f / (2 * 0.41421356f);
+    room_view_send();
+    SDL_Thread *in = running ? SDL_CreateThread(serve_input, "room input", NULL) : NULL;
+    if (in)
+        SDL_DetachThread(in);
+    unsigned last = ~0u, sent = 0;
+    Uint64 back_ns = 0, write_ns = 0;     /* spent reading the pictures back, and writing them */
+    Uint64 t0 = SDL_GetTicksNS();
+    while (running && !SDL_GetAtomicInt(&serve_quit)) {
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev))
+            if (ev.type == machine_event || ev.type == SDL_EVENT_QUIT)
+                running = 0;
+        if (!running)
+            break;
+        if (!game_machine_room_ready()) {       /* starting up, or a fighter being loaded: nothing new to show */
+            SDL_Delay(4);
+            continue;
+        }
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu);
+        if (!cmd) {
+            logf_("room serve: %s", SDL_GetError());
+            code = 1;
+            break;
+        }
+        Uint32 w = 0, h = 0;
+        unsigned gf = 0;
+        SDL_GPUTexture *t = gpu_render_frame(cmd, &w, &h, &gf, ~0u);
+        if (!t || gf == last || !w || !h) {
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_Delay(2);
+            continue;
+        }
+        last = gf;
+        Uint32 cw = (Uint32)((Uint64)h * sw / sh);
+        if (cw > w)
+            cw = w;
+        SDL_GPUBlitInfo bl;
+        SDL_zero(bl);
+        bl.source.texture = t;
+        bl.source.x = (w - cw) / 2;
+        bl.source.w = cw;
+        bl.source.h = h;
+        bl.destination.texture = small;
+        bl.destination.w = sw;
+        bl.destination.h = sh;
+        bl.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        bl.filter = SDL_GPU_FILTER_LINEAR;
+        SDL_BlitGPUTexture(cmd, &bl);
+        SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureRegion reg = { .texture = small, .w = sw, .h = sh, .d = 1 };
+        SDL_GPUTextureTransferInfo dst = { .transfer_buffer = tb, .offset = 0 };
+        SDL_DownloadFromGPUTexture(cp, &reg, &dst);
+        SDL_EndGPUCopyPass(cp);
+        Uint64 tb0 = SDL_GetTicksNS();
+        SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        if (fence) {
+            SDL_WaitForGPUFences(gpu, true, &fence, 1);
+            SDL_ReleaseGPUFence(gpu, fence);
+        }
+        Uint8 *px = SDL_MapGPUTransferBuffer(gpu, tb, false);
+        if (!px) {
+            logf_("room serve: %s", SDL_GetError());
+            code = 1;
+            break;
+        }
+        Uint8 head[16] = { 'V', 'F', 'R', 'M', (Uint8)sw, (Uint8)(sw >> 8), (Uint8)sh, (Uint8)(sh >> 8),
+                           (Uint8)gf, (Uint8)(gf >> 8), (Uint8)(gf >> 16), (Uint8)(gf >> 24), 0, 0, 0, 0 };
+        Uint64 tw0 = SDL_GetTicksNS();
+        back_ns += tw0 - tb0;
+        int gone = pipe_io_write(head, sizeof head) || pipe_io_write(px, (size_t)sw * sh * 4);
+        write_ns += SDL_GetTicksNS() - tw0;
+        SDL_UnmapGPUTransferBuffer(gpu, tb);
+        if (gone) {
+            logf_("room serve: the launcher no longer reads");
+            break;
+        }
+        if (!sent++)
+            logf_("room serve: the first picture, of vertical blank %u, %.1f s after the start", gf,
+                  (SDL_GetTicksNS() - t0) / 1e9);
+    }
+    logf_("room serve: %u pictures of %u x %u sent in %.1f s; each took %.2f ms to read back and %.2f ms to write", sent,
+          sw, sh, (SDL_GetTicksNS() - t0) / 1e9, sent ? back_ns / 1e6 / sent : 0.0, sent ? write_ns / 1e6 / sent : 0.0);
+    game_machine_stop();
+    SDL_WaitThread(machine, NULL);
+    if (tb)
+        SDL_ReleaseGPUTransferBuffer(gpu, tb);
+    if (small)
+        SDL_ReleaseGPUTexture(gpu, small);
+    gpu_render_quit();
+    SDL_DestroyGPUDevice(gpu);
+    SDL_Quit();
+    if (log_file && log_file != stderr)
+        fclose(log_file);
+    return code;
+}
+
 /* ---- controls ---- */
 
 static unsigned stick_bits(float x, float y)
@@ -2960,7 +3162,7 @@ static int video_open(void)
         if (dn || dv || di)
             logf_("graphics driver: %s%s%s%s%s", dn ? dn : "?", dv ? ", version " : "", dv ? dv : "", di ? ", " : "", di ? di : "");
     }
-    int shown_w = art_dir ? PIC_W : settings_picture_width(cfg_.picture);
+    int shown_w = NO_WINDOW ? PIC_W : settings_picture_width(cfg_.picture);
     if (use_gpu) {
         gpu_name_of(gpu, gpu_now, sizeof gpu_now);
         logf_("renderer: GPU, %d x %d, on %s%s", shown_w * cfg_.scale, PIC_H * cfg_.scale, gpu_now, why);
@@ -2970,8 +3172,8 @@ static int video_open(void)
     }
 
     SDL_SetAtomicInt(&gpu_path, use_gpu);
-    if (art_dir)
-        return 0;                       /* no window: art_loop takes the GPU renderer's pictures */
+    if (NO_WINDOW)
+        return 0;                       /* no window: art_loop or serve_loop takes the GPU renderer's pictures */
     /* the software picture: uploaded into a texture whenever a new one is
      * there, then blitted to the window, scaled */
     SDL_GPUTextureCreateInfo ti;
@@ -4262,7 +4464,7 @@ static int ovl_hole[4];         /* the menu's see-through box (x, y, w, h in the
  * distance for the whole figure (room_far) and where the box's middle lies off the picture's, in half
  * picture heights (room_sx, room_sy); the player turns the camera around the fighter (room_yaw), comes
  * nearer (room_zoom) and, when nearer, looks higher or lower (room_lift). */
-static float room_far, room_sx, room_sy;    /* room_far 0: no box */
+static float room_sx, room_sy;              /* room_far (above) 0: no box */
 static int room_drag;                       /* the mouse's left button went down in the box */
 
 static void room_view_send(void)
@@ -4609,6 +4811,13 @@ int main(int argc, char **argv)
             game_machine_room(1);
         }
         else if (!strcmp(a, "--edit-card") && v) edit_card = argv[++i];
+        else if (!strcmp(a, "--room-serve") && v) {
+            if (sscanf(argv[++i], "%dx%d", &serve_w, &serve_h) != 2 || serve_w < 64 || serve_h < 64 ||
+                serve_w > 1280 || serve_h > 1920) {
+                fprintf(stderr, "vf4ft: --room-serve: WxH, 64x64 to 1280x1920\n");
+                return 2;
+            }
+        }
         else if (!strcmp(a, "--silent")) silent = 1;
         else if (!strcmp(a, "--fullscreen")) fullscreen = 1;
         else if (!strcmp(a, "--gpu") && v) {
@@ -4750,8 +4959,12 @@ int main(int argc, char **argv)
     }
 
     static char default_log[4096], default_image[4096], default_dimm[4096];
-    if (!log_path)
-        log_path = beside_exe(default_log, sizeof default_log, "vf4ft.log");
+    if (!log_path)      /* (the launcher's dressing room leaves the game's own log as it is) */
+        log_path = beside_exe(default_log, sizeof default_log, serve_w ? "room.log" : "vf4ft.log");
+    if (serve_w && pipe_io_take()) {
+        fprintf(stderr, "vf4ft: --room-serve: no standard output to write the pictures to\n");
+        return 2;
+    }
 #ifdef _WIN32
     /* a windowed program has no console: the machine's own messages (stderr) go to the log too */
     log_file = freopen(log_path, "w", stderr);
@@ -4810,6 +5023,31 @@ int main(int argc, char **argv)
         backup_ok = 0;
         frames_max = art_list[art_n - 1] + 1;
         logf_("art: %d scenes into %s, the last at vertical blank %u", art_n, art_dir, art_list[art_n - 1]);
+    } else if (serve_w) {
+        /* the launcher's dressing room (section 136): a blank cabinet with the default settings, silent,
+         * the GPU renderer large enough for the size asked for, on the GPU the player chose for the
+         * game; nothing of the player's is written (no backup, no cards, no settings) */
+        settings theirs;
+        char sp[4200];
+        if (user_arg)
+            SDL_snprintf(sp, sizeof sp, "%s/settings.txt", user_arg);
+        else
+            beside_exe(sp, sizeof sp, "user/settings.txt");
+        settings_defaults(&theirs);
+        if (SDL_GetPathInfo(sp, NULL))
+            settings_load(&theirs, sp, say_line);
+        settings_defaults(&cfg_);
+        SDL_strlcpy(cfg_.gpu, theirs.gpu, sizeof cfg_.gpu);
+        cfg_.sound = 0;
+        cfg_.cards = 0;
+        cfg_.network = 0;
+        cfg_.renderer = RENDERER_GPU;
+        cfg_.scale = SDL_clamp((serve_h + PIC_H - 1) / PIC_H, 1, 4);
+        start_cfg = cfg_;
+        backup_ok = 0;
+        edit_card = NULL;
+        game_machine_room(1);
+        logf_("room serve: pictures of %d x %d for the launcher, drawn at %d x", serve_w, serve_h, cfg_.scale);
     } else {
     /* the player's folder: settings, the backup, cards */
     if (user_arg) {
@@ -4927,7 +5165,7 @@ int main(int argc, char **argv)
     if (clock_arg) {
         if (clock_start)
             clock_whose = "--clock";
-    } else if (!art_dir) {
+    } else if (!art_dir) {      /* (--room-serve too: the clock does not matter to it) */
         SDL_Time now;
         SDL_DateTime dt;
         if (SDL_GetCurrentTime(&now) && SDL_TimeToDateTime(now, &dt, true))
@@ -5019,7 +5257,7 @@ int main(int argc, char **argv)
     machine_event = SDL_RegisterEvents(1);
 
     SDL_Window *win = NULL;
-    if (!art_dir) {
+    if (!NO_WINDOW) {
         /* the wide screen (Steam's pictures, --art, are always 4:3). The
          * window starts at Window size on the primary screen, its pixels
          * taken as coordinates; then the size is set again for the screen
@@ -5101,8 +5339,8 @@ int main(int argc, char **argv)
     }
     if (use_gpu)
         game_machine_gpu(gpu_frame);
-    if (art_dir && !use_gpu) {
-        logf_("art: no GPU renderer, so no artwork");
+    if (NO_WINDOW && !use_gpu) {
+        logf_(art_dir ? "art: no GPU renderer, so no artwork" : "room serve: no GPU renderer, so no pictures");
         return 3;
     }
 
@@ -5120,6 +5358,8 @@ int main(int argc, char **argv)
     }
     if (art_dir)
         return art_loop(gpu, machine);
+    if (serve_w)
+        return serve_loop(gpu, machine);
 
 
     /* the picture (video_open's pic_tex) is blitted to the window, scaled;
