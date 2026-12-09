@@ -769,7 +769,7 @@ left, items owned) and a tab for each of the character's two costumes
 (four color parts with 19 colors each, hair and eye color, and the four
 items: head, face, upper body and lower body; with the fighter shown, each has its own list of
 the character's items, numbered from 1, and one the game leaves off with another's item is blank and
-says why; Sarah's items also say what they are, the other characters' show numbers so far;
+says why, and each item says what it is, for every character;
 without the fighter, the game's item numbers, 1 to 199). Saving writes the card as the game's
 own changes do, with its checks; Backspace or Y undoes the changes. A
 card never used (the game's new card) becomes a ready card when it is

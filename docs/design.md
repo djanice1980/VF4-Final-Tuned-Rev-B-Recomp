@@ -13441,14 +13441,27 @@ written for this project by looking at every item as the game draws it:
 card that wears one item at a time, from the front and from behind,
 near enough for the part of the body (closer again for the earrings and
 bracelets), and the pictures were read one by one. Neither the pictures
-nor anything of the game's is in the repository, and the words come
-from no other list (not VF.NET's). The row's text gives them: "Item 3
-of 22: leopard-print cowboy hat."
+nor anything of the game's is in the repository. The words are this
+project's own. The item names of the Flycast VF.NET project (its
+Items.java) were read next to the pictures as a hint at what a small
+model is meant to be (a fishing rod turned out to be carp streamers on
+a pole); its numbers do not fit this version above 70 and from 161 up,
+so the picture decided, and none of its pictures were used. The row's
+text gives them: "Item 3 of 22: leopard-print cowboy hat."
 
-Done for Sarah (102 items, on her first card set); the other
-characters show the numbers alone until theirs are written. A few of
-Sarah's are plain guesses at what a small model is (the toy animals,
-two makeup items).
+Done for all fifteen characters with items (Dural has none): 1408
+descriptions, each character's set checked against the lists the game
+gives (`work/sync-kit/items_check.py`: none without, none extra). An
+item that is only in the second costume's list is drawn on that
+costume. Seen in the launcher's editor on a hidden screen for Wolf and
+Brad (all four rows).
+
+Known weak ones: Lion's glasses (his hair hangs over his face in the
+pictures, so the lens colors are not told), Kage's six banners on the
+back (one description for all six: they differ only in the lettering),
+and the small toys at the hip that hide behind a leg or a sash, where
+the kind of animal is a guess. Two items read "small detail, hard to
+see".
 
 **Not done.** A picture of the item by itself, and the view aimed at
 the slot's part of the body.
