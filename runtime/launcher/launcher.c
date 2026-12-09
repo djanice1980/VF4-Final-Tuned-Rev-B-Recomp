@@ -2477,7 +2477,7 @@ static void ed_open(void)
     say("card editor: %s%s", ed_name, fresh ? " (made a ready card on Save)" : "");
 }
 
-/* The Cards tab's Edit (docs/design.md: the dressing room). The fighter can only be drawn by the game,
+/* The Cards tab's Edit (docs/design.md section 135). The fighter can only be drawn by the game,
  * so Edit starts the game for the one card (--edit-card): it opens its menu's card editor with the
  * dressing room and ends when the editor closes, and this window comes back on the Cards tab. Where the
  * game cannot be started that way (it plays through Steam, or under plain Wine, whose warning is Play's

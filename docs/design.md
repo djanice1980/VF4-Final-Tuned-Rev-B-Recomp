@@ -13189,3 +13189,122 @@ Settings and of the game's menu; `musicvolume` is its setting. In the
 game a change applies at once (`music_volume`), and the row is off
 where Volume's is (sound off, or no audio device). It is there with
 or without a music folder: its text says what it is for.
+
+## 135. The dressing room: the card's fighter in the card editor (2026-12-08)
+
+**Why** (issue 8): the card editor (sections 37 and 42) is rows of
+numbers: color 7, item 17. The maintainer asked for a dressing room:
+the card's fighter standing beside the rows in what the card says,
+turned and looked at from near, and following each change before it is
+saved. He chose the game's plain "virtual" stage for it, and a small
+view beside the rows in place of a screen of its own.
+
+**Where it runs.** Only the game can draw a fighter (its models, its
+skeleton, its loader), so there is one dressing room and it is in the
+game. The launcher has no renderer for it and gets none (below: its
+Edit starts the game).
+
+**The scene** (`runtime/machine/hle_room.c`, the recomp's own file;
+`game_machine_room`). It is one of the game's own fights, made still:
+
+- The way in is the room's own controls, chosen by the game's mode: a
+  coin, Start, then the first button through the select screens. It is
+  reported to the host as start-up, so it runs unpaced and unheard:
+  about 3,600 vertical blanks, two seconds or so.
+- A hook on `stage_load_apply` asks for stage 18 while the match keeps
+  the stage the game chose; one on `stage_lights_load` keeps that
+  stage's lights on the fighter (daylight).
+- Seven routines are left out while the room is up: the six that draw
+  the fight's console (bars, clock, names) and `rob_draw_mode_set`.
+- Words written each vertical blank: the computer players off, the
+  second fighter not drawn, the round clock held, the stage's number
+  for the hands, and the camera (the game's fixed mode, its eye on a
+  circle around fighter 1).
+- Off, the default, none of the hooks does anything.
+
+**Keeping the player's game** (`main.c`, `room_ask`). Opening the card
+editor asks the machine's thread for a snapshot of the running game
+(section 49's), saves the backup and the cards, and starts the game
+again as the room: free play, the network off. While the room is up
+nothing of its run is saved (`room_active` holds back the backup, the
+cards and the menu's waiting edits). Closing the editor resumes the
+snapshot: the player is back at the vertical blank they left, a match
+included. If the snapshot cannot be taken the editor shows its rows
+alone; if it cannot be resumed the game starts again. A run that ends
+with the room open saves nothing more: the files are as they were
+saved when it opened. A two-PC game and the test program get the rows
+alone.
+
+**The view** (`menu.c`, `main.c`). The menu is one layer copied over
+the game's picture, not blended. With the room up, the editor's rows
+are narrower (440 units), and between them and the row's text is a
+box 250 wide and the panel's height: a hole. `compose` copies the menu
+layer in four parts around it, and the game's picture shows through.
+The camera is aimed from the box: its distance so that 2.3 m fill the
+box's height, and a sideways and upward shift of eye and target so
+that the fighter stands in the box's middle and not the picture's.
+That holds for a 4:3 and a wide picture. Until the scene has stood
+once the box says "Preparing the dressing room".
+
+**Following the editor** (`hle_room_look`). Each time the editor is
+drawn it hands over the card as Save would write it, its character,
+and the tab's costume (the Card tab: the costume worn). When that is
+not what the fighter wears, a hook at the end of one of the game's
+frames (`render_done_wait`) calls the game's own routines, as
+`hle_cull.c` calls into the game: `card_unpack` and
+`card_record_to_image` on the record's 108 bytes put on the game's
+stack, then the frees and clears and `rob0_reload`, `rob1_reload`, the
+way the game's item test loads a fighter again. The processor's state
+is put back after. The card's record in its file and the game's card
+in memory are two layouts; only the game's own routine turns one into
+the other, and nothing of either is a table in this repository. A
+reload is about 200 vertical blanks, unpaced; the last picture stays
+in the box meanwhile.
+
+**Turn and zoom.** On the box: a drag turns the fighter (0.4 degrees a
+pixel) and moves the view up and down, the wheel comes nearer (up to
+4 times), a right click resets. Keys: A and D turn, W and S nearer and
+back, R and F higher and lower, X resets. A gamepad: the right stick
+turns and looks higher and lower, the triggers zoom, the stick's click
+resets. Looking higher or lower is only as far as the zoom leaves
+room. A line at the foot of the row's text says so.
+
+**The launcher's Edit** (`launcher.c` `ed_start`; `main.c`
+`edit_turn`). The Cards tab's Edit starts the game with `--edit-card
+NAME`. The game starts up as usual with the network off, opens its
+menu with the card editor on that card (`menu_edit_card`: any profile,
+whichever cards the units hold), and ends when the editor closes; the
+Saved changes go onto the card's file as the machine stops. The
+launcher comes back on the Cards tab however the game ended. Its own
+rows-only editor opens instead when the game plays through Steam (the
+Windows game on Linux), under plain Wine before Play's warning is
+answered, or when the game does not start.
+
+**For tests.** `--dressing-room [YAW,DISTANCE]`: the scene alone.
+`--keys` has `mouse:drag@XxY`. The launcher has `--do edit`: Edit on
+the first card.
+
+**Checked** (the Linux game on a hidden screen, by pictures and logs):
+
+- From the menu in the attract sequence, 4:3 and 16:9: the fighter in
+  the box; Save; the kept game goes on where it was; the card's file
+  untouched by the room's run.
+- Edits shown before Save: a color, costume 1 and 2 by their tabs, a
+  worn item, another character. A card not made yet. The card units
+  off. The software renderer.
+- Turn, zoom, higher and lower, reset: by keys, wheel, drag and right
+  click.
+- The standing room is paced: 300 vertical blanks in 5.0 s.
+- The launcher's Edit: the real launcher starting the real game, a
+  change Saved, the launcher back; and with a stand-in for the game,
+  both of its ways to end and the fallback when it is missing.
+- The Windows game and launcher build.
+
+**Not checked.** Windows itself (a script for it is written, not yet
+run). A gamepad's stick and triggers: the test hook has no axes.
+Opening the room in a match: the snapshot is the same, but only the
+attract sequence was tried. Player 2's card from the menu.
+
+**Open.** An item number the character does not have shows nothing:
+the valid numbers are in the game's own table, not read yet. The rows
+show numbers, not names. Moves and the title rank have no rows.

@@ -455,7 +455,7 @@ static int press_parse(const char *list)
 
 static void backup_write(const unsigned char *b);
 
-/* ---- the dressing room (docs/design.md: the dressing room) ----
+/* ---- the dressing room (docs/design.md section 135) ----
  * The card editor's fighter stands in a run of the game of the room's own: as the editor opens, the
  * machine as it is goes into memory (a snapshot) and the game starts again as the room; as the editor
  * closes, the kept machine goes on from where it was. The room's run writes nothing: no backup, no card
@@ -3631,7 +3631,7 @@ static void menu_show(void)
     menu_show_as(0);
 }
 
-/* ---- the launcher's Edit (--edit-card NAME; docs/design.md: the dressing room) ----
+/* ---- the launcher's Edit (--edit-card NAME; docs/design.md section 135) ----
  * The launcher has no game to draw a fighter with, so its Edit starts the game for the one card: once
  * the game has started up, the menu opens with the card editor on that card (and with it the dressing
  * room, as from the menu's Cards tab), and when the editor closes the game ends for the launcher. The

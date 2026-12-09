@@ -71,7 +71,7 @@ typedef struct menu_run {
      * never used or not made yet, which becomes a ready card) */
     int (*card_peek)(const char *name, Uint8 *card, int *held);
     void (*card_edit)(const char *name, const card_fields *from, const card_fields *to, int fresh);
-    /* the dressing room (main.c, docs/design.md: the dressing room): room(1) as the card editor opens and
+    /* the dressing room (main.c, docs/design.md section 135): room(1) as the card editor opens and
      * room(0) as it closes; room_now is 1 while the fighter stands in the game's picture (the editor then
      * leaves a see-through box for it, menu_room_box), 0 while it is on its way, -1 when there is none
      * (the editor is its rows alone). NULL: no room */

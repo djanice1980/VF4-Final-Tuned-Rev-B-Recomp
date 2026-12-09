@@ -195,7 +195,7 @@ unsigned game_machine_audio(short *dst, unsigned max);
 unsigned game_machine_audio_music(short *dst, unsigned short *level, unsigned char *bank, unsigned max);
 int game_machine_music_tune(void);
 void game_machine_music_mute(int on);
-/* The dressing room (docs/design.md, the dressing room): with it on, the machine takes itself from the
+/* The dressing room (docs/design.md section 135): with it on, the machine takes itself from the
  * attract sequence into a fight held still (player 1's fighter alone on the game's stage 18, no console
  * drawings) and reports booting until that scene stands; the controls the frame function fills in are not
  * used meanwhile. The camera looks at the fighter from yaw_degrees around it, distance away, up above

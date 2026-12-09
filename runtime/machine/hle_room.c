@@ -1,4 +1,4 @@
-/* recomp: the dressing room's scene (docs/design.md, the dressing room).
+/* recomp: the dressing room's scene (docs/design.md section 135).
  *
  * The card editor shows the card's fighter standing in the game itself. The scene is one of the game's own
  * fights, held still: the computer players off (cpu_on_off, the debug menu's switch), the second fighter
