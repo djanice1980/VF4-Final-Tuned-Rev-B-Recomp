@@ -13374,3 +13374,81 @@ mouse and a gamepad in the box, Windows itself, a 4K window.
 
 **Open.** The fighter takes about six seconds to appear (the game's
 start-up to the room, 4600 vertical blanks as fast as they go).
+
+## 137. The item slots offer the items that work (2026-12-09)
+
+**Report.** With the fighter in view the maintainer tried the item
+rows: most numbers changed nothing, and nothing said why.
+
+**Cause.** A card's four worn items are numbers in the character's own
+list, and the game wears one only where the list says
+(`rob_items_setup`): the entry has to exist for the costume, and, with
+bit 2 of `rob_item_flags` (set in the running game: the byte is 5), its
+slot byte has to be the slot it was put in. Sarah's list has 172
+entries; 22 of them are slot 1's, 20 slot 2's, 41 slot 3's and 19 slot
+4's, and the rest are empty. The rows offered 1 to 199 in every slot.
+
+**What.** The dressing room reads the lists from the game's own table
+as it stands in the running game's memory (`chara_item_table`, on the
+machine's thread at a frame's end, once): per character, per set of the
+card (by `chara_costume_swap`) and per slot, a bit an item number
+(`hle_room_items`, 250 bytes a character). Nothing of the table is in
+the repository. The card editor's rows take them (`ced_items`): a slot
+is its own list, numbered from 1 ("Item 1" of slot 3 is the game's 51;
+the text gives the game's number too), and Left and Right go through it
+and Empty. A number that is on the card already and is not the slot's
+shows as Empty, with the reason, and stays until it is changed. The
+game's menu asks the machine; the launcher's editor gets every
+character's lists from the game it started, once, before the first
+picture: a record "VFIT" on the same output (16 bytes of heading: the
+characters, the bytes each, the length; then the lists).
+
+**Slots the game leaves off.** Two rules of `rob_items_setup` make a
+slot's own item not worn, and the row is then blank and greyed, with the
+reason in its text. An item of slot 1 whose own first byte has bit 2
+(for Sarah the last four of slot 1: they cover the face) leaves slot 2
+off: the lists carry those items too, per set, and the row does not
+change until slot 1 does. And of the game's numbers 80 and 100 only the
+first slot's is worn: Left and Right step over the one that would not
+be, and where the earlier slot is changed afterwards the later row goes
+blank and can be changed.
+
+Without the lists (no fighter: a two-PC game, a Linux launcher with the
+Windows game, the lists not read yet) a slot offers every number, as
+before, and its text says that a number belongs to one slot.
+
+**Seen.** Hidden screens, the launcher's editor and the game's menu,
+a Sarah card with items 3 3 4 2: slots 2, 3 and 4 show Empty; Right
+in slot 3 goes to its item 1 (the game's 51), Left from Empty to the
+slot's last, and the fighter wears each. Slot 1's item 22 blanks slot
+2; slot 3's item 30 (80) blanks slot 4 holding its item 19 (100).
+
+**Open.** The rows still show numbers: the game has no names for its
+items. What each slot is on the body is not said either.
+
+## 138. The slots' names and what an item is (2026-12-09)
+
+**The slots.** The game's own item test names an item by character,
+slot and number ("JAK_ATAM_01"), and its four slot names are ATAM,
+FACE, JOHA and KAHA: head, face, upper body, lower body. The rows are
+called that now: Head item, Face item, Upper body item, Lower body
+item.
+
+**The items.** The game has no more of a name for an item than that
+number. A few words for each are in `runtime/ui/card_item_texts.h`,
+written for this project by looking at every item as the game draws it:
+`work/sync-kit/items_shots.py` drives the game's `--room-serve` with a
+card that wears one item at a time, from the front and from behind,
+near enough for the part of the body (closer again for the earrings and
+bracelets), and the pictures were read one by one. Neither the pictures
+nor anything of the game's is in the repository, and the words come
+from no other list (not VF.NET's). The row's text gives them: "Item 3
+of 22: leopard-print cowboy hat."
+
+Done for Sarah (102 items, on her first card set); the other
+characters show the numbers alone until theirs are written. A few of
+Sarah's are plain guesses at what a small model is (the toy animals,
+two makeup items).
+
+**Not done.** A picture of the item by itself, and the view aimed at
+the slot's part of the body.

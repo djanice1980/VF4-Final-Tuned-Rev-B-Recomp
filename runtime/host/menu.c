@@ -1160,6 +1160,11 @@ static void draw_editor(float X, float Y, float W, float H)
     int room = run.room_now ? run.room_now() : -1;
     room_box.w = 0;
     if (room >= 0) {
+        if (run.room_items && ed.items_chara != ed.f.chara) {
+            Uint8 ok[CED_ITEMS_SIZE];
+            if (run.room_items(ed.f.chara, ok))
+                ced_items(&ed, ed.f.chara, ok);
+        }
         if (run.room_look) {
             /* the card as it would be saved now, in the costume of the tab shown */
             Uint8 now[CARD_SIZE];

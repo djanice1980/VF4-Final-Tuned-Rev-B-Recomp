@@ -79,6 +79,70 @@ static struct {
 } rl;
 static int can_reload;
 
+/* The items that work: a card's four worn items are numbers in the character's own list, and the game
+ * wears one only where its entry says so (rob_items_setup: the entry exists for the costume, and with bit
+ * 2 of rob_item_flags its slot byte is the slot). The lists are read out of the game's table as it stands
+ * in memory (chara_item_table: a character 16 bytes, a count and its entries of 12), per character, per
+ * set of the card and per slot a bit an item number, so that an editor offers only those. After them,
+ * per set, the items of slot 1 with which the game leaves slot 2 off (bit 2 of the item's own first
+ * byte, for an entry of kind 0 or 1). */
+#define ITEMS_CHARAS 20
+#define ITEMS_BYTES 25          /* a bit an item number, 0 to 199 */
+#define ITEMS_SIZE (2 * 4 * ITEMS_BYTES + 2 * ITEMS_BYTES)
+static u8 items_ok[ITEMS_CHARAS][ITEMS_SIZE];           /* under look_lock */
+static int items_have;          /* any thread reads */
+static struct { u32 table, flags; } it;
+
+static void items_read(void)
+{
+    static u8 ok[ITEMS_CHARAS][ITEMS_SIZE];
+    memset(ok, 0, sizeof ok);
+    int strict = g_r8(it.flags) >> 2 & 1, any = 0;
+    for (u32 ch = 0; ch < ITEMS_CHARAS; ch++) {
+        u32 row = it.table + ch * 16u, count = g_r32(row) & 0xffffu, ent = g_r32(row + 4);
+        u32 swap = g_r8(rl.costume_swap + ch) & 1u;
+        if (count > 199 || ent < 0x0c000000u || ent >= 0x0d000000u - 199u * 12u)
+            continue;
+        for (u32 k = 0; k < count; k++) {
+            u32 e = ent + k * 12u, n = k + 1;
+            int slot = (signed char)g_r8(e);
+            for (u32 set = 0; set < 2; set++) {
+                u32 costume = set ^ swap;
+                int kind = (signed char)g_r8(e + 1 + costume);
+                u32 data = g_r32(e + 4 + 4 * costume);
+                if (kind == -1 || !data)
+                    continue;
+                for (u32 i = 0; i < 4; i++)
+                    if (!strict || slot == (int)i) {
+                        ok[ch][(set * 4 + i) * ITEMS_BYTES + (n >> 3)] |= (u8)(1u << (n & 7));
+                        any = 1;
+                    }
+                if ((kind == 0 || kind == 1) && (!strict || slot == 0) && data >= 0x0c000000u &&
+                    data < 0x0d000000u && (g_r8(data) & 4))
+                    ok[ch][(8 + set) * ITEMS_BYTES + (n >> 3)] |= (u8)(1u << (n & 7));
+            }
+        }
+    }
+    if (!any)
+        return;         /* the table is not there yet */
+    while (__atomic_test_and_set(&look_lock, __ATOMIC_ACQUIRE))
+        ;
+    memcpy(items_ok, ok, sizeof ok);
+    __atomic_clear(&look_lock, __ATOMIC_RELEASE);
+    __atomic_store_n(&items_have, 1, __ATOMIC_RELAXED);
+}
+
+int hle_room_items(int chara, unsigned char *out)
+{
+    if (chara < 0 || chara >= ITEMS_CHARAS || !__atomic_load_n(&items_have, __ATOMIC_RELAXED))
+        return 0;
+    while (__atomic_test_and_set(&look_lock, __ATOMIC_ACQUIRE))
+        ;
+    memcpy(out, items_ok[chara], sizeof items_ok[chara]);
+    __atomic_clear(&look_lock, __ATOMIC_RELEASE);
+    return 1;
+}
+
 void hle_room_look(const unsigned char *card, int chara, int costume, int edited)
 {
     while (__atomic_test_and_set(&look_lock, __ATOMIC_ACQUIRE))
@@ -216,6 +280,8 @@ static void hook_frame_end(sh4 *c, routine *r)
 {
     if (!on || !can_reload || reloading || !hle_room_ready())
         return;
+    if (it.table && it.flags && !__atomic_load_n(&items_have, __ATOMIC_RELAXED))
+        items_read();
     while (__atomic_test_and_set(&look_lock, __ATOMIC_ACQUIRE))
         ;
     room_look l = look;
@@ -337,6 +403,11 @@ void hle_room_install(sh4 *c)
     }
     can_reload = usable && !lacking &&
                  !disp_hook("render_done_wait", hook_frame_end, "dressing room: the fighter loaded again at a frame's end");
+    it.table = global_addr("chara_item_table");
+    it.flags = global_addr("rob_item_flags");
+    if (!it.table || !it.flags)
+        fprintf(stderr, "room: no global named chara_item_table or rob_item_flags (the editor offers every item number)\n");
+    __atomic_store_n(&items_have, 0, __ATOMIC_RELAXED);
     reloading = 0;
     look_done = 0;
     on = 0;

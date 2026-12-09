@@ -42,6 +42,10 @@ int hle_room_ready(void);
  * fighter is to show; any thread */
 int hle_room_seen(void);
 void hle_room_look(const unsigned char *card, int chara, int costume, int edited);
+/* hle_room_items: the character's items that work, 250 bytes: the card's set (2), the slot (4), 25 bytes
+ * with a bit an item number; then per set 25 bytes, the items of slot 1 that leave slot 2 off. 0 while
+ * the room has not read the game's list (any thread) */
+int hle_room_items(int chara, unsigned char *out);
 void hle_room_view(float yaw_degrees, float distance, float fov_degrees, float up, float pan_x, float pan_y);
 int hle_room_frame(sh4 *c, unsigned *player, int *coin);
 

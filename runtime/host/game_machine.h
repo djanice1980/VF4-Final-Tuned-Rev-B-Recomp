@@ -205,6 +205,9 @@ int game_machine_room_ready(void);
 /* the card as the editor has it (128 bytes; edited 0: the card as the unit of player 1 holds it), its character, the costume to wear (0, 1; -1 as
  * worn): the room's fighter is loaded again when it differs from what it wears */
 void game_machine_room_look(const unsigned char *card, int chara, int costume, int edited);
+/* the character's items that work in each slot (card_editor.h's CED_ITEMS_SIZE bytes, as ced_items takes
+ * them), read from the running game; 0 while the room has none */
+int game_machine_room_items(int chara, unsigned char *out);
 void game_machine_room_view(float yaw_degrees, float distance, float fov_degrees, float up, float pan_x, float pan_y);
 
 /* Runs until game_machine_stop (or a fatal stop); returns 0 for a stop that

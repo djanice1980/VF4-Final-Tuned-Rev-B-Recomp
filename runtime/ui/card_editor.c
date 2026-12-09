@@ -1,5 +1,6 @@
 /* The card editor's rows: see card_editor.h. */
 #include "card_editor.h"
+#include "card_item_texts.h"
 
 #include <string.h>
 
@@ -11,6 +12,69 @@ void ced_open(card_editor *e, const Uint8 *card, int fresh)
     card_fields_get(card, &e->f);
     e->f0 = e->f;
     e->fresh = fresh;
+    e->items_chara = -1;
+}
+
+void ced_items(card_editor *e, int chara, const Uint8 *ok)
+{
+    e->items_chara = -1;
+    if (!ok)
+        return;
+    int any = 0;
+    for (int i = 0; i < CED_ITEMS_SIZE; i++)
+        any |= ok[i];
+    if (!any)
+        return;
+    memcpy(e->items_ok, ok, sizeof e->items_ok);
+    memcpy(e->items_cover, ok + sizeof e->items_ok, sizeof e->items_cover);
+    e->items_chara = chara;
+}
+
+/* the slot's list when the game's lists are for the card's character, else NULL */
+static const Uint8 *slot_list(const card_editor *e, int set, int slot)
+{
+    return e->items_chara == e->f.chara ? e->items_ok[set][slot] : NULL;
+}
+
+static int in_list(const Uint8 *l, int n)
+{
+    return n > 0 && n <= CARD_ITEMS && (l[n >> 3] >> (n & 7) & 1);
+}
+
+/* an item's number in its slot's list, from 1 (0: not in it) */
+static int list_at(const Uint8 *l, int n)
+{
+    int at = 0;
+    if (!in_list(l, n))
+        return 0;
+    for (int k = 1; k <= n; k++)
+        at += in_list(l, k);
+    return at;
+}
+
+/* Why the game leaves a slot off although its item is the slot's own, as rob_items_setup goes through the
+ * four: slot 2 with an item in slot 1 that says so (it covers the face), and the second of the two items
+ * the game wears only one of (its numbers 80 and 100). *with: the other slot. Only with the game's lists. */
+enum { LEFT_NOT, LEFT_COVERED, LEFT_PAIR };
+static int slot_left_off(const card_editor *e, int set, int slot, int *with)
+{
+    const card_fields *f = &e->f;
+    int covered = in_list(e->items_ok[set][0], f->equip[set][0]) && in_list(e->items_cover[set], f->equip[set][0]);
+    if (with)
+        *with = 0;
+    if (slot == 1 && covered)
+        return LEFT_COVERED;
+    int v = f->equip[set][slot];
+    if ((v == 80 || v == 100) && in_list(e->items_ok[set][slot], v))
+        for (int j = 0; j < slot; j++) {
+            int o = f->equip[set][j];
+            if ((o == 80 || o == 100) && in_list(e->items_ok[set][j], o) && !(j == 1 && covered)) {
+                if (with)
+                    *with = j;
+                return LEFT_PAIR;
+            }
+        }
+    return LEFT_NOT;
 }
 
 int ced_rows(const card_editor *e)
@@ -97,8 +161,24 @@ void ced_change(card_editor *e, int d)
         f->hair[c] = (f->hair[c] + d + CARD_HAIRS + 1) % (CARD_HAIRS + 1);
     else if (r == CED_EYES)
         f->eye[c] = (f->eye[c] + d + CARD_EYES + 1) % (CARD_EYES + 1);
-    else
-        f->equip[c][r - CED_SLOT] = (f->equip[c][r - CED_SLOT] + d + CARD_ITEMS + 1) % (CARD_ITEMS + 1);
+    else {
+        /* with the game's list: the next item of this slot that would be worn, by way of Empty; a slot the
+         * game leaves off stays as it is */
+        int slot = r - CED_SLOT;
+        const Uint8 *l = slot_list(e, c, slot);
+        int v = f->equip[c][slot];
+        if (l && slot_left_off(e, c, slot, NULL) == LEFT_COVERED)
+            return;
+        for (int k = 0; k <= CARD_ITEMS; k++) {
+            v = (v + d + CARD_ITEMS + 1) % (CARD_ITEMS + 1);
+            if (!l || !v)
+                break;
+            f->equip[c][slot] = (Uint8)v;
+            if (in_list(l, v) && !slot_left_off(e, c, slot, NULL))
+                break;
+        }
+        f->equip[c][slot] = (Uint8)v;
+    }
 }
 
 void ced_row(const card_editor *e, int i, ui_row *r, char *v, size_t n, const char **about)
@@ -154,7 +234,8 @@ void ced_row(const card_editor *e, int i, ui_row *r, char *v, size_t n, const ch
     int c = e->tab - 1;
     static const char *const color_labels[4] = { "Color, part 1", "Color, part 2", "Color, part 3",
                                                  "Color, part 4" };
-    static const char *const slot_labels[4] = { "Item slot 1", "Item slot 2", "Item slot 3", "Item slot 4" };
+    /* the game's own slots (its item test calls them ATAM, FACE, JOHA and KAHA) */
+    static const char *const slot_labels[4] = { "Head item", "Face item", "Upper body item", "Lower body item" };
     int val;
     if (i < CED_HAIR) {
         r->label = color_labels[i];
@@ -172,9 +253,56 @@ void ced_row(const card_editor *e, int i, ui_row *r, char *v, size_t n, const ch
     } else {
         r->label = slot_labels[i - CED_SLOT];
         val = f->equip[c][i - CED_SLOT];
-        SDL_snprintf(v, n, val ? "Item %d" : "Empty", val);
-        *about = "An item the character wears, by its number in the character's list (1 to 199), or none. A "
-                 "number the character has no item for shows nothing. Hold Left or Right to go faster.";
+        const Uint8 *l = slot_list(e, c, i - CED_SLOT);
+        if (!l) {
+SDL_snprintf(v, n, val ? "Item %d" : "Empty", val);
+            *about = "An item the character wears, by the game's number in the character's list (1 to 199), or "
+                     "none. Each number belongs to one of the four places and shows nothing in another. Hold "
+                     "Left or Right to go faster.";
+            return;
+        }
+        int slot = i - CED_SLOT, count = 0, at = list_at(l, val), with = 0;
+        for (int k = 1; k <= CARD_ITEMS; k++)
+            count += in_list(l, k);
+        static char text[4][340];       /* a slot row its own: the rows are all read before one is shown */
+        static const char *const part[4] = { "head", "face", "upper body", "lower body" };
+        char *t = text[slot];
+        int left = slot_left_off(e, c, slot, &with);
+        const char *what = at ? card_item_text(f->chara, val) : NULL;
+        v[0] = 0;
+        if (left == LEFT_COVERED) {
+            /* blank and greyed: nothing can be worn here now */
+            const char *by = card_item_text(f->chara, f->equip[c][0]);
+            r->off = 1;
+            SDL_snprintf(t, sizeof text[0], "Not available now: head item %d%s%s%s covers the face, and the game "
+                         "wears no face item with it. Choose another head item, or Empty, to use this one.",
+                         list_at(e->items_ok[c][0], f->equip[c][0]), by ? " (" : "", by ? by : "", by ? ")" : "");
+        } else if (left == LEFT_PAIR) {
+            r->off = 1;
+            SDL_snprintf(t, sizeof text[0], "Not worn now: %s item %d and %s item %d are two the game wears "
+                         "only one of, and the first of them is the one. Left or Right here chooses another.",
+                         part[slot], at, part[with], list_at(e->items_ok[c][with], f->equip[c][with]));
+        } else if (at) {
+            SDL_snprintf(v, n, "Item %d", at);
+            if (what)
+                SDL_snprintf(t, sizeof text[0], "Item %d of %d: %s. One %s item is worn at a time; most take the "
+                             "place of the costume's own piece. (The game's number: %d.)",
+                             at, count, what, part[slot], val);
+            else
+                SDL_snprintf(t, sizeof text[0], "Item %d of the %d %s items this character has, one at a time. "
+                             "Most take the place of the costume's own piece. (The game's number: %d.)",
+                             at, count, part[slot], val);
+        } else {
+            SDL_snprintf(v, n, "Empty");
+            if (val)
+                SDL_snprintf(t, sizeof text[0], "Nothing is worn here: the card has the game's number %d in this "
+                             "slot, which is another slot's item or none. Left and Right go through the %d %s "
+                             "items.", val, count, part[slot]);
+            else
+                SDL_snprintf(t, sizeof text[0], "No %s item. This character has %d of them, worn one at a time: "
+                             "Left and Right go through them.", part[slot], count);
+        }
+        *about = t;
         return;
     }
     SDL_snprintf(v, n, val ? "Color %d" : "Its own", val);

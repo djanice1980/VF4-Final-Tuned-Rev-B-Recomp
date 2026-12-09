@@ -453,6 +453,11 @@ void game_machine_room_look(const unsigned char *card, int chara, int costume, i
     hle_room_look(card, chara, costume, edited);
 }
 
+int game_machine_room_items(int chara, unsigned char *out)
+{
+    return hle_room_items(chara, out);
+}
+
 void game_machine_room_view(float yaw_degrees, float distance, float fov_degrees, float up, float pan_x, float pan_y)
 {
     hle_room_view(yaw_degrees, distance, fov_degrees, up, pan_x, pan_y);

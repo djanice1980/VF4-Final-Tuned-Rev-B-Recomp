@@ -2228,6 +2228,7 @@ static int serve_loop(SDL_GPUDevice *gpu, SDL_Thread *machine)
     if (in)
         SDL_DetachThread(in);
     unsigned last = ~0u, sent = 0;
+    int items_sent = 0;
     Uint64 back_ns = 0, write_ns = 0;     /* spent reading the pictures back, and writing them */
     Uint64 t0 = SDL_GetTicksNS();
     while (running && !SDL_GetAtomicInt(&serve_quit)) {
@@ -2240,6 +2241,21 @@ static int serve_loop(SDL_GPUDevice *gpu, SDL_Thread *machine)
         if (!game_machine_room_ready()) {       /* starting up, or a fighter being loaded: nothing new to show */
             SDL_Delay(4);
             continue;
+        }
+        if (!items_sent) {      /* once, with or before the first picture: every character's items that work */
+            static Uint8 lists[CED_CHARAS * CED_ITEMS_SIZE];
+            int have = 0;
+            for (int ch = 0; ch < CED_CHARAS; ch++)
+                have |= game_machine_room_items(ch, lists + ch * CED_ITEMS_SIZE);
+            if (have) {
+                Uint8 head[16] = { 'V', 'F', 'I', 'T', CED_CHARAS, 0, CED_ITEMS_SIZE, 0 };
+                Uint32 len = sizeof lists;
+                memcpy(head + 8, &len, 4);
+                if (pipe_io_write(head, sizeof head) || pipe_io_write(lists, sizeof lists))
+                    break;
+                items_sent = 1;
+                logf_("room serve: the items that work in each slot sent, for %d characters", CED_CHARAS);
+            }
         }
         SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu);
         if (!cmd) {
@@ -3803,6 +3819,7 @@ static void menu_show_as(int notice)
     r.room = in_session ? NULL : room_ask;
     r.room_now = in_session ? NULL : room_now;
     r.room_look = in_session ? NULL : game_machine_room_look;
+    r.room_items = in_session ? NULL : game_machine_room_items;
     r.refresh = screen_rate(NULL, NULL, NULL, &r.refresh_own);
     r.gpu_now = gpu_now;                /* as it is now: video_switch changes it while the menu is open */
     r.d3d12_now = &d3d12_now;

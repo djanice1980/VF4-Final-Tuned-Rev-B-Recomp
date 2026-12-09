@@ -80,6 +80,8 @@ typedef struct menu_run {
     /* the card as the editor has it now (CARD_SIZE bytes), its character, the costume its tab shows
      * (0, 1; -1 the Card tab: as worn) */
     void (*room_look)(const unsigned char *card, int chara, int costume, int edited);
+    /* the character's items that work (ced_items' bytes), 0 while there are none; NULL with room_look */
+    int (*room_items)(int chara, unsigned char *out);
     float refresh;          /* the window's screen's refresh rate in Hz (0 not known; section 44) */
     int refresh_own;        /* that rate is the game's own count of its presents, not the system's report:
                              * it is said as a guess (section 61) */

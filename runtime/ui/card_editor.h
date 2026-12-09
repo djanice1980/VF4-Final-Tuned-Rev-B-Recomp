@@ -12,6 +12,9 @@
 #include "ui.h"
 
 #define CED_TABS 3
+#define CED_ITEMS_BYTES 25                      /* a bit an item number, 0 to 199 */
+#define CED_ITEMS_SIZE (2 * 4 * CED_ITEMS_BYTES + 2 * CED_ITEMS_BYTES)
+#define CED_CHARAS 20                           /* the characters a game's lists come for */
 extern const char *const ced_tab_names[CED_TABS];      /* "Card", "Costume 1", "Costume 2" */
 
 /* the rows: the Card tab's, then each Costume tab's */
@@ -22,6 +25,12 @@ typedef struct card_editor {
     card_fields f, f0;      /* as edited, as it was */
     int fresh;              /* a card never used, or not made yet: Save makes it a ready card */
     int tab, row, top;      /* the tab, the chosen row, the first row shown */
+    /* the items that work, from the running game (ced_items): the character they are for (-1 none), then
+     * per costume set and slot a bit an item number, and per set the items of slot 1 with which the game
+     * leaves slot 2 off. With them a slot offers only its own items, numbered from 1. */
+    int items_chara;
+    Uint8 items_ok[2][4][CED_ITEMS_BYTES];
+    Uint8 items_cover[2][CED_ITEMS_BYTES];
 } card_editor;
 
 /* opens it on card (CARD_SIZE bytes) at its Card tab; fresh: see above */
@@ -32,6 +41,9 @@ void ced_move(card_editor *e, int d);               /* the row d down (wraps) */
 void ced_change(card_editor *e, int d);             /* the chosen row's value: Left (-1), Right (1) */
 int ced_on_name(const card_editor *e);              /* the chosen row is the ring name (OK types it) */
 int ced_changed(const card_editor *e);
+/* the items that work for chara, CED_ITEMS_SIZE bytes (NULL or all empty: none known, and a slot offers
+ * every number as before) */
+void ced_items(card_editor *e, int chara, const Uint8 *ok);
 void ced_undo(card_editor *e);                      /* every change undone */
 
 /* the row i, its value written to v (n bytes), its description in *about */

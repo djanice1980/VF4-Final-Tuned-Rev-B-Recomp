@@ -2499,6 +2499,8 @@ static SDL_Texture *room_tex;       /* the newest picture */
 static int room_tw, room_th, room_pics;
 static int room_on;                 /* 0 no box, 1 loading, 2 a picture is shown */
 static char room_look[400];         /* the card line sent last */
+static Uint8 room_items[CED_CHARAS * CED_ITEMS_SIZE];   /* the game's lists of the items that work (room_lock) */
+static int room_items_on;           /* they came (room_lock) */
 static int room_drag;               /* the left button went down in the box */
 static float room_zoom = 1.0f;      /* as the game has it: a drag up or down counts for less when near */
 static Uint64 room_tick;
@@ -2567,6 +2569,7 @@ static void room_stop(void)
     room_out = room_in = NULL;
     room_on = room_drag = 0;
     room_look[0] = 0;
+    room_items_on = 0;
 }
 
 static void wake_loop(void);
@@ -2600,6 +2603,26 @@ static int SDLCALL room_reader(void *arg)
         while (len - at >= 16) {
             const Uint8 *h = buf + at;
             int w = h[4] | h[5] << 8, hh = h[6] | h[7] << 8;
+            if (!memcmp(h, "VFIT", 4)) {        /* the items that work: characters, bytes each, then all of them */
+                size_t bytes = h[8] | (size_t)h[9] << 8 | (size_t)h[10] << 16;
+                if (h[11] || bytes > 65536) {
+                    SDL_SetAtomicInt(&room_bad, 1);
+                    SDL_free(buf);
+                    wake_loop();
+                    return 0;
+                }
+                if (len - at < 16 + bytes)
+                    break;
+                if (w == CED_CHARAS && hh == CED_ITEMS_SIZE && bytes == sizeof room_items) {
+                    SDL_LockMutex(room_lock);
+                    memcpy(room_items, h + 16, sizeof room_items);
+                    room_items_on = 1;
+                    SDL_UnlockMutex(room_lock);
+                    wake_loop();
+                }
+                at += 16 + bytes;
+                continue;
+            }
             if (memcmp(h, "VFRM", 4) || w < 16 || hh < 16 || w > 1280 || hh > 1920) {
                 SDL_SetAtomicInt(&room_bad, 1);
                 SDL_free(buf);
@@ -2703,6 +2726,20 @@ static void room_poll(void)
     Uint64 now = SDL_GetTicksNS();
     float dt = SDL_min((float)(now - room_tick) / 1e9f, 0.1f);
     room_tick = now;
+    if (ed.items_chara != ed.f.chara) {     /* the slots offer the items that work for this character */
+        Uint8 ok[CED_ITEMS_SIZE];
+        int have;
+        SDL_LockMutex(room_lock);
+        have = room_items_on;
+        if (have)
+            memcpy(ok, room_items + ed.f.chara * CED_ITEMS_SIZE, sizeof ok);
+        SDL_UnlockMutex(room_lock);
+        if (have) {
+            ced_items(&ed, ed.f.chara, ok);
+            if (ed.items_chara == ed.f.chara)
+                say("dressing room: the slots offer the items that work for character %d", ed.f.chara);
+        }
+    }
     {
         static const char hex[] = "0123456789abcdef";
         Uint8 card[CARD_SIZE];
