@@ -1172,6 +1172,10 @@ static void draw_editor(float X, float Y, float W, float H)
             card_fields_put(now, &ed.f);
             run.room_look(now, ed.f.chara, ed.tab ? ed.tab - 1 : -1, ed.fresh || ed_side || ced_changed(&ed));
         }
+        if (run.room_move) {
+            int version = 0, which = ced_move_row(&ed, &version);
+            run.room_move(which, version);
+        }
         float bx = ROWS_X + ED_ROOM_ROWS_W + 16, bw = ED_ROOM_W;
         ui_round_line(bx, ry, bw, rh, 14, 1, UI_LINE, UI_BG);
         if (room > 0 && !asking && !typing)   /* a note lies over the box: no hole beneath it */

@@ -132,6 +132,184 @@ static void items_read(void)
     __atomic_store_n(&items_have, 1, __ATOMIC_RELAXED);
 }
 
+static void w_float(u32 a, float f)
+{
+    u32 w;
+    memcpy(&w, &f, 4);
+    g_w32(a, w);
+}
+
+static float r_float(u32 a)
+{
+    u32 w = g_r32(a);
+    float f;
+    memcpy(&f, &w, 4);
+    return f;
+}
+
+/* The card's two moves (docs/design.md section 140). A card's bits "move A" and "move B" each choose
+ * between two moves on one command: the character's command script holds, per bit, an instruction
+ * "this move if the card's bit is set" (the game's script operation 77) followed by the move played
+ * otherwise. Both numbers are read here out of the script as the game loaded it: each of the fighter's
+ * control sets is walked by the instruction sizes of the game's own table (move_script_ops), and per bit
+ * the first pair of two different moves is kept. The room plays one by writing it to the fighter's
+ * pending request (rob_action_request_take moves a pending request into the request), the way the game's
+ * own collision code asks for a move, and when the fighter stands again puts both fighters back where
+ * they stood. */
+#define ROB_CHARA 0x01
+#define ROB_MOVE_NO 0x08
+#define ROB_HEADING 0x0c        /* heading and facing, two words */
+#define ROB_LIFE 0x10
+#define ROB_OPP 0x34
+#define ROB_CTRL 0x48
+#define ROB_ACTION 0x60
+#define ROB_PENDING 0x68
+#define ROB_PLACE 0x7c          /* the floor's heights and the four places: 0x38 bytes */
+#define ROB_PLACE_N 0x38
+#define ROB_LIFE_MAX 0xf8
+#define CTRL_SETS 0x5c
+#define OP_MOVE_IF_CARD 77
+#define MOVE_AWAY 2.5f          /* the second fighter stands so much farther off */
+static struct {
+    u32 ops;                    /* move_script_ops: 8 bytes an operation, the handler and the size */
+    int chara;                  /* the character the pairs are of; -1: to be read */
+    u32 pair[2][2];             /* [the card's bit][0: clear, 1: set]; 0: none */
+    int phase, t, still, rest;  /* 0: standing; 1: a move plays */
+    int home;                   /* the places are kept */
+    u32 idle;                   /* the move number of standing */
+    u8 place[2][ROB_PLACE_N];
+    u32 heading[2];
+    int last;                   /* the move asked for when the last one started */
+    int hold;                   /* vertical blanks the camera stays after the fighter is put back */
+} mv;
+static int mv_ask = -1;         /* any thread: -1 none, else the card's bit * 2 + its value */
+
+void hle_room_move(int which, int version)
+{
+    __atomic_store_n(&mv_ask, which < 0 || which > 1 ? -1 : which * 2 + (version & 1), __ATOMIC_RELAXED);
+}
+
+static int in_ram(u32 a)
+{
+    return a >= 0x0c000000u && a < 0x0e000000u - 0x40u;     /* the main memory: 32 MiB */
+}
+
+static void moves_read(u32 rob)
+{
+    memset(mv.pair, 0, sizeof mv.pair);
+    mv.chara = (int)g_r8(rob + ROB_CHARA);
+    u32 ctrl = g_r32(rob + ROB_CTRL), sets = in_ram(ctrl) ? g_r32(ctrl + CTRL_SETS) : 0, list[9];
+    int n = 0;
+    if (!mv.ops || !in_ram(sets))
+        return;
+    while (n < 9 && in_ram(list[n] = g_r32(sets + 4u * (u32)n)))
+        n++;
+    for (int s = 0; s + 1 < n; s++) {
+        u32 pc = list[s] + 0x20u, stop = g_r32(list[s] + 24u);
+        if (stop <= list[s] || stop > list[s + 1])
+            stop = list[s + 1];         /* a set with no table: up to the next one */
+        for (int guard = 0; pc + 12u <= stop && guard < 40000; guard++) {
+            u32 op = g_r8(pc), size = op < 80 ? g_r32(mv.ops + op * 8u + 4u) : 4;
+            if (size < 4 || size > 16 || (size & 3))
+                size = 4;
+            if (op == OP_MOVE_IF_CARD && g_r8(pc + 1) < 2) {
+                u32 bit = g_r8(pc + 1), set = g_r32(pc + 4) & 0x7fffu, clear = 0, q = pc + size;
+                for (int k = 0; k < 6 && q + 8u <= stop && !clear; k++) {
+                    u32 o = g_r8(q), z = o < 80 ? g_r32(mv.ops + o * 8u + 4u) : 4;
+                    if (o == 2 || o == 3 || o == 45 || o == 46 || o == 59)      /* the operations that play a move */
+                        clear = g_r32(q + 4) & 0x7fffu;
+                    q += z >= 4 && z <= 16 ? z : 4;
+                }
+                if (set && clear && set != clear && !mv.pair[bit][1]) {
+                    mv.pair[bit][0] = clear;
+                    mv.pair[bit][1] = set;
+                }
+            }
+            pc += size;
+        }
+    }
+    fprintf(stderr, "room: character %d: move A %u or %u, move B %u or %u\n", mv.chara, mv.pair[0][0], mv.pair[0][1],
+            mv.pair[1][0], mv.pair[1][1]);
+}
+
+static void places_keep(u32 rob, u32 opp)
+{
+    /* the second fighter farther off along the line between the two, so that no move reaches it */
+    float dx = r_float(opp + 0x84) - r_float(rob + 0x84), dz = r_float(opp + 0x8c) - r_float(rob + 0x8c);
+    float d = sqrtf(dx * dx + dz * dz);
+    if (d > 0.1f && d < 6.0f)
+        for (u32 v = 0x84; v < 0xb4; v += 12) {
+            w_float(opp + v, r_float(opp + v) + dx / d * MOVE_AWAY);
+            w_float(opp + v + 8, r_float(opp + v + 8) + dz / d * MOVE_AWAY);
+        }
+    for (int i = 0; i < 2; i++) {
+        u32 r = i ? opp : rob;
+        for (u32 k = 0; k < ROB_PLACE_N; k++)
+            mv.place[i][k] = (u8)g_r8(r + ROB_PLACE + k);
+        mv.heading[i] = g_r32(r + ROB_HEADING);
+    }
+    mv.idle = g_r16(rob + ROB_MOVE_NO);
+    mv.home = 1;
+}
+
+static void places_back(u32 rob, u32 opp)
+{
+    for (int i = 0; i < 2; i++) {
+        u32 r = i ? opp : rob;
+        for (u32 k = 0; k < ROB_PLACE_N; k++)
+            g_w8(r + ROB_PLACE + k, mv.place[i][k]);
+        g_w32(r + ROB_HEADING, mv.heading[i]);
+    }
+}
+
+static int force_reload;        /* the machine's thread: the fighter is loaded again whatever it wears */
+
+/* once a vertical blank while the scene stands */
+static void moves_frame(void)
+{
+    u32 rob = at.robs, opp = g_r32(rob + ROB_OPP);
+    if (!in_ram(opp))
+        return;
+    g_w16(rob + ROB_LIFE, g_r16(rob + ROB_LIFE_MAX));
+    g_w16(opp + ROB_LIFE, g_r16(opp + ROB_LIFE_MAX));
+    int ask = __atomic_load_n(&mv_ask, __ATOMIC_RELAXED);
+    u32 no = g_r16(rob + ROB_MOVE_NO);
+    if (mv.phase == 1) {
+        mv.t++;
+        /* standing: the action's kind 1 (a move of a stance ends standing in that stance, with another
+         * move number than the one the fighter stood in at first) */
+        mv.still = mv.t > 8 && g_r32(rob + ROB_ACTION) >> 24 == 1 ? mv.still + 1 : 0;
+        if (mv.still >= 12 || mv.t > 600) {
+            if (mv.still < 12 || no != mv.idle)
+                force_reload = 1;       /* it stands otherwise than at first, or never stood: loaded anew */
+            places_back(rob, opp);
+            mv.phase = 0;
+            mv.rest = 50;
+            mv.hold = 2;
+        }
+        return;
+    }
+    if (ask < 0)
+        return;
+    if (mv.chara != (int)g_r8(rob + ROB_CHARA))
+        moves_read(rob);
+    if (!mv.home)
+        places_keep(rob, opp);
+    if (ask != mv.last && mv.rest > 12)
+        mv.rest = 12;                   /* another move chosen: shown soon */
+    if (mv.rest > 0) {
+        mv.rest--;
+        return;
+    }
+    u32 move = mv.pair[ask >> 1][ask & 1];
+    if (!move || no != mv.idle || force_reload)
+        return;
+    g_w32(rob + ROB_PENDING, move);
+    mv.last = ask;
+    mv.phase = 1;
+    mv.t = mv.still = 0;
+}
+
 int hle_room_items(int chara, unsigned char *out)
 {
     if (chara < 0 || chara >= ITEMS_CHARAS || !__atomic_load_n(&items_have, __ATOMIC_RELAXED))
@@ -194,21 +372,6 @@ void hle_room_view(float yaw_degrees, float distance, float fov_degrees, float u
 static float view_get(const float *p)
 {
     u32 w = __atomic_load_n((const u32 *)p, __ATOMIC_RELAXED);
-    float f;
-    memcpy(&f, &w, 4);
-    return f;
-}
-
-static void w_float(u32 a, float f)
-{
-    u32 w;
-    memcpy(&w, &f, 4);
-    g_w32(a, w);
-}
-
-static float r_float(u32 a)
-{
-    u32 w = g_r32(a);
     float f;
     memcpy(&f, &w, 4);
     return f;
@@ -286,7 +449,7 @@ static void hook_frame_end(sh4 *c, routine *r)
         ;
     room_look l = look;
     __atomic_clear(&look_lock, __ATOMIC_RELEASE);
-    if (!l.gen || l.gen == look_done)
+    if (!l.gen || (l.gen == look_done && !force_reload))
         return;
     look_done = l.gen;
     /* The editor's costume is the card's: its first or second set of colors and items. Which of the
@@ -300,9 +463,17 @@ static void hook_frame_end(sh4 *c, routine *r)
         worn = l;       /* the card the room's game read from the unit itself: nothing to load */
         return;
     }
-    if (worn.gen && worn.chara == l.chara && worn.costume == l.costume && !memcmp(worn.card, l.card, LOOK_N))
+    if (worn.gen && worn.chara == l.chara && worn.costume == l.costume && !memcmp(worn.card, l.card, LOOK_N) &&
+        !force_reload)
         return;
+    if (mv.phase) {     /* a move plays: loaded when the fighter stands again */
+        look_done = 0;
+        return;
+    }
+    force_reload = 0;
     worn = l;
+    mv.chara = -1;
+    mv.home = 0;
     /* the processor as the game has it here, back as it was after the calls (the memory keeps what
      * they did; time has passed) */
     sh4 before = *c;
@@ -408,6 +579,9 @@ void hle_room_install(sh4 *c)
     if (!it.table || !it.flags)
         fprintf(stderr, "room: no global named chara_item_table or rob_item_flags (the editor offers every item number)\n");
     __atomic_store_n(&items_have, 0, __ATOMIC_RELAXED);
+    mv.ops = global_addr("move_script_ops");
+    if (!mv.ops)
+        fprintf(stderr, "room: no global named move_script_ops (the card's moves are not played)\n");
     reloading = 0;
     look_done = 0;
     on = 0;
@@ -431,6 +605,10 @@ int hle_room_frame(sh4 *c, unsigned *player, int *coin)
         __atomic_store_n(&seen, 0, __ATOMIC_RELAXED);
         worn.gen = 0;
         look_done = 0;
+        mv.chara = -1;
+        mv.phase = mv.home = mv.rest = mv.hold = 0;
+        mv.last = -1;
+        force_reload = 0;
     }
     if (!on)
         return 0;
@@ -468,6 +646,23 @@ int hle_room_frame(sh4 *c, unsigned *player, int *coin)
     /* the camera: the game's FIX mode, its eye on a circle around fighter 1 */
     float yaw = view_get(&view_yaw) * 3.14159265f / 180.0f, dist = view_get(&view_dist);
     float tx = r_float(at.robs + 0x84), ty = r_float(at.robs + 0x88) + view_get(&view_up), tz = r_float(at.robs + 0x8c);
+    /* While a move plays the fighter's place stays where the move began and its body goes on (rob +0x90):
+     * the camera's target follows the body, a share of the way each vertical blank, and is the place
+     * again when the fighter is put back */
+    static float follow_x, follow_z;
+    if (mv.phase == 1) {
+        follow_x += (r_float(at.robs + 0x90) - follow_x) * 0.35f;
+        follow_z += (r_float(at.robs + 0x98) - follow_z) * 0.35f;
+        tx = follow_x;
+        tz = follow_z;
+    } else if (mv.hold > 0) {       /* the figure drawn is the last frame's: the camera a moment more */
+        mv.hold--;
+        tx = follow_x;
+        tz = follow_z;
+    } else {
+        follow_x = tx;
+        follow_z = tz;
+    }
     /* the camera moved sideways and up whole (eye and target alike): the fighter then stands off the
      * picture's middle with no turn of the view */
     float pan_x = view_get(&view_pan_x), pan_y = view_get(&view_pan_y);
@@ -493,7 +688,9 @@ int hle_room_frame(sh4 *c, unsigned *player, int *coin)
     int n = __atomic_load_n(&ready, __ATOMIC_RELAXED);
     if (n < 255)
         __atomic_store_n(&ready, n + 1, __ATOMIC_RELAXED);
-    if (n + 1 >= 30)
+    if (n + 1 >= 30) {
         __atomic_store_n(&seen, 1, __ATOMIC_RELAXED);
+        moves_frame();
+    }
     return 1;
 }

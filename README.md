@@ -798,7 +798,8 @@ start, and the rows work meanwhile (where a Linux launcher plays the
 Windows game through Steam, the editor has its rows without the fighter). A two-PC game
 shows the rows without the fighter. On a cabinet the ring name was set
 on VF.NET, and the titles above 10th dan and the choice of moves A and B
-came from it; here the editor sets them. A title set this way is shown
+came from it; here the editor sets them, and on the Move A and Move B
+rows the fighter plays the move chosen (after 0.5.41). A title set this way is shown
 by the game and never changes: without its network the game does not
 move a card's rank into the titles.
 

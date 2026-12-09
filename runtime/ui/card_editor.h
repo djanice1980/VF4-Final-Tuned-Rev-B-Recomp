@@ -41,6 +41,8 @@ void ced_move(card_editor *e, int d);               /* the row d down (wraps) */
 void ced_change(card_editor *e, int d);             /* the chosen row's value: Left (-1), Right (1) */
 int ced_on_name(const card_editor *e);              /* the chosen row is the ring name (OK types it) */
 int ced_changed(const card_editor *e);
+/* the chosen row is Move A (0) or Move B (1), *version its value on the card; -1: another row */
+int ced_move_row(const card_editor *e, int *version);
 /* the items that work for chara, CED_ITEMS_SIZE bytes (NULL or all empty: none known, and a slot offers
  * every number as before) */
 void ced_items(card_editor *e, int chara, const Uint8 *ok);

@@ -94,6 +94,14 @@ void ced_move(card_editor *e, int d)
     e->row = ((e->row + d) % n + n) % n;
 }
 
+int ced_move_row(const card_editor *e, int *version)
+{
+    if (e->tab != 0 || (e->row != CED_MOVE_A && e->row != CED_MOVE_B))
+        return -1;
+    *version = e->f.move[e->row - CED_MOVE_A] & 1;
+    return e->row - CED_MOVE_A;
+}
+
 int ced_on_name(const card_editor *e)
 {
     return e->tab == 0 && e->row == CED_NAME;
@@ -225,10 +233,10 @@ void ced_row(const card_editor *e, int i, ui_row *r, char *v, size_t n, const ch
             int b = i - CED_MOVE_A;
             r->label = b ? "Move B" : "Move A";
             SDL_snprintf(v, n, "Version %d", f->move[b] + 1);
-            *about = b ? "Most characters have two moves with a second version, A and B, once chosen on VF.NET. "
-                         "This is move B: in a match the game shows B1 or B2 by the card's mark."
-                       : "Most characters have two moves with a second version, A and B, once chosen on VF.NET. "
-                         "This is move A: in a match the game shows A1 or A2 by the card's mark.";
+            *about = b ? "Every character but Dural has two commands, A and B, with a choice of two moves, once "
+                         "made on VF.NET. The fighter plays the one chosen. In a match the game shows B1 or B2."
+                       : "Every character but Dural has two commands, A and B, with a choice of two moves, once "
+                         "made on VF.NET. The fighter plays the one chosen. In a match the game shows A1 or A2.";
             break;
         }
         case CED_PLAYS:

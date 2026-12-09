@@ -2160,6 +2160,8 @@ static void serve_line(char *line)
     } else if (sscanf(line, "view %f %f %f %f", &a, &b, &c, &d) == 4) {
         if (b > 0.2f && b < 5.0f)
             room_view_move(a, b, c + d / room_zoom);
+    } else if (sscanf(line, "move %d %d", &chara, &costume) == 2) {
+        game_machine_room_move(chara, costume);
     } else if (sscanf(line, "look %d %d %n", &chara, &costume, &at) >= 2 && at) {
         unsigned char card[CARD_SIZE];
         const char *h = line + at;
@@ -3820,6 +3822,7 @@ static void menu_show_as(int notice)
     r.room_now = in_session ? NULL : room_now;
     r.room_look = in_session ? NULL : game_machine_room_look;
     r.room_items = in_session ? NULL : game_machine_room_items;
+    r.room_move = in_session ? NULL : game_machine_room_move;
     r.refresh = screen_rate(NULL, NULL, NULL, &r.refresh_own);
     r.gpu_now = gpu_now;                /* as it is now: video_switch changes it while the menu is open */
     r.d3d12_now = &d3d12_now;

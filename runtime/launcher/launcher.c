@@ -2499,6 +2499,7 @@ static SDL_Texture *room_tex;       /* the newest picture */
 static int room_tw, room_th, room_pics;
 static int room_on;                 /* 0 no box, 1 loading, 2 a picture is shown */
 static char room_look[400];         /* the card line sent last */
+static int room_move_sent = -2;     /* the move asked for last (the bit * 2 + its value, -1 none; -2: nothing sent) */
 static Uint8 room_items[CED_CHARAS * CED_ITEMS_SIZE];   /* the game's lists of the items that work (room_lock) */
 static int room_items_on;           /* they came (room_lock) */
 static int room_drag;               /* the left button went down in the box */
@@ -2569,6 +2570,7 @@ static void room_stop(void)
     room_out = room_in = NULL;
     room_on = room_drag = 0;
     room_look[0] = 0;
+    room_move_sent = -2;
     room_items_on = 0;
 }
 
@@ -2756,6 +2758,17 @@ static void room_poll(void)
         if (strcmp(line, room_look)) {
             SDL_strlcpy(room_look, line, sizeof room_look);
             room_say(line);
+        }
+    }
+    {
+        /* the Move rows: the fighter plays the row's move in the version chosen */
+
+        int version = 0, which = ced_move_row(&ed, &version), now = which < 0 ? -1 : which * 2 + version;
+        if (now != room_move_sent) {
+            char line[32];
+            SDL_snprintf(line, sizeof line, "move %d %d\n", which, version);
+            room_say(line);
+            room_move_sent = now;
         }
     }
     if (SDL_GetAtomicInt(&room_bad)) {

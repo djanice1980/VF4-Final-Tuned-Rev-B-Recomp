@@ -46,6 +46,9 @@ void hle_room_look(const unsigned char *card, int chara, int costume, int edited
  * with a bit an item number; then per set 25 bytes, the items of slot 1 that leave slot 2 off. 0 while
  * the room has not read the game's list (any thread) */
 int hle_room_items(int chara, unsigned char *out);
+/* hle_room_move: the room's fighter plays one of the card's two moves again and again: which 0 (move A)
+ * or 1 (move B), version the card's bit; which -1: none (any thread) */
+void hle_room_move(int which, int version);
 void hle_room_view(float yaw_degrees, float distance, float fov_degrees, float up, float pan_x, float pan_y);
 int hle_room_frame(sh4 *c, unsigned *player, int *coin);
 

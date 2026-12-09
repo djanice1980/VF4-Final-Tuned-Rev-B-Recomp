@@ -13509,6 +13509,94 @@ few seconds into round 1. The game menu's way of keeping an edit
 (`card_edit_add`, `card_edit_apply`) carries both fields
 (`work/sync-kit/edit_moves_test.c`).
 
-**Not checked.** The two rows in the game's own menu on a screen;
-Windows itself; what each character's second version of a move is. Dural and one other character
-have no such moves and the rows are still shown for them.
+The same in the game's own menu (its card editor opened with
+`--edit-card`, `work/sync-kit/s_moves.sh`): the three rows show and
+step, the leave question's Save writes the card, and the written card
+differs from the one before in the same bytes as the launcher's.
+
+**Not checked.** Windows itself. Dural has no such moves (section 140)
+and the rows are still shown for her.
+
+## 140. The dressing room plays the card's two moves (2026-12-09)
+
+**Why.** The Move A and Move B rows (section 139) said "Version 1" and
+"Version 2" and nothing of what the move is. The maintainer asked that
+the fighter perform it while the row is chosen.
+
+**What the two bits do**, read in the game's move scripts and measured.
+A character's command script has, for each of the card's two bits, an
+instruction "this move if the card's bit is set" (the script's
+operation 77) followed by the move the same command gives otherwise.
+So a bit swaps one move for another on one command; most of the "set"
+moves carry an older game's name in the game's own motion names. Every
+character but Dural has both. In a headless match of two Akira cards,
+forward and P played move 1279 with the bit clear and 1147 with it set
+(`work/sync-kit/mv_run.sh`). Akira's move B did not show with its
+command alone (G and K gave a third move on both cards): its
+instruction is reached through a condition not yet read.
+
+**Finding the pairs** (`moves_read` in `runtime/machine/hle_room.c`).
+Nothing of the scripts is in the project: the pairs are read from the
+running game. The fighter's control object holds its control sets (one
+a stance); each set's script is walked from its record's end to its
+table (or to the next set where it has none) by the instruction sizes
+of the game's own table, `move_script_ops`. Per bit, the first
+operation 77 whose move differs from the first move instruction after
+it gives the pair. Checked beforehand against the script files of all
+characters with a small program outside the project: every set walks
+with no unknown operation, and the pairs are those a reading by flow
+gives.
+
+**Playing one** (`moves_frame`). The game's own way to hand a fighter a
+move from outside its commands is the pending request
+(`rob_action_request_take` moves it into the request; the collision
+code uses it). Writing the move's number into the request itself does
+nothing: the control scripts write it anew each frame (tried). While
+the editor's chosen row is Move A or Move B the room writes the pair's
+move for the row's value, waits until the fighter stands again (its
+standing move for twelve vertical blanks), puts both fighters back
+where they stood, rests fifty vertical blanks and plays it again. On
+another row the fighter stands.
+
+- The second fighter, not drawn, stands 2.5 m farther off from the
+  first time on, so that no move reaches it; both fighters' life is
+  written full every vertical blank.
+- While a move plays the fighter's place stays where the move began
+  and its body goes on; the camera's target follows the body and
+  returns with it.
+- "Stands again" is the action's kind (1, standing), not the move
+  number the fighter stood in at first: Lau's move A in its first
+  version ends in his other stance, whose standing has a number of its
+  own, and with the number as the test his preview played once and
+  stalled. A fighter that ends standing otherwise than at first, or
+  does not stand within ten seconds, is loaded again (the room's own
+  reload), which also puts the stance back.
+- The figure drawn is one frame behind the fighter's place: at the
+  put-back the camera stays two vertical blanks more where it was, or
+  the box is empty for a frame (seen with Jacky and Wolf).
+- A change of the card waits for the move's end before the fighter is
+  loaded again.
+
+**The editor.** `ced_move_row` says which row is chosen and its value.
+The game's menu hands it on each time it draws (`room_move` in the
+menu's run record); the launcher writes a line `move WHICH VERSION` to
+its game (section 136) when it changes.
+
+**A fault found on the way.** The first reading found no control sets:
+the check for "an address in main memory" stopped at 16 MiB, and the
+scripts are loaded above that (the machine has 32).
+
+**Checked.** On a hidden screen, the game's own editor
+(`work/sync-kit/s_moveplay_all.sh`: a card of the character, the Move A
+row chosen, fourteen pictures, the value changed, fourteen more), for
+the fifteen characters with such moves: the room's line names both
+pairs for each, the fighter plays the row's move again and again, stays
+in the box, and stands where it stood between plays; Lau, Lei-Fei and
+Vanessa, whose moves involve a stance, included. The launcher's editor
+the same for Akira (`moveplay_ltest.sh`). The text of the two rows fits
+its box in both.
+
+**Not checked.** Windows itself. A gamepad. What a throw looks like
+with nobody to throw (Goh's move B in its second version shows the
+reach alone). The editor does not take a Dural card, so her case does
+not arise there.

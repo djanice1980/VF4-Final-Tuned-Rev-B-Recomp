@@ -208,6 +208,9 @@ void game_machine_room_look(const unsigned char *card, int chara, int costume, i
 /* the character's items that work in each slot (card_editor.h's CED_ITEMS_SIZE bytes, as ced_items takes
  * them), read from the running game; 0 while the room has none */
 int game_machine_room_items(int chara, unsigned char *out);
+/* the room's fighter plays the card's move A (which 0) or B (1) in its version (the card's bit), again and
+ * again; which -1: it stands */
+void game_machine_room_move(int which, int version);
 void game_machine_room_view(float yaw_degrees, float distance, float fov_degrees, float up, float pan_x, float pan_y);
 
 /* Runs until game_machine_stop (or a fatal stop); returns 0 for a stop that
