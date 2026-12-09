@@ -215,7 +215,7 @@ void ced_row(const card_editor *e, int i, ui_row *r, char *v, size_t n, const ch
             card_rank_text(f->level, v, n);
             if (f->level > CARD_TOP_RANK)
                 *about = "A title above 10th dan, given only over a cabinet's network. Without it the game shows the "
-                         "title but never changes it. 10th dan and lower move with your matches.";
+                         "title but never changes it. Ranks below 10th dan move with your matches.";
             else
                 *about = "From 10th kyu to 10th dan, then the titles a cabinet gave only over its network "
                          "(Tsuwamono to Haoh). A new rank starts with no progress toward the next.";

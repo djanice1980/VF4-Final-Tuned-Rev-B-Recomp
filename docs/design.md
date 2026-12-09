@@ -13492,9 +13492,12 @@ pairs (an odd one is put back to 10th kyu after a versus match, by the
 game's code; not tested), so the row does not offer them either and
 shows such a card's as "title rank N", left only by going down.
 
-A title set here is shown by the game and stays as it is: promotion
-above 9th dan needs the cabinet's network, and no match moves a title
-without it. The row's text says so.
+A title set here is shown by the game and stays as it is. Measured
+later the same day with scripted versus matches in the headless game
+(`work/sync-kit/vs_all.sh`; `docs/online-service-notes.md` has the
+table): without the network a 9th dan card still reaches 10th dan, and
+from 10th dan up nothing counts, neither wins nor losses. The row's
+text says so.
 
 **Checked.** On a hidden screen, the launcher's editor with a 10th dan
 Akira card: Rank three steps right to Ouja, both moves to Version 2,
@@ -13507,6 +13510,5 @@ few seconds into round 1. The game menu's way of keeping an edit
 (`work/sync-kit/edit_moves_test.c`).
 
 **Not checked.** The two rows in the game's own menu on a screen;
-Windows itself; a match's effect on a title card's record; what each
-character's second version of a move is. Dural and one other character
+Windows itself; what each character's second version of a move is. Dural and one other character
 have no such moves and the rows are still shown for them.
