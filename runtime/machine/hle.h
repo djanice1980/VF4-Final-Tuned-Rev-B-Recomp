@@ -38,7 +38,7 @@ void hle_room_want(int want);
 int hle_room_wanted(void);
 int hle_room_ready(void);
 /* hle_room_seen: the scene has stood since the room was asked for (it stays 1 through a reload).
- * hle_room_look: the card (its 128 bytes; edited 0: as the unit holds it), the character and the costume (0, 1; -1 as worn) the
+ * hle_room_look: the card (its 128 bytes; edited 0: as the unit holds it), the character and the card's costume set (0, 1; -1 as worn) the
  * fighter is to show; any thread */
 int hle_room_seen(void);
 void hle_room_look(const unsigned char *card, int chara, int costume, int edited);

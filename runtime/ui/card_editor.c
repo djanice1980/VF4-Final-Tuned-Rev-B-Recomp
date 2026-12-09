@@ -182,7 +182,7 @@ void ced_row(const card_editor *e, int i, ui_row *r, char *v, size_t n, const ch
 
 const char *ced_note(const card_editor *e)
 {
-    return e->fresh ? "Save makes it a ready card." : ced_changed(e) ? "Changed: Save keeps it." : NULL;
+    return e->fresh ? "Saving makes it a ready card." : ced_changed(e) ? "Changed: Back asks whether to save it." : NULL;
 }
 
 void ced_name_text(const card_editor *e, char *out, size_t n)

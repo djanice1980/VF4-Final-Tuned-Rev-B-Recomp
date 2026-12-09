@@ -62,7 +62,7 @@ static float view_pan_x, view_pan_y;    /* the whole camera moved right and up b
 #define LOOK_N 108              /* the record: what card_unpack reads */
 typedef struct {
     u8 card[LOOK_N];
-    int chara, costume;         /* costume -1: as worn */
+    int chara, costume;         /* costume: the card's set, 0 or 1 (given), then the fighter's costume; -1: as worn */
     int edited;                 /* 0: the card as the unit holds it, which the room's game read itself */
     unsigned gen;               /* 0: none given */
 } room_look;
@@ -74,6 +74,7 @@ static int reloading;           /* the machine's thread: inside the reload's cal
 static int seen;                /* the scene has stood once since the room was asked for (any thread reads) */
 static struct {
     u32 reload_chara, reload_costume;
+    u32 card_records, entry_flags, costume_swap;
     u32 wait, unpack, to_image, release, bank_free, hands_clear, flags_clear, match_clear, reload0, reload1;
 } rl;
 static int can_reload;
@@ -222,7 +223,12 @@ static void hook_frame_end(sh4 *c, routine *r)
     if (!l.gen || l.gen == look_done)
         return;
     look_done = l.gen;
-    if (l.costume < 0)
+    /* The editor's costume is the card's: its first or second set of colors and items. Which of the
+     * fighter's two costumes wears the first set is the game's own table, a byte a character
+     * (chara_costume_swap, as rob_items_setup reads it): Sarah's first set is on her costume 1. */
+    if (l.costume >= 0)
+        l.costume = (l.costume ^ (int)g_r8(rl.costume_swap + ((u32)l.chara % 20u))) & 1;
+    else
         l.costume = worn.gen ? worn.costume : (int)g_r8(rl.reload_costume) & 1;
     if (!worn.gen && !l.edited) {
         worn = l;       /* the card the room's game read from the unit itself: nothing to load */
@@ -245,6 +251,11 @@ static void hook_frame_end(sh4 *c, routine *r)
     c->r[15] = buf - 0x40u;
     room_call2(c, rl.unpack, 0, buf, back);
     room_call(c, rl.to_image, 0, back);
+    /* The game dresses a fighter from a card only for a side that entered with one whose record is in
+     * use (rob_items_setup: bit 2 of the side's entry flags, and the record's word at +0x104). The
+     * room's game may have started with no card in the unit, so both are set for player 1. */
+    g_w32(rl.card_records + 0x104, 1);
+    g_w8(rl.entry_flags, g_r8(rl.entry_flags) | 4);
     g_w8(rl.reload_chara, (u32)l.chara);
     g_w8(rl.reload_costume, (u32)l.costume);
     room_call(c, rl.release, at.robs, back);
@@ -300,6 +311,8 @@ void hle_room_install(sh4 *c)
     /* the reload: without one of its names the room stands, with the card as the game read it */
     static const struct { const char *name; u32 *to; } gl[] = {
         { "rob_reload_chara", &rl.reload_chara }, { "rob_reload_costume", &rl.reload_costume },
+        { "card_records", &rl.card_records }, { "side_entry_flags", &rl.entry_flags },
+        { "chara_costume_swap", &rl.costume_swap },
     };
     static const struct { const char *name; u32 *to; } rn[] = {
         { "card_unpack", &rl.unpack }, { "card_record_to_image", &rl.to_image },

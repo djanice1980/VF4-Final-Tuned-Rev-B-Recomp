@@ -174,8 +174,9 @@ int menu_bar_height(int ph);
 /* the operator bar, pw x ph pixels at r's top left */
 void menu_draw_bar(SDL_Renderer *r, int pw, int ph);
 
-/* the two-PC game's note (session.h: waiting for the other player, why it
- * ended), a strip of menu_bar_height like the operator bar */
-void menu_draw_note(SDL_Renderer *r, int pw, int ph, const char *text);
+/* a strip of menu_bar_height like the operator bar, with a title before its text: the two-PC game's note
+ * (session.h: waiting for the other player, why it ended), or the launcher's Edit saying it is opening */
+
+void menu_draw_note(SDL_Renderer *r, int pw, int ph, const char *title, const char *text);
 
 #endif

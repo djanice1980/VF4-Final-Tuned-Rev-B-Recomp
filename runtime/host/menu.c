@@ -74,7 +74,8 @@ static card_editor ed;
 static char ed_name[CARD_NAME_MAX];
 static int ed_side;                     /* whose card the editor is on (0, 1) */
 static Uint8 ed_card[CARD_SIZE];        /* the card the editor opened on (the dressing room shows it as edited) */
-static SDL_FRect ed_btn[2];         /* Save, Cancel (for the mouse) */
+static int asking, ask_focus;       /* leaving a changed card: 0 Save, 1 Don't save, 2 Keep editing */
+static SDL_FRect ask_btn[3];
 static int typing, ty_fresh, ty_focus;      /* ty_focus: 0 OK, 1 Cancel */
 static unsigned edits;              /* Saves so far: the Cards tab reads its card again after one */
 static char ty_text[CARD_NAME_LEN + 1];
@@ -93,7 +94,7 @@ void menu_open(settings *cfg, const menu_run *r)
     notice = 0;
     kofi_said = -1;
     drawn_w = drawn_h = 0;
-    ed_on = typing = 0;
+    ed_on = typing = asking = 0;
     for (int t = 0; t < TABS; t++) {
         nshown[t] = 0;
         for (int i = 0; i < ROWS && tab_rows[t][i] >= 0; i++) {
@@ -313,7 +314,7 @@ int menu_editing(void)
     return s && ed_on;
 }
 
-/* Save (or Cancel): back to the Cards tab; a Saved change goes to main.c,
+/* the editor closes, with its changes saved or not: back to the Cards tab; a saved change goes to main.c,
  * which puts it onto the card as the menu closes */
 static void editor_close(int save)
 {
@@ -321,9 +322,41 @@ static void editor_close(int save)
         run.card_edit(ed_name, &ed.f0, &ed.f, ed.fresh);
         edits++;
     }
-    ed_on = typing = 0;
+    ed_on = typing = asking = 0;
     if (run.room)
         run.room(0);
+}
+
+/* Back: a card with changes asks what to do with them first */
+static void editor_back(void)
+{
+    if (ed.fresh || ced_changed(&ed)) {
+        asking = 1;
+        ask_focus = 0;
+    } else {
+        editor_close(0);
+    }
+}
+
+static void asking_done(int b)
+{
+    asking = 0;
+    if (b == 0 || b == 1)
+        editor_close(b == 0);
+}
+
+static int asking_command(int cmd)
+{
+    switch (cmd) {
+    case MENU_LEFT:
+    case MENU_UP: ask_focus = (ask_focus + 2) % 3; break;
+    case MENU_RIGHT:
+    case MENU_DOWN: ask_focus = (ask_focus + 1) % 3; break;
+    case MENU_OK: asking_done(ask_focus); break;
+    case MENU_BACK:
+    case MENU_ESCAPE: asking_done(2); break;
+    }
+    return MENU_STAY;
 }
 
 static void typing_open(void)
@@ -399,7 +432,7 @@ static int editor_command(int cmd)
     case MENU_ERASE:
     case MENU_UNDO: ced_undo(&ed); break;
     case MENU_BACK:
-    case MENU_ESCAPE: editor_close(1); break;
+    case MENU_ESCAPE: editor_back(); break;
     }
     return MENU_STAY;
 }
@@ -441,6 +474,8 @@ int menu_command(int cmd)
         default: return MENU_STAY;
         }
     }
+    if (asking)
+        return asking_command(cmd);
     if (typing)
         return typing_command(cmd);
     if (ed_on)
@@ -561,6 +596,23 @@ int menu_mouse(int what, float px, float py, int d)
         default: return -1;
         }
     }
+    if (asking) {           /* the question on leaving: its buttons only */
+        int b = inside(&ask_btn[0], x, y) ? 0 : inside(&ask_btn[1], x, y) ? 1 : inside(&ask_btn[2], x, y) ? 2 : -1;
+        switch (what) {
+        case MENU_MOUSE_MOVE:
+            if (b < 0 || b == ask_focus)
+                return -1;
+            ask_focus = b;
+            return MENU_STAY;
+        case MENU_MOUSE_LEFT:
+            if (b < 0)
+                return -1;
+            asking_done(b);
+            return MENU_STAY;
+        case MENU_MOUSE_RIGHT: asking_done(2); return MENU_STAY;
+        default: return -1;
+        }
+    }
     if (typing) {           /* the ring name's note: its buttons only */
         int b = inside(&ty_btn[0], x, y) ? 0 : inside(&ty_btn[1], x, y) ? 1 : -1;
         switch (what) {
@@ -622,10 +674,6 @@ int menu_mouse(int what, float px, float py, int d)
                 ced_tab_to(&ed, t >= 0 ? t : ed.tab + (t == UI_TAB_PREV ? -1 : 1));
                 return MENU_STAY;
             }
-            if (inside(&ed_btn[0], x, y) || inside(&ed_btn[1], x, y)) {
-                editor_close(inside(&ed_btn[0], x, y));
-                return MENU_STAY;
-            }
             if (r < 0)
                 return -1;
             {
@@ -645,7 +693,7 @@ int menu_mouse(int what, float px, float py, int d)
             return MENU_STAY;
         case MENU_MOUSE_RIGHT:
             if (r < 0) {
-                editor_close(1);
+                editor_back();
                 return MENU_STAY;
             }
             ed.row = r;
@@ -1121,9 +1169,9 @@ static void draw_editor(float X, float Y, float W, float H)
         }
         float bx = ROWS_X + ED_ROOM_ROWS_W + 16, bw = ED_ROOM_W;
         ui_round_line(bx, ry, bw, rh, 14, 1, UI_LINE, UI_BG);
-        if (room > 0)
+        if (room > 0 && !asking && !typing)   /* a note lies over the box: no hole beneath it */
             ui_hole(bx + 6, ry + 6, bw - 12, rh - 12, &room_box);
-        else
+        else if (room <= 0)
             ui_wrap(UI_REGULAR, 15, bx + 30, ry + rh / 2 - 22, bw - 60, 22, UI_FAINT, "Preparing the dressing room");
         ax = bx + bw + 14;
         aw = X + W - 30 - ax;
@@ -1140,10 +1188,26 @@ static void draw_editor(float X, float Y, float W, float H)
         { "Tabs", { UI_IN_PREV, UI_IN_NEXT } }, { "Undo", { UI_IN_DEFAULT, UI_IN_NONE } },
     };
     ui_hints(X + 34, Y + H - 31, 26, hints, (int)SDL_arraysize(hints), 0);
-    static const ui_hint save_hint[] = { { "Save", { UI_IN_BACK, UI_IN_NONE } } };
-    ed_btn[0] = foot_button(X + W - 34, Y + H - 31, "Save", 1);
-    ed_btn[1] = foot_button(ed_btn[0].x - 12, Y + H - 31, "Cancel", 0);
-    ui_hints(ed_btn[1].x - 20, Y + H - 31, 26, save_hint, 1, 2);
+    /* one way out: Back, which asks about changes (draw_asking) */
+    static const ui_hint back_hint[] = { { "Back", { UI_IN_BACK, UI_IN_NONE } } };
+    ui_hints(X + W - 34, Y + H - 31, 26, back_hint, 1, 2);
+}
+
+/* the question over the editor when a changed card is left: Save, Don't save, Keep editing (Back and
+ * Escape keep editing, so a second press never loses or saves anything) */
+static void draw_asking(void)
+{
+    ui_fill(-2000, -2000, 5180, 4680, (SDL_Color){ 6, 7, 10, 200 });
+    const float W = 620, P = 36;
+    const char *text = ed.fresh ? "This card is new. Save it?" : "This card has changes. Save them?";
+    float H = 88 + 23 + 30 + 46 + 34, X = (1180 - W) / 2, Y = (680 - H) / 2;
+    ui_round_line(X, Y, W, H, 16, 1, UI_LINE, UI_CARD);
+    ui_text(UI_BOLD, 21, X + P, Y + 46, UI_TEXT, "Leave the card editor");
+    ui_wrap(UI_REGULAR, 15.5f, X + P, Y + 84, W - 2 * P, 23, UI_MUTED, text);
+    float by = Y + H - 34 - 23;
+    ask_btn[2] = foot_button(X + W - P, by, "Keep editing", ask_focus == 2);
+    ask_btn[1] = foot_button(ask_btn[2].x - 12, by, "Don't save", ask_focus == 1);
+    ask_btn[0] = foot_button(ask_btn[1].x - 12, by, "Save", ask_focus == 0);
 }
 
 /* the ring name's note over the editor: the name typed so far (chosen at
@@ -1202,7 +1266,9 @@ void menu_draw(SDL_Renderer *r, int pw, int ph, SDL_Texture *backdrop)
     ui_text(UI_MEDIUM, 13.5f, X + W - 34 - cw + 13, Y + 40, UI_MUTED, "PAUSED");
     if (ed_on) {
         draw_editor(X, Y, W, H);
-        if (typing)
+        if (asking)
+            draw_asking();
+        else if (typing)
             draw_typing();
         return;
     }
@@ -1356,7 +1422,7 @@ void menu_draw_bar(SDL_Renderer *r, int pw, int ph)
     ui_cap_input(x, 22, h, ui_pad_face_name(UI_IN_BACK), 1);
 }
 
-void menu_draw_note(SDL_Renderer *r, int pw, int ph, const char *text)
+void menu_draw_note(SDL_Renderer *r, int pw, int ph, const char *title, const char *text)
 {
     (void)r;
     float k = (float)ph / 44;
@@ -1364,7 +1430,7 @@ void menu_draw_note(SDL_Renderer *r, int pw, int ph, const char *text)
     float w = (float)pw / k;
     ui_fill(0, 0, w, 44, UI_PANEL);
     ui_fill(0, 43, w, 1, UI_LINE);
-    float x = 16 + ui_text(UI_BOLD, 16, 16, 22, UI_ACCENT, "Two PCs") + 20;
+    float x = 16 + (title && title[0] ? ui_text(UI_BOLD, 16, 16, 22, UI_ACCENT, title) + 20 : 0);
     /* smaller when it would not fit */
     float size = 15;
     while (size > 9 && x + ui_text_w(UI_REGULAR, size, text) > w - 16)

@@ -4311,6 +4311,11 @@ static void compose(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, Uint32 w,
         shape_h = src_h;
     }
     picture_rect(w, h, &x0, &y0, &dw, &dh);
+    /* the launcher's Edit (--edit-card): the game's own picture shows only in the dressing room's box.
+     * Its start-up screens, and the menu's backdrop taken from them, would be the cabinet's start-up
+     * texts behind a card editor */
+    if (edit_card && edit_step < 2 && ovl_hole[2] <= 0)
+        have_picture = 0;
     if (have_picture) {
         SDL_GPUBlitInfo bl;
         SDL_zero(bl);
@@ -5762,6 +5767,13 @@ int main(int argc, char **argv)
                 SDL_strlcpy(note, now_note, sizeof note);
                 ov_dirty = 1;
             }
+        } else if (edit_card) {
+            /* the launcher's Edit: the game's start-up is not shown (compose); a line says what comes */
+            const char *t = edit_step == 0 ? "Opening the card editor\xE2\x80\xA6" : "";
+            if (strcmp(t, note)) {
+                SDL_strlcpy(note, t, sizeof note);
+                ov_dirty = 1;
+            }
         }
         /* the menu (1), the operator bar (2) or the two-PC game's note (3), drawn again when it
          * changed; the menu's first turn shows the picture alone and takes it (grab) */
@@ -5812,7 +5824,7 @@ int main(int argc, char **argv)
                 rw = (int)pdw;
                 rh = menu_bar_height((int)pdh) < ovl.h ? menu_bar_height((int)pdh) : ovl.h;
                 if (ov == 3)
-                    menu_draw_note(ovl.ren, rw, rh, note);
+                    menu_draw_note(ovl.ren, rw, rh, edit_card ? "Card editor" : "Two PCs", note);
                 else
                     menu_draw_bar(ovl.ren, rw, rh);
             }

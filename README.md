@@ -767,7 +767,7 @@ first and moves the file to `cards/Deleted`). The **card editor** has a
 Card tab (ring name, character, rank from 10th kyu to 10th dan, games
 left, items owned) and a tab for each of the character's two costumes
 (four color parts with 19 colors each, hair and eye color, and the four
-item slots by item number, 1 to 199). Save writes the card as the game's
+item slots by item number, 1 to 199). Saving writes the card as the game's
 own changes do, with its checks; Backspace or Y undoes the changes. A
 card never used (the game's new card) becomes a ready card when it is
 edited. The game's menu has a Cards tab too: each player's card, chosen
@@ -776,8 +776,8 @@ makes, with the chosen card's character, rank, ring name, versus record,
 games left and items beside it, swapped in between games (choosing the
 other player's card swaps the two; a card the game is using leaves once
 the game has written it). Its **Edit player 1's card** and **Edit player
-2's card** open the same card editor in the menu (Esc or B saves and goes
-back, Cancel at its foot leaves the card as it was); the changes go onto
+2's card** open the same card editor in the menu (Esc or B goes back, and
+asks Save, Don't save or Keep editing when something changed); the changes go onto
 the card as the menu closes, and onto a card a game is using (from Start
 to the end of the match) once the game lets go of it, keeping the game's own record and games left. Since
 0.5.37 the editor is a **dressing room**: the card's fighter stands

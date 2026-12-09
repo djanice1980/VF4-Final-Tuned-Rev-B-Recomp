@@ -2344,8 +2344,9 @@ and `item_equip` do; VF.NET's mode sets them. Nothing checks a slot's item
 against the items owned or the character: the renderer (`rob_item.c`)
 skips a number past the character's list or one with nothing for that
 costume, and the slot locks (byte 42's low bits, cursed items) are left
-as they are. Save writes the card only when something changed (or it is
-a new ready card); Cancel leaves it; Backspace or Y undoes all changes.
+as they are. Back (Esc or B) leaves the editor; with a change (or a new ready
+card) it asks first: Save writes the card, Don't save leaves it, Keep editing
+(and Esc or B again) stays. Backspace or Y undoes all changes.
 
 The notes that take a name (Rename, Ring name) open with the old name
 chosen (shaded): the first key typed replaces it, the first Backspace
