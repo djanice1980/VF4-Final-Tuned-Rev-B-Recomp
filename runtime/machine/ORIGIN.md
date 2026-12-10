@@ -263,6 +263,10 @@ What the recomp changed:
   frame before (`face_ask`), and a frame for the host says which way
   for each (`view_gpu_frame.face`, from `dtri.face`). Off (the default),
   nothing changes.
+- The same vertices, another record (2026-12-10, docs/design.md section
+  145). `view.c`, `motion_begin`: a record of the frame before with the
+  same vertices is passed over for one of the same make at under a
+  quarter of its distance (banners that wave alike, a step apart).
 - Which draws are the 3D scene (2026-11-30, docs/design.md section 118;
   `recomp:` markers): a triangle in the scene's lists says whether it
   came from a model's strips (`dtri.mdl`: `tri_fill` 1, `emit` 0), and

@@ -4028,6 +4028,12 @@ static void motion_begin(scene *sc)
                 dn = d;
             }
         }
+        /* recomp (section 145): the same vertices are not always the same record. Banners wave alike, one
+         * a step behind the other, so a banner's vertices of this frame were another banner's in the frame
+         * before, 11 units away, and that one's place was taken for it (the banner jumped). A record of
+         * the same make at under a quarter of that distance is the likelier one */
+        if (same && other && dn * 16.0f < ds)
+            same = NULL;
         if (same) {
             mo_use[i].m = same->m;
             mo_same[i] = 1;

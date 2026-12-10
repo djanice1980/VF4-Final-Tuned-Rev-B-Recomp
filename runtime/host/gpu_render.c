@@ -1458,18 +1458,43 @@ void gpu_render_occlusion(int on)
  * picture's own passes get the places: the vectors' pass, the ray tracing and the shadow volumes do
  * not, so this is to be looked at with those off. */
 static float tween_t = 1.0f;
+/* section 145: a frame drawn twice, halfway and then as it is. tw_hold: the packet whose second draw is
+ * due (pk_reading stays its, so no frame is copied into it); tween_use: this draw's t; tween_did: this
+ * draw moved the scene; tween_kind: what the last call of gpu_render_frame drew */
+static int tw_pace, tw_hold = -1, tween_did, tween_kind;
+static float tween_use = 1.0f;
+static unsigned stat_tw_half, stat_tw_full, stat_tw_whole;
 static unsigned stat_tw_frames, stat_tw_cut;
 static Uint64 stat_tw_moved, stat_tw_verts;
 
 void gpu_render_tween(float t)
 {
     tween_t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
-    view_host_tween(tween_t < 1.0f);
+    view_host_tween(tween_t < 1.0f || tw_pace);
+}
+
+/* gpu_render.h (section 145) */
+void gpu_render_tween_pace(int on)
+{
+    tw_pace = on != 0;
+    view_host_tween(tween_t < 1.0f || tw_pace);
+}
+
+int gpu_render_tween_last(void)
+{
+    return tween_kind;
+}
+
+void gpu_render_tween_pace_stats(unsigned *half, unsigned *full, unsigned *whole)
+{
+    *half = stat_tw_half;
+    *full = stat_tw_full;
+    *whole = stat_tw_whole;
 }
 
 static void tween_apply(const view_gpu_frame *f, view_gpu_vertex *v)
 {
-    float t = tween_t;
+    float t = tween_use;
     if (!f->mv || f->nmv != f->nv)
         return;
     int faces = f->face && f->nface * 3 == f->nv;
@@ -1484,6 +1509,7 @@ static void tween_apply(const view_gpu_frame *f, view_gpu_vertex *v)
             t = 1.0f;
         } else {
             stat_tw_frames++;
+            tween_did = 1;
         }
     }
     for (Uint32 d = 0; d < f->ndraws; d++) {
@@ -2688,10 +2714,15 @@ static void dl_settle(const view_gpu_frame *f)
 SDL_GPUTexture *gpu_render_frame(SDL_GPUCommandBuffer *cmd, Uint32 *w, Uint32 *h, unsigned *frame, unsigned upto)
 {
     SDL_LockMutex(lock);
-    int r = -1, got = -1;
-    for (int i = 0; i < pk_nwait; i++)
+    int r = -1, got = -1, second = tw_hold >= 0;
+    /* section 145: the frame drawn halfway by the call before is drawn as it is by this one, whatever
+     * waits: a newer frame keeps waiting for the next call */
+    if (second)
+        r = tw_hold;
+    for (int i = 0; !second && i < pk_nwait; i++)
         if (pk[pk_wait[i]].f.frame <= upto)
             got = i;
+    tween_kind = 0;
     if (got >= 0) {
         stat_replaced += (unsigned)got;         /* the ones before it are passed over */
         r = pk_reading = pk_wait[got];
@@ -2729,13 +2760,28 @@ SDL_GPUTexture *gpu_render_frame(SDL_GPUCommandBuffer *cmd, Uint32 *w, Uint32 *h
         /* with it, the frame's first part goes into a command buffer of the renderer's own, sent before
          * the upscaler's commands (draw); what is left of one draw did not send is sent here */
         dl_own = dl_on && us_ready() && up_want && up_can && !dl_skip && mo_want == 1 ? SDL_AcquireGPUCommandBuffer(gpu) : NULL;
+        tween_use = second ? 1.0f : tw_pace ? 0.5f : tween_t;
+        tween_did = 0;
         draw(dl_own ? dl_own : cmd, cmd, &pk[r]);
         if (dl_own) {
             SDL_SubmitGPUCommandBuffer(dl_own);
             dl_own = NULL;
         }
         SDL_LockMutex(lock);
-        pk_reading = -1;
+        if (!second && tw_pace && tween_did) {
+            tw_hold = r;                /* (pk_reading stays r) */
+            pk[r].up_end = 0;           /* its texels are uploaded: the second draw takes none */
+            stat_tw_half++;
+            tween_kind = 1;
+        } else {
+            tw_hold = -1;
+            pk_reading = -1;
+            tween_kind = second ? 2 : 3;
+            if (second)
+                stat_tw_full++;
+            else if (tw_pace)
+                stat_tw_whole++;
+        }
         SDL_UnlockMutex(lock);
     }
     *w = fin_w;

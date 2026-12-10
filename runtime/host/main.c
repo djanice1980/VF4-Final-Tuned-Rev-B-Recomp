@@ -102,6 +102,10 @@
  *                     (3: the depth made beside them, as the picture: section 118)
  *   --tween T         for tests, with --motion 1: every picture's 3D scene drawn where it stood between
  *                     the frame before (0) and this frame (1) (section 144)
+ *   --tween-pace      for tests, with --motion 1 on a screen at twice the game's rate: every frame is
+ *                     shown halfway from the frame before, then as it is one refresh later (section 145)
+ *   --tween-shots F N PREFIX   with it: every picture drawn of the N frames from vertical blank F on,
+ *                     as PREFIX-<blank>-<half|full|once>.bmp
  *   --jitter X,Y|seq  for tests: the GPU renderer draws the 3D scene shifted by X, Y pixels of the
  *                     picture every frame, or by a sequence of places within a pixel (section 118)
  *   --dlss FOLDER     for tests: NVIDIA's upscaler, DLSS Super Resolution, brings the picture to the
@@ -2745,6 +2749,9 @@ static Uint64 link_ns_test;             /* --link-ms: the next buffer no sooner 
 static int no_share_test;               /* --no-share: the ray tracing on a device of its own, as before section 114 */
 static int rt_keep_test = -1;           /* --rt-keep: kept meshes off (0), on (1), on with a test's fault (2); without it on */
 static float tween_test = 1.0f;         /* --tween: the 3D scene drawn between the frame before and this one (section 144) */
+static int tween_pace_test;             /* --tween-pace (section 145) */
+static unsigned tween_shots_from, tween_shots_n;        /* --tween-shots */
+static const char *tween_shots_prefix;
 static int motion_test;                 /* --motion: motion vectors made (1), made and shown (2) (section 117) */
 static int jitter_test;                 /* --jitter: the 3D scene shifted by a sequence (1) or by jitter_xy (2) (section 118) */
 static float jitter_xy[2];
@@ -4864,6 +4871,12 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--rt-keep") && v) rt_keep_test = atoi(argv[++i]);
         else if (!strcmp(a, "--motion") && v) motion_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween") && v) tween_test = (float)atof(argv[++i]);
+        else if (!strcmp(a, "--tween-pace")) tween_pace_test = 1;
+        else if (!strcmp(a, "--tween-shots") && i + 3 < argc) {
+            tween_shots_from = (unsigned)strtoul(argv[++i], NULL, 10);
+            tween_shots_n = (unsigned)strtoul(argv[++i], NULL, 10);
+            tween_shots_prefix = argv[++i];
+        }
         else if (!strcmp(a, "--jitter") && v) {
             const char *s = argv[++i];
             jitter_test = !strcmp(s, "seq") ? 1 : 2;
@@ -5224,6 +5237,7 @@ int main(int argc, char **argv)
         rt_keep_fail_at(100);
     gpu_render_motion(motion_test);     /* motion vectors (section 117): a test's switch so far */
     gpu_render_tween(tween_test);
+    gpu_render_tween_pace(tween_pace_test);
     gpu_render_jitter(jitter_test, jitter_xy[0], jitter_xy[1]);     /* section 118: likewise */
     gpu_render_upscale(upscale_test > 0, upscale_test);             /* section 119: likewise */
     upscaler_apply();                                               /* sections 121 and 122 */
@@ -6304,7 +6318,7 @@ int main(int argc, char **argv)
                 t = gpu_render_frame(cmd, &src_w, &src_h, &gf, upto);
             }
             if (sync_log && sc && t)
-                fprintf(sync_log, "P %u %llu\n", gf, (unsigned long long)SDL_GetTicksNS());
+                fprintf(sync_log, "P %u %llu %d\n", gf, (unsigned long long)SDL_GetTicksNS(), gpu_render_tween_last());
             if (t) {
                 src_tex = t;
                 if (gf != shown_frame) {
@@ -6368,6 +6382,13 @@ int main(int argc, char **argv)
         if (use_gpu && !limit)      /* (the limiter's turn draws first by itself) */
             df_turn(t_end, sc && new_picture, first ? pre_ns : t_submit - t_got);
         win_at(WIN_AFTER);
+        if (tween_shots_n && use_gpu && have_picture && gpu_render_tween_last() && shown_frame >= tween_shots_from &&
+            shown_frame < tween_shots_from + tween_shots_n) {       /* --tween-shots */
+            static const char *const kind[4] = { "", "half", "full", "once" };
+            char path[512];
+            snprintf(path, sizeof path, "%s-%u-%s.bmp", tween_shots_prefix, shown_frame, kind[gpu_render_tween_last() & 3]);
+            shot_save(gpu, src_tex, src_w, src_h, path);
+        }
         if (grab && sc) {
             if (ovl.grab)
                 read_back(gpu, ovl.grab, ovl.grab_w, ovl.grab_h, ovl_backdrop, NULL);
@@ -6472,6 +6493,11 @@ int main(int argc, char **argv)
         if (twf || twc)     /* section 144, a test's */
             logf_("tween %.2f: %u frames drawn between two frames, %u left as they are (cuts); %.1f%% of their 3D "
                   "vertices were moved", (double)tween_test, twf, twc, twv ? 100.0 * (double)twm / (double)twv : 0.0);
+        unsigned th, tf, tw;
+        gpu_render_tween_pace_stats(&th, &tf, &tw);
+        if (tween_pace_test)    /* section 145, a test's */
+            logf_("tween pace: %u frames drawn halfway, %u of them then as they are; %u frames drawn once (cuts, no "
+                  "3D scene)", th, tf, tw);
         unsigned uf;
         Uint64 uo, uu;
         gpu_render_upscale_stats(&uf, &uo, &uu);

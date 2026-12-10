@@ -61,6 +61,14 @@ void gpu_render_motion(int mode);
  * so, frames left alone as cuts, the 3D vertices and those of them that were moved */
 void gpu_render_tween(float t);
 void gpu_render_tween_stats(unsigned *frames, unsigned *cuts, Uint64 *verts, Uint64 *moved);
+/* a test's (section 145), for a screen at twice the game's rate: a frame handed to gpu_render_frame is
+ * drawn halfway from the frame before (gpu_render_tween's 0.5), and the next call draws it as it is
+ * whatever waits. A cut, and a frame with no 3D scene, is drawn once as it is. It needs the vectors.
+ * gpu_render_tween_last: what the last call of gpu_render_frame drew: 0 nothing, 1 a frame halfway,
+ * 2 that frame as it is, 3 a frame once. The stats: how many of each of 1, 2 and 3 */
+void gpu_render_tween_pace(int on);
+int gpu_render_tween_last(void);
+void gpu_render_tween_pace_stats(unsigned *half, unsigned *full, unsigned *whole);
 /* Section 120. With the vectors on, each frame handed to gpu_render_frame is asked whether it is a cut: a
  * frame the picture before says nothing about (no frame before; another scene: under half of its strip
  * records were in the frame before; another camera: over half of the 3D scene's vertices moved more than an

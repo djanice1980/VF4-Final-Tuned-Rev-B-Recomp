@@ -13851,3 +13851,78 @@ causes. The blinking 2D text is a part of it and is expected.
 which needs the newer frame held back one step), the shadow volumes,
 the motion vectors' own pass and ray tracing at the blended places, a
 fight played by hand, a throw, Windows itself.
+
+## 145. The in-between picture: shading, a wrong match, the pace at 120 Hz (2026-12-10)
+
+Three things on section 144's test, all still behind test switches.
+
+**The shading difference is the lighting.** At T = 0 two of the four
+moments differed from the real frame before on 10.7% and 12.2% of the
+pixels. A temporary switch drew the 3D scene unlit and white (texture
+only), then with no texture coordinates either (shapes only), for
+both the real frame and T = 0:
+
+| moment | as it is | texture only | shapes only |
+|---|---|---|---|
+| 1 | 9.5% | 0.44% | 0.06% |
+| 2 | 0.8% | 0.80% | 0.52% |
+| 3 | 1.8% | 1.93% | 0.51% |
+| 4 | 10.2% | 0.89% | 0.80% |
+
+(pixels that differ by more than 8 of 255, after the fix below). So
+the shapes are the frame before's, and what differs is the light: a
+vertex is lit by this frame's normal, place and lights (sections 67
+and 98) wherever it is drawn. What is left with shapes only is the 2D
+layer (the blinking text, 0.8% at moment 4) and edges. To have the
+light of the pose drawn, the frame before's normals and lit places
+would have to come with its vertices; that is not done.
+
+**A wrong match found by it: banners.** With shapes only, one banner
+of five was missing at T = 0. The banners wave alike, one a step
+behind the other, so a banner's vertices of this frame were, byte for
+byte, another banner's in the frame before, 11 units away, and section
+117 takes a record with the same vertices before any other. The
+banner was drawn at the other one's place, behind it. `motion_begin`
+now passes such a record over when one of the same make lies at under
+a quarter of its distance (here 0.28 against 11.19). The banner is in
+its place; moments 1 and 4 went from 10.7% and 12.2% to 9.5% and
+10.2%. This also corrects those banners' motion vectors for the
+upscalers.
+
+**The pace.** `--tween-pace` (with `--motion 1`), for a screen at
+twice the game's rate: `gpu_render_frame` draws a frame handed to it
+halfway from the frame before (T = 0.5), keeps its packet, and at the
+next call draws it as it is, whatever waits; a newer frame waits one
+call more. A cut, and a frame with no 3D scene, is drawn once. The
+window's loop is unchanged: it already presents at every refresh and
+asked for "the picture before again" at every second one. A frame is
+so shown as it is one refresh (8.3 ms) later than before: that is the
+price, and it is the least there is, since the picture between two
+frames cannot be drawn before the second exists.
+
+Measured on a hidden screen at 120 Hz through the attract sequence at
+the game's own pace (1,857 presents, 918 game frames):
+
+| | plain | paced |
+|---|---|---|
+| new picture to new picture, median | 16.67 ms | 8.39 ms |
+| steps within 2 ms of 8.33 ms | 0% | 94.4% |
+| steps within 2 ms of 16.67 ms | 99.7% | 5.4% (cuts, 2D pages) |
+| presents over 12 ms apart | 0 | 0 |
+| handed over to drawn as it is, median | 10.9 ms | 20.9 ms |
+| game frames never drawn | 0 | 0 |
+
+820 frames were drawn halfway, and each of them as it is at the very
+next present (820 of 820); 98 were drawn once. `--tween-shots` saved
+every picture drawn of four frames: the arm moves in even steps
+through half, full, half, full.
+
+**Not done, and known.** The lighting of the halfway picture is the
+newer frame's. A frame drawn twice is counted by section 120 as "the
+frame before was not drawn" (820 such "cuts" in the log): the
+upscalers' history would be reset every frame, so the pace cannot go
+with DLSS or FSR as it is. The draw's work doubles (the passes into
+textures are drawn twice too). Ray tracing, the shadow volumes and the
+motion vectors' pass do not follow the blended places. Nothing for a
+screen that is not at twice the game's rate, for VRR or for the frame
+limiter. No setting; a fight by hand; Windows itself (it compiles).
