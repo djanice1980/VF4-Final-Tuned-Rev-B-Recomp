@@ -66,7 +66,10 @@ enum { LATENCY_AUTO, LATENCY_ON, LATENCY_OFF, LATENCIES };
  * clock and each frame is put on a refresh; Screen refresh: the game follows
  * a screen at 60 Hz or a multiple of it; Off: the newest frame at each
  * refresh, as before 0.5.12 */
-enum { PACING_GAME, PACING_SCREEN, PACING_OFF, PACINGS };
+/* Game clock + interpolation (docs/design.md section 148): Game clock, and on a screen at twice the
+ * game's rate each frame is drawn twice: first halfway from the frame before, then as it is. It is the
+ * last of the list because a two-PC game sends the first three (session.c) */
+enum { PACING_GAME, PACING_SCREEN, PACING_OFF, PACING_SMOOTH, PACINGS };
 /* Frame limiter (docs/design.md section 112): how many pictures a second
  * the game hands to the screen. Off: one at every refresh of the screen, as
  * ever (each frame twice at 120 Hz); 60: one for each frame of the game;
@@ -318,7 +321,7 @@ void settings_profile_apply(settings *s, int p);
 /* s->profile made true: left when the settings are still that profile's, else the first profile
  * whose they are, else CUSTOM */
 void settings_profile_settle(settings *s);
-extern const char *const settings_pacing_name[PACINGS];       /* "game", "screen", "off" (settings.txt's) */
+extern const char *const settings_pacing_name[PACINGS];       /* "game", "screen", "off", "interpolate" (settings.txt's) */
 extern const char *const settings_limiter_name[LIMITERS];     /* "auto", "off", "60" (settings.txt's) */
 
 /* The frame limiter and VRR as the game goes by them (docs/design.md section

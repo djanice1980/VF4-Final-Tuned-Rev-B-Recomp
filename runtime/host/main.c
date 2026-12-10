@@ -3667,10 +3667,11 @@ static float screen_rate(float *sys_out, double *seen_out, int *settled_out, int
  * the machine keeps its own clock in a two-PC game */
 static int pacing_in_use(void)
 {
-    int pacing = cfg_.pacing;
+    /* (section 148: Game clock + interpolation is Game clock for the clock, here and for the other PC) */
+    int pacing = cfg_.pacing == PACING_SMOOTH ? PACING_GAME : cfg_.pacing;
     if (!in_session)
         return pacing;
-    session_pacing(cfg_.pacing);
+    session_pacing(pacing);
     if (session_role() != SESSION_HOST && session_pacing_theirs() >= 0)
         pacing = session_pacing_theirs();
     return pacing == PACING_SCREEN ? PACING_GAME : pacing;
@@ -3679,7 +3680,7 @@ static int pacing_in_use(void)
 /* the menu's note on Frame pacing in a two-PC game */
 static void pacing_note(char *buf, size_t n)
 {
-    static const char *const name[PACINGS] = { "Game clock", "Screen refresh", "Off" };
+    static const char *const name[PACINGS] = { "Game clock", "Screen refresh", "Off", "Game clock" };
     int now = pacing_in_use(), host = session_role() == SESSION_HOST;
     if (session_stopped)
         buf[0] = 0;
@@ -3690,6 +3691,8 @@ static void pacing_note(char *buf, size_t n)
                      name[now]);
     else if (cfg_.pacing == PACING_SCREEN)
         SDL_snprintf(buf, n, "A two-PC game keeps its own time: Game clock is used, on both PCs.");
+    else if (cfg_.pacing == PACING_SMOOTH)
+        SDL_snprintf(buf, n, "A two-PC game has no interpolation: Game clock is used, on both PCs.");
     else
         SDL_snprintf(buf, n, "A two-PC game uses the host's choice: yours, on both PCs.");
 }
@@ -3776,12 +3779,101 @@ static void limit_note(int vrr, char *buf, size_t n)
     }
 }
 
+/* ---- Frame pacing: Game clock + interpolation (docs/design.md section 148) ----
+ * Sections 144 to 147's picture between two frames as a setting: with it chosen, and where it can
+ * run, the GPU renderer draws each frame twice (gpu_render_tween_pace): halfway from the frame before
+ * at one refresh, as it is at the next. That is even only where the screen refreshes twice to a frame
+ * of the game, so it runs on a screen from SMOOTH_LO to SMOOTH_HI Hz and nowhere else; and not with
+ * the software renderer, in a two-PC game, with the frame limiter or VRR in use (one picture a frame),
+ * with Frame skip (a frame every other blank) or with ray tracing (its rays go by the frame's own
+ * places). smooth_why: 0 when it runs, else why not; looked at SMOOTH_LOOK_NS apart */
+#define SMOOTH_LO 114.0f
+#define SMOOTH_HI 126.0f
+#define SMOOTH_LOOK_NS 250000000ull
+enum { SMOOTH_ON, SMOOTH_NOT_CHOSEN, SMOOTH_SOFTWARE, SMOOTH_SESSION, SMOOTH_LIMIT, SMOOTH_SKIP, SMOOTH_RAYS, SMOOTH_RATE };
+static float smooth_hz;
+static int smooth_is = SMOOTH_NOT_CHOSEN, smooth_said = -1;
+static Uint64 smooth_looked;
+
+static int smooth_why(void)
+{
+    Uint64 now = SDL_GetTicksNS();
+    if (smooth_looked && now - smooth_looked < SMOOTH_LOOK_NS)
+        return smooth_is;
+    smooth_looked = now;
+    int why = SMOOTH_ON;
+    if (cfg_.pacing != PACING_SMOOTH)
+        why = SMOOTH_NOT_CHOSEN;
+    else if (!use_gpu)
+        why = SMOOTH_SOFTWARE;
+    else if (in_session)
+        why = SMOOTH_SESSION;
+    else if (limit_in_use())
+        why = SMOOTH_LIMIT;
+    else if (cfg_.skip != SKIP_OFF)
+        why = SMOOTH_SKIP;
+    else if (raytracing_wanted())
+        why = SMOOTH_RAYS;
+    else {
+        smooth_hz = screen_rate(NULL, NULL, NULL, NULL);
+        if (!(smooth_hz >= SMOOTH_LO && smooth_hz <= SMOOTH_HI))
+            why = SMOOTH_RATE;
+    }
+    smooth_is = why;
+    return why;
+}
+
+static void smooth_text(int why, char *buf, size_t n)
+{
+    switch (why) {
+    case SMOOTH_ON:
+        SDL_snprintf(buf, n, "Interpolation is in use: a picture between each two frames (this screen: %.0f Hz).",
+                     (double)smooth_hz);
+        break;
+    case SMOOTH_SOFTWARE: SDL_snprintf(buf, n, "No interpolation with the software renderer: Game clock is used."); break;
+    case SMOOTH_SESSION: SDL_snprintf(buf, n, "No interpolation in a two-PC game: Game clock is used."); break;
+    case SMOOTH_LIMIT:
+        SDL_snprintf(buf, n, "No interpolation while the frame limiter or VRR is in use: one picture a frame.");
+        break;
+    case SMOOTH_SKIP: SDL_snprintf(buf, n, "No interpolation with Frame skip: Game clock is used."); break;
+    case SMOOTH_RAYS: SDL_snprintf(buf, n, "No interpolation with ray tracing: Game clock is used."); break;
+    case SMOOTH_RATE:
+        if (smooth_hz > 0)
+            SDL_snprintf(buf, n, "No interpolation on this screen (%.0f Hz): it needs 120 Hz. Game clock is used.",
+                         (double)smooth_hz);
+        else
+            SDL_snprintf(buf, n, "No interpolation yet: the screen's rate is not known. It needs 120 Hz.");
+        break;
+    default: buf[0] = 0; break;
+    }
+}
+
+/* window thread, each turn: the renderer is told, and the log says each change */
+static void smooth_turn(void)
+{
+    int why = smooth_why();
+    if (why == smooth_said)
+        return;
+    smooth_said = why;
+    gpu_render_tween_pace(tween_pace_test || why == SMOOTH_ON);
+    if (why != SMOOTH_NOT_CHOSEN) {
+        char t[200];
+        smooth_text(why, t, sizeof t);
+        logf_("frame pacing: %s", t);
+    }
+}
+
 /* the menu's note on Frame pacing: a two-PC game's (pacing_note), or that the limiter or VRR is in
  * use, which keep the game's own clock whatever is chosen there */
 static void pacing_note_now(char *buf, size_t n)
 {
     int limit = limit_in_use();
     buf[0] = 0;
+    if (cfg_.pacing == PACING_SMOOTH && !in_session) {
+        smooth_looked = 0;
+        smooth_text(smooth_why(), buf, n);
+        return;
+    }
     if (limit)
         SDL_snprintf(buf, n, "%s in use: the game keeps its own time, whatever is chosen here.",
                      limit == 2 ? "VRR is" : "The frame limiter is");
@@ -5939,6 +6031,7 @@ int main(int argc, char **argv)
          * game goes by the host's choice on both PCs (pacing_in_use) */
         int pacing = pacing_in_use();
         SDL_SetAtomicInt(&pacing_now, pacing);
+        smooth_turn();              /* section 148 */
         int take = 1, held_turn = 0, new_picture = 0;
         if (!use_gpu && last_sc) {
             held_turn = held_at != 0;

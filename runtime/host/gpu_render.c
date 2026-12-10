@@ -1503,6 +1503,7 @@ void gpu_render_tween_pace(int on)
 {
     tw_pace = on != 0;
     view_host_tween(tween_t < 1.0f || tw_pace);
+    view_host_motion(mo_want != 0 || tw_pace);     /* section 148: it needs the places of the frame before */
 }
 
 int gpu_render_tween_last(void)
@@ -1749,7 +1750,7 @@ void gpu_render_tween_stats(unsigned *frames, unsigned *cuts, Uint64 *verts, Uin
 void gpu_render_motion(int mode)
 {
     mo_want = mode < 0 ? 0 : mode > 3 ? 3 : mode;
-    view_host_motion(mo_want != 0);
+    view_host_motion(mo_want != 0 || tw_pace);
 }
 
 /* gpu_render.h (section 118) */
@@ -2366,7 +2367,8 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
             if (end > f->nv)
                 end = f->nv;
             for (Uint32 i = f->draws[d].first; i < end; i++) {
-                float *q = &mv[i * 3];
+                const float *q = &f->mv[i * 3];        /* (read from the frame, not from the mapped memory) */
+                float *o = &mv[i * 3];
                 const view_gpu_vertex *p = &f->v[i];
                 if (!(q[2] > 1e-30f) || !(p->z > 1e-30f))
                     continue;
@@ -2375,15 +2377,27 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
                 float hw = q[2] + (w - q[2]) * tween_prev;
                 if (!(hw > 1e-30f) || hx != hx || hy != hy)
                     continue;
-                q[0] = hx;
-                q[1] = hy;
-                q[2] = hw;
+                o[0] = hx;
+                o[1] = hy;
+                o[2] = hw;
             }
         }
         stat_tw_mv++;
     }
-    SDL_memcpy(m + o_v, f->v, vb);
-    tween_apply(f, (view_gpu_vertex *)(void *)(m + o_v), tw_t);
+    /* Section 148: the vertices a picture between two frames moves are moved in memory of the renderer's
+     * own and copied over whole. tween_apply and tween_light read each vertex they change, and memory
+     * mapped for an upload is made to be written: read back from, it took Direct3D 12 some 100 ms a
+     * picture (30,000 vertices), where Vulkan's took no time to speak of */
+    static view_gpu_vertex *tw_v;
+    static size_t tw_v_cap;
+    view_gpu_vertex *tv = NULL;
+    if (vb && f->mv && f->nmv == f->nv && (tw_t < 1.0f || f->face) && !GROW(tw_v, tw_v_cap, (size_t)f->nv + 1)) {
+        tv = tw_v;
+        SDL_memcpy(tv, f->v, vb);
+        tween_apply(f, tv, tw_t);
+    } else {
+        SDL_memcpy(m + o_v, f->v, vb);
+    }
     SDL_memcpy(m + o_s, f->st, sb);
     /* the target pictures this frame's passes into textures are drawn into below (section 78): made
      * here, where the frame's states that name one are checked against them */
@@ -2399,8 +2413,12 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
         SDL_memcpy(m + o_lit, f->lit, litb);
     if (ls_own)
         SDL_memcpy(m + o_ls, f->lights, ls_own);
-    if (tween_light_on)
-        tween_light(f, (view_gpu_vertex *)(void *)(m + o_v), (float *)(void *)(m + o_lit), (float *)(void *)(m + o_ls), tw_t);
+    if (tv) {
+        /* (tween_light only writes to the strip records and the light sets) */
+        if (tween_light_on)
+            tween_light(f, tv, (float *)(void *)(m + o_lit), (float *)(void *)(m + o_ls), tw_t);
+        SDL_memcpy(m + o_v, tv, vb);
+    }
     SDL_UnmapGPUTransferBuffer(gpu, xfer);
 
     SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);

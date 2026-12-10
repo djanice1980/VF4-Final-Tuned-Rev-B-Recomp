@@ -14039,3 +14039,71 @@ beside this one, so the picture shows what the fix gives and not what
 it mended. The upscaler's work doubles with the pictures. Ray
 tracing, the shadow volumes, other screen rates, VRR, a setting, a
 fight by hand: as section 145.
+
+## 148. Frame pacing: Game clock + interpolation, the setting (2026-12-10)
+
+Sections 144 to 147's picture between two frames becomes a choice of
+Frame pacing, the fourth: **Game clock + interpolation**
+(`pacing = interpolate`). It is Game clock for the clock, and where it
+can run the GPU renderer draws each frame twice
+(`gpu_render_tween_pace`): halfway from the frame before at one
+refresh, as it is at the next.
+
+**Where it runs** (`smooth_why`, main.c; looked at four times a
+second, each change in the log, and the reason in the menu's note on
+the row):
+
+- the GPU renderer;
+- a screen from 114 to 126 Hz (`screen_rate`, the rate the notice of
+  section 61 goes by). Half and full are one refresh apart, which is
+  even only where the screen refreshes twice to a frame. At 144 or 240
+  Hz the full picture would stand longer than the halfway one;
+- not in a two-PC game (it is 8 ms of delay more, and the frames run
+  again there). The other PC is told Game clock: the two bits a PC's
+  pacing travels in hold three values, and the new one is the fourth,
+  which is also why it is last in the enum and second in the menu;
+- not with the frame limiter or VRR in use (one picture a frame), with
+  Frame skip (a frame every other blank) or with ray tracing (its rays
+  go by the frame's own places).
+
+Anywhere else Game clock is used as it is.
+
+The vectors no longer need the test switch: the pace asks the
+machine's side for the frame before's places itself
+(`view_host_motion`), without the vectors' own pass, which only an
+upscaler reads.
+
+**Direct3D 12: reading mapped memory.** The first run of the Windows
+game on DirectX drew 295 of 923 frames with the setting on, and all of
+920 with Game clock: 110 ms went by at each halfway picture.
+`tween_apply` and `tween_light` read every vertex they change, and
+they worked in the transfer buffer's mapped memory. Now the vertices
+are moved in memory of the renderer's own and copied over whole, and
+the vectors of section 147 are read from the frame. With that the
+DirectX run draws 919 of 928 frames, like the others. (That the cause
+was reading from the mapped memory is the fix's own evidence: nothing
+else changed between the two runs. Vulkan, here and under Proton,
+never showed it.)
+
+**Measured.** A hidden screen at 120 Hz, the attract sequence at the
+game's own pace, the Radeon:
+
+| | Linux, Game clock | Linux | Windows, Vulkan | Windows, DirectX |
+|---|---|---|---|---|
+| new picture to new picture, median | 16.67 ms | 8.51 ms | 8.46 ms | 8.39 ms |
+| steps within 2 ms of 8.33 ms | 0.1% | 94.2% | 94.3% | 93.9% |
+| presents over 12 ms apart | 0 | 0 | 0 | 1 |
+| halfway, then as it is at the next present | | 820 of 820 | 820 of 820 | 820 of 820 |
+| handed over to drawn as it is, median | 5.7 ms | 14.2 ms | 18.8 ms | 21.8 ms |
+| game frames never drawn | 0 | 0 | 0 | 0 |
+
+With FSR Quality on Vulkan the setting runs as in section 147 (2,047
+pictures upscaled, no cut from drawing twice). With the screen taken
+to be at 60 Hz, and with the frame limiter at 60, the log and the menu
+say why there is no interpolation and the game goes by Game clock.
+
+**Not done, and known.** The shadow volumes and the 2D layer move 60
+times a second. Screens at other rates. The launcher's Settings page
+has the row from the same table (options.c) but was not looked at.
+DLSS with it: no NVIDIA card connected. A fight by hand; real
+Windows; a real 120 Hz screen seen by eye.

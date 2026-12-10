@@ -120,10 +120,10 @@ const option_info options[OPT_COUNT] = {
                       "choose Off on the Deck.", 0 },
     [OPT_PACING] = { "Frame pacing",
                      "How the game's 60 frames a second meet the screen's refresh. Game clock: the game keeps "
-                     "its own time; when the screen's is a little off, one frame is passed over or shown again "
-                     "now and then. Screen refresh: the game follows a screen at 60 Hz or a multiple of it, "
-                     "with no frame passed over, a touch fast or slow. Off: as before 0.5.12. A two-PC game "
-                     "uses the host's choice.", 0 },
+                     "its own time. + interpolation: on a 120 Hz screen a picture is drawn between each two "
+                     "frames, for smoother motion and about 8 ms more delay. Screen refresh: the game follows "
+                     "a screen at 60 Hz or a multiple of it. Off: as before 0.5.12. A two-PC game uses the "
+                     "host's choice.", 0 },
     [OPT_LIMITER] = { "Frame limiter",
                       "How many pictures a second the game hands to the screen. Off: one at every refresh of "
                       "the screen (each frame twice at 120 Hz). 60: one for each frame of the game, which is "
@@ -405,7 +405,7 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
         break;
     }
     case OPT_PACING: {
-        static const char *const pt[PACINGS] = { "Game clock", "Screen refresh", "Off" };
+        static const char *const pt[PACINGS] = { "Game clock", "Screen refresh", "Off", "Game clock + interpolation" };
         SDL_strlcpy(buf, pt[s->pacing], n);
         break;
     }
@@ -655,7 +655,16 @@ void option_change(settings *s, int o, int d)
     case OPT_REGION: s->region = wrap(s->region, d, REGIONS); break;
     case OPT_LANGUAGE: s->english = !s->english; break;
     case OPT_LATENCY: s->latency = wrap(s->latency, d, LATENCIES); break;
-    case OPT_PACING: s->pacing = wrap(s->pacing, d, PACINGS); break;
+    case OPT_PACING: {
+        /* (the order shown: interpolation beside Game clock; the numbers are settings.h's) */
+        static const int order[PACINGS] = { PACING_GAME, PACING_SMOOTH, PACING_SCREEN, PACING_OFF };
+        int at = 0;
+        for (int i = 0; i < PACINGS; i++)
+            if (order[i] == s->pacing)
+                at = i;
+        s->pacing = order[wrap(at, d, PACINGS)];
+        break;
+    }
     case OPT_LIMITER: s->limiter = wrap(s->limiter, d, LIMITERS); break;
     case OPT_VRR: s->vrr = !s->vrr; break;
     case OPT_LIGHTING: s->lighting = wrap(s->lighting, d, LIGHTINGS); break;

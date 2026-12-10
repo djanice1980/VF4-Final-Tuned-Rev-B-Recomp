@@ -27,7 +27,7 @@ static void set(binding *b, const char *a, const char *c)
 const char *const settings_card_default[2] = { "p1", "p2" };
 const char *const settings_region_text[REGIONS] = { "Japan", "USA", "Export", "Korea", "Australia" };
 const char *const settings_latency_name[LATENCIES] = { "auto", "on", "off" };
-const char *const settings_pacing_name[PACINGS] = { "game", "screen", "off" };
+const char *const settings_pacing_name[PACINGS] = { "game", "screen", "off", "interpolate" };
 const char *const settings_limiter_name[LIMITERS] = { "auto", "off", "60" };
 const char *const settings_lighting_name[LIGHTINGS] = { "cpu", "gpu" };
 const char *const settings_skip_name[SKIPS] = { "off", "half" };
@@ -889,12 +889,14 @@ int settings_save(const settings *s, const char *path)
         "                       # instead of waiting; auto turns it on when the connection needs it. It\n"
         "                       # takes processor time: a Steam Deck may not be fast enough (off there)\n",
         settings_latency_name[s->latency]);
-    PUT("pacing = %s           # game | screen | off: how the game's 60 frames a second meet the screen's\n"
+    PUT("pacing = %s           # game | screen | off | interpolate: how the game's 60 frames a second meet the screen's\n"
         "                       # refresh. game: the game keeps its own clock and each frame is put on a\n"
         "                       # refresh (one is passed over or shown again when the two have gone a\n"
         "                       # whole refresh apart); screen: the game follows a screen at 60 Hz or a\n"
         "                       # multiple of it (not in a two-PC game); off: the newest frame at each\n"
-        "                       # refresh, as before 0.5.12\n",
+        "                       # refresh, as before 0.5.12; interpolate: game, and on a 120 Hz screen a\n"
+        "                       # picture between each two frames is drawn (smoother motion, about 8 ms\n"
+        "                       # more delay; the GPU renderer, not in a two-PC game)\n",
         settings_pacing_name[s->pacing]);
     PUT("limiter = %s          # auto | off | 60: the frame limiter: how many pictures a second the game hands\n"
         "                       # to the screen. off: one at every refresh of the screen (each frame twice at\n"
