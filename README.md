@@ -366,16 +366,20 @@ the game's 60 frames a second meet the screen's refresh.
   shown again each time the two have gone a whole refresh apart (about
   every 17 seconds at 59.94 Hz), and every other frame is shown evenly.
   It costs a few milliseconds of delay.
-- **Game clock + interpolation**: Game clock, and on a 120 Hz screen the
-  game draws a picture between each two frames (the 3D scene where it
-  stood halfway, lit as it stood there), so motion moves 120 times a
-  second and not 60. It costs about 8 ms of delay, since the picture
-  between two frames cannot be drawn before the second exists, and twice
-  the drawing. It needs the GPU renderer and a screen at about 120 Hz
-  (114 to 126), and is not used in a two-PC game, with the frame limiter
-  or VRR in use, with Frame skip or with ray tracing: Game clock is used
-  then, and the game's menu says why. Shadows and the 2D layer still move
-  60 times a second.
+- **Game clock + interpolation**: Game clock, and on a screen faster than
+  the game (90, 120, 144, 180, 240 Hz: any rate from 70 Hz up) the game
+  draws a new picture at every refresh of the screen: the 3D scene where
+  it stood at that moment between two of the game's frames, lit as it
+  stood there. Motion then moves as often as the screen refreshes, and
+  evenly, where Game clock at 144 Hz shows each frame for two refreshes
+  or three by turns. It costs delay, up to one frame of the game (about
+  8 ms at 120 Hz), since a picture between two frames cannot be drawn
+  before the second exists, and it costs drawing: the scene is drawn at
+  every refresh, four times a frame at 240 Hz. It needs the GPU
+  renderer, and is not used in a two-PC game, with the frame limiter or
+  VRR in use, with Frame skip or with ray tracing: Game clock is used
+  then, and the game's menu says why. Shadows and the 2D layer still
+  move 60 times a second.
 - **Screen refresh** (0.5.12's way): on a screen at 60 Hz or a multiple of
   it (59.94, 120, 240) the game follows the screen, so no frame is passed
   over, and runs up to a quarter of a percent fast or slow with it.

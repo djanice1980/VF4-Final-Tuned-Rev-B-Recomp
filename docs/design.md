@@ -14107,3 +14107,66 @@ times a second. Screens at other rates. The launcher's Settings page
 has the row from the same table (options.c) but was not looked at.
 DLSS with it: no NVIDIA card connected. A fight by hand; real
 Windows; a real 120 Hz screen seen by eye.
+
+## 149. Interpolation at any screen rate (2026-12-10)
+
+Section 148 ran the pace only near 120 Hz, where "halfway, then as it
+is" is even. Now each call of `gpu_render_frame` goes on by a step,
+the share of a frame of the game that one refresh of the screen is
+(`gpu_render_tween_step`: 1/2 at 120 Hz, 2/3 at 90, 5/12 at 144, 1/3
+at 180, 1/4 at 240), and draws the scene there:
+
+- under 1: the frame in hand again, at that place between the frame
+  before and itself;
+- at 1 (or within 0.02 of it): the frame in hand as it is;
+- past 1: the next frame, at what is over; while none waits, the frame
+  in hand as it is, and the count starts again from there.
+
+So the pictures are one step apart in the game's time whatever the
+rate, and at 120 Hz it is section 145's pace unchanged. At a rate that
+is no multiple of the game's (90, 144) most frames are never drawn as
+they are: at 144 Hz the places run 0.42, 0.83, then 0.25, 0.67, then
+0.08, 0.5, 0.92 of the next frames.
+
+**The vectors** (section 147). A new frame's vectors point back to the
+frame before as it is, and the picture before may have had that frame
+short of its place, at t. The place sent is then as far again before
+the frame before's place on the same line: the vertex's place at
+t - 1 on the line from then to now (`tween_prev` under 0). That takes
+the vertex to have moved as far in the frame before as in this one.
+
+**The setting** (`smooth_why`): any screen from 70 Hz up; under that
+there is next to nothing between two frames to show. The step is the
+game's rate over the screen's (`screen_rate`), and a rate within a
+hundredth of a whole number of refreshes to a frame is taken for that
+number. The game's clock and the screen's still drift as in section
+59: when a frame is not there in time the one in hand stands a refresh
+longer, and when two wait the older is passed over, as Game clock does.
+
+**Measured.** Hidden screens at each rate, the attract sequence's 3D
+part (830 frames of the game) at the game's own pace, the Radeon, the
+Linux game:
+
+| screen | new picture to new picture, median | presents with a new picture | the game's time between two pictures | frames never drawn |
+|---|---|---|---|---|
+| 90 Hz | 11.13 ms | 99.1% | 0.667 of a frame | 0 |
+| 120 Hz | 8.37 ms | 99.3% | 0.500 | 0 |
+| 144 Hz | 6.94 ms | 99.3% | 0.417 | 0 |
+| 180 Hz | 5.53 ms | 99.2% | 0.333 | 0 |
+| 240 Hz | 4.15 ms | 99.1% | 0.250 | 0 |
+
+At every rate at least 98.7% of the steps are within 0.05 of a frame
+of the step meant, and none goes backwards. Game clock alone at 144 Hz
+shows a new picture at 41.7% of the presents, two refreshes after the
+one before in 58.5% of the steps and three or more in 39.5%.
+
+The Windows game under Proton at 144 Hz, with Vulkan, with DirectX and
+with Vulkan and FSR Quality: the same (99.1 to 99.4% of the presents
+with a new picture, 0.417 of a frame apart, no frame lost; FSR made
+2,382 pictures with 12 cuts, none from the pace).
+
+**Not done, and known.** A picture of FSR's at 144 Hz was not looked
+at. The drawing grows with the rate (four scenes a frame at 240 Hz);
+nothing lowers it on a slow PC. As section 148: shadows and the 2D
+layer at 60 a second, DLSS not run, no real screen seen by eye, no
+fight by hand, Windows itself.

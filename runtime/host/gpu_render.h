@@ -67,6 +67,12 @@ void gpu_render_tween_stats(unsigned *frames, unsigned *cuts, Uint64 *verts, Uin
  * gpu_render_tween_last: what the last call of gpu_render_frame drew: 0 nothing, 1 a frame halfway,
  * 2 that frame as it is, 3 a frame once. The stats: how many of each of 1, 2 and 3 */
 void gpu_render_tween_pace(int on);
+/* Section 149: how much of a frame of the game one refresh of the screen is (1/2 as it starts: 120 Hz).
+ * With the pace on, each picture has the scene that much further on than the one before: the frame in
+ * hand between its two places, as it is, or the next frame. gpu_render_tween_last's 1 is then a frame
+ * drawn short of its place, 2 that frame as it is, 3 a frame drawn once as it is */
+void gpu_render_tween_step(float step);
+float gpu_render_tween_at(void);        /* where the last call of gpu_render_frame drew the scene (1: as it is) */
 /* Section 146: a picture between two frames is lit as the scene stood between them (on, as it starts) or
  * by this frame's normals and lights alone (off: section 144's picture, to compare). The frames whose
  * lights were put between, the light sets made for them, the vertices */

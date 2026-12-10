@@ -1488,6 +1488,24 @@ static float tween_use = 1.0f;
  * nothing is a cut */
 static float tween_prev;
 static unsigned stat_tw_mv;
+/* Section 149: the pace at any screen rate. tw_step: how much of a frame of the game one refresh of the
+ * screen is (1/2 at 120 Hz, 5/12 at 144, 1/4 at 240); tw_pos: where between the frame before and the frame
+ * in hand the last picture had the scene (1: the frame as it is); tw_last: the same for the mv of the next
+ * picture. Each call of gpu_render_frame goes on by tw_step: under 1, the frame in hand again at that
+ * place; at 1, as it is; past 1, the next frame at what is over (or, while none waits, the one in hand as
+ * it is). So the pictures are tw_step apart in the game's time whatever the rate. A place this near 1 is 1 */
+#define TW_NEAR 0.02f
+static float tw_step = 0.5f, tw_pos = 1.0f, tw_last = 1.0f;
+
+void gpu_render_tween_step(float step)
+{
+    tw_step = step < 0.05f ? 0.05f : step > 1.0f ? 1.0f : step;
+}
+
+float gpu_render_tween_at(void)
+{
+    return tween_kind ? tween_use : 1.0f;
+}
 static unsigned stat_tw_half, stat_tw_full, stat_tw_whole;
 static unsigned stat_tw_frames, stat_tw_cut;
 static Uint64 stat_tw_moved, stat_tw_verts;
@@ -2356,9 +2374,11 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
     Uint32 o_mv = o_ls + lsb;
     if (mvb)
         SDL_memcpy(m + o_mv, f->mv, mvb);
-    if (mvb && tween_prev > 0.0f) {
+    if (mvb && tween_prev != 0.0f) {
         /* section 147: where each vertex of the 3D scene was in the picture before, which had it between
-         * the frame before's place and this frame's (as tween_apply put it there) */
+         * the frame before's place and this frame's (as tween_apply put it there). Section 149: under 0
+         * when that picture was the frame before short of its own place: as far again before the frame
+         * before's place, on the same line */
         float *mv = (float *)(void *)(m + o_mv);
         for (Uint32 d = 0; d < f->ndraws; d++) {
             if (!f->draws[d].strip)
@@ -2955,14 +2975,30 @@ static void dl_settle(const view_gpu_frame *f)
 SDL_GPUTexture *gpu_render_frame(SDL_GPUCommandBuffer *cmd, Uint32 *w, Uint32 *h, unsigned *frame, unsigned upto)
 {
     SDL_LockMutex(lock);
-    int r = -1, got = -1, second = tw_hold >= 0;
-    /* section 145: the frame drawn halfway by the call before is drawn as it is by this one, whatever
-     * waits: a newer frame keeps waiting for the next call */
-    if (second)
-        r = tw_hold;
-    for (int i = 0; !second && i < pk_nwait; i++)
+    int r = -1, got = -1, second = 0;
+    float t_now = tw_pace ? 1.0f : tween_t, t_prev = 0.0f;
+    for (int i = 0; i < pk_nwait; i++)
         if (pk[pk_wait[i]].f.frame <= upto)
             got = i;
+    /* sections 145 and 149: the pace. A frame in hand (drawn short of its place by the call before) is
+     * drawn again a step on, whatever waits; a newer frame is taken when the step goes past it */
+    if (tw_pace) {
+        tw_pos += tw_step;
+        if (tw_hold >= 0 && (tw_pos <= 1.0f + TW_NEAR || got < 0)) {
+            second = 1;
+            got = -1;
+            r = tw_hold;
+            t_now = tw_pos < 1.0f - TW_NEAR ? tw_pos : 1.0f;
+            t_prev = tw_last;
+        } else if (got >= 0) {
+            t_now = tw_hold >= 0 ? tw_pos - 1.0f : tw_step;
+            if (!(t_now < 1.0f - TW_NEAR))
+                t_now = 1.0f;
+            t_prev = tw_hold >= 0 ? tw_last - 1.0f : 0.0f;
+            tw_hold = -1;
+        }
+        tw_pos = t_now;
+    }
     tween_kind = 0;
     if (got >= 0) {
         stat_replaced += (unsigned)got;         /* the ones before it are passed over */
@@ -3001,8 +3037,8 @@ SDL_GPUTexture *gpu_render_frame(SDL_GPUCommandBuffer *cmd, Uint32 *w, Uint32 *h
         /* with it, the frame's first part goes into a command buffer of the renderer's own, sent before
          * the upscaler's commands (draw); what is left of one draw did not send is sent here */
         dl_own = dl_on && us_ready() && up_want && up_can && !dl_skip && mo_want == 1 ? SDL_AcquireGPUCommandBuffer(gpu) : NULL;
-        tween_use = second ? 1.0f : tw_pace ? 0.5f : tween_t;
-        tween_prev = second ? 0.5f : 0.0f;
+        tween_use = t_now;
+        tween_prev = t_prev;
         tween_did = 0;
         draw(dl_own ? dl_own : cmd, cmd, &pk[r]);
         if (dl_own) {
@@ -3010,14 +3046,16 @@ SDL_GPUTexture *gpu_render_frame(SDL_GPUCommandBuffer *cmd, Uint32 *w, Uint32 *h
             dl_own = NULL;
         }
         SDL_LockMutex(lock);
-        if (!second && tw_pace && tween_did) {
+        if (tw_pace && tween_did && t_now < 1.0f) {
             tw_hold = r;                /* (pk_reading stays r) */
-            pk[r].up_end = 0;           /* its texels are uploaded: the second draw takes none */
+            pk[r].up_end = 0;           /* its texels are uploaded: the next draw of it takes none */
+            tw_last = t_now;
             stat_tw_half++;
             tween_kind = 1;
         } else {
             tw_hold = -1;
             pk_reading = -1;
+            tw_pos = tw_last = 1.0f;    /* (a cut and a frame with no 3D scene are drawn as they are too) */
             tween_kind = second ? 2 : 3;
             if (second)
                 stat_tw_full++;

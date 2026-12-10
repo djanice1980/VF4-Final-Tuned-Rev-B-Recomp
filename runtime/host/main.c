@@ -3782,13 +3782,14 @@ static void limit_note(int vrr, char *buf, size_t n)
 /* ---- Frame pacing: Game clock + interpolation (docs/design.md section 148) ----
  * Sections 144 to 147's picture between two frames as a setting: with it chosen, and where it can
  * run, the GPU renderer draws each frame twice (gpu_render_tween_pace): halfway from the frame before
- * at one refresh, as it is at the next. That is even only where the screen refreshes twice to a frame
- * of the game, so it runs on a screen from SMOOTH_LO to SMOOTH_HI Hz and nowhere else; and not with
+ * at one refresh, as it is at the next. Section 149: at any rate from SMOOTH_LO Hz up each refresh's
+ * picture has the scene one refresh further on (gpu_render_tween_step: the game's rate over the
+ * screen's; a rate within a hundredth of a whole number of refreshes to a frame is taken for that).
+ * Under SMOOTH_LO there is next to nothing between two frames to show. And not with
  * the software renderer, in a two-PC game, with the frame limiter or VRR in use (one picture a frame),
  * with Frame skip (a frame every other blank) or with ray tracing (its rays go by the frame's own
  * places). smooth_why: 0 when it runs, else why not; looked at SMOOTH_LOOK_NS apart */
-#define SMOOTH_LO 114.0f
-#define SMOOTH_HI 126.0f
+#define SMOOTH_LO 70.0f
 #define SMOOTH_LOOK_NS 250000000ull
 enum { SMOOTH_ON, SMOOTH_NOT_CHOSEN, SMOOTH_SOFTWARE, SMOOTH_SESSION, SMOOTH_LIMIT, SMOOTH_SKIP, SMOOTH_RAYS, SMOOTH_RATE };
 static float smooth_hz;
@@ -3816,8 +3817,14 @@ static int smooth_why(void)
         why = SMOOTH_RAYS;
     else {
         smooth_hz = screen_rate(NULL, NULL, NULL, NULL);
-        if (!(smooth_hz >= SMOOTH_LO && smooth_hz <= SMOOTH_HI))
+        if (!(smooth_hz >= SMOOTH_LO))
             why = SMOOTH_RATE;
+        else {
+            double step = 1e9 / (double)frame_ns / (double)smooth_hz, n = SDL_round(1.0 / step);
+            if (n >= 1 && SDL_fabs(step * n - 1.0) < 0.01)
+                step = 1.0 / n;
+            gpu_render_tween_step((float)step);
+        }
     }
     smooth_is = why;
     return why;
@@ -3827,7 +3834,7 @@ static void smooth_text(int why, char *buf, size_t n)
 {
     switch (why) {
     case SMOOTH_ON:
-        SDL_snprintf(buf, n, "Interpolation is in use: a picture between each two frames (this screen: %.0f Hz).",
+        SDL_snprintf(buf, n, "Interpolation is in use: a new picture at each refresh (this screen: %.0f Hz).",
                      (double)smooth_hz);
         break;
     case SMOOTH_SOFTWARE: SDL_snprintf(buf, n, "No interpolation with the software renderer: Game clock is used."); break;
@@ -3839,10 +3846,10 @@ static void smooth_text(int why, char *buf, size_t n)
     case SMOOTH_RAYS: SDL_snprintf(buf, n, "No interpolation with ray tracing: Game clock is used."); break;
     case SMOOTH_RATE:
         if (smooth_hz > 0)
-            SDL_snprintf(buf, n, "No interpolation on this screen (%.0f Hz): it needs 120 Hz. Game clock is used.",
-                         (double)smooth_hz);
+            SDL_snprintf(buf, n, "No interpolation on this screen (%.0f Hz): it needs 70 Hz or more. Game clock is "
+                         "used.", (double)smooth_hz);
         else
-            SDL_snprintf(buf, n, "No interpolation yet: the screen's rate is not known. It needs 120 Hz.");
+            SDL_snprintf(buf, n, "No interpolation yet: the screen's rate is not known. It needs 70 Hz or more.");
         break;
     default: buf[0] = 0; break;
     }
@@ -4965,6 +4972,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--motion") && v) motion_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween") && v) tween_test = (float)atof(argv[++i]);
         else if (!strcmp(a, "--tween-pace")) tween_pace_test = 1;
+        else if (!strcmp(a, "--tween-step") && v) gpu_render_tween_step((float)SDL_atof(argv[++i]));
         else if (!strcmp(a, "--tween-light") && v) tween_light_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween-shots") && i + 3 < argc) {
             tween_shots_from = (unsigned)strtoul(argv[++i], NULL, 10);
@@ -6414,7 +6422,8 @@ int main(int argc, char **argv)
                 t = gpu_render_frame(cmd, &src_w, &src_h, &gf, upto);
             }
             if (sync_log && sc && t)
-                fprintf(sync_log, "P %u %llu %d\n", gf, (unsigned long long)SDL_GetTicksNS(), gpu_render_tween_last());
+                fprintf(sync_log, "P %u %llu %d %.4f\n", gf, (unsigned long long)SDL_GetTicksNS(), gpu_render_tween_last(),
+                        (double)gpu_render_tween_at());
             if (t) {
                 src_tex = t;
                 if (gf != shown_frame) {

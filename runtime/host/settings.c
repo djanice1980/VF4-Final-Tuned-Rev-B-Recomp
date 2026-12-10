@@ -894,8 +894,8 @@ int settings_save(const settings *s, const char *path)
         "                       # refresh (one is passed over or shown again when the two have gone a\n"
         "                       # whole refresh apart); screen: the game follows a screen at 60 Hz or a\n"
         "                       # multiple of it (not in a two-PC game); off: the newest frame at each\n"
-        "                       # refresh, as before 0.5.12; interpolate: game, and on a 120 Hz screen a\n"
-        "                       # picture between each two frames is drawn (smoother motion, about 8 ms\n"
+        "                       # refresh, as before 0.5.12; interpolate: game, and on a screen at 70 Hz\n"
+        "                       # or more pictures between the frames are drawn (smoother motion, some\n"
         "                       # more delay; the GPU renderer, not in a two-PC game)\n",
         settings_pacing_name[s->pacing]);
     PUT("limiter = %s          # auto | off | 60: the frame limiter: how many pictures a second the game hands\n"
