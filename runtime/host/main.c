@@ -6496,11 +6496,11 @@ int main(int argc, char **argv)
         if (twf || twc)     /* section 144, a test's */
             logf_("tween %.2f: %u frames drawn between two frames, %u left as they are (cuts); %.1f%% of their 3D "
                   "vertices were moved", (double)tween_test, twf, twc, twv ? 100.0 * (double)twm / (double)twv : 0.0);
-        unsigned th, tf, tw;
-        gpu_render_tween_pace_stats(&th, &tf, &tw);
+        unsigned th, tf, tw, tmv;
+        gpu_render_tween_pace_stats(&th, &tf, &tw, &tmv);
         if (tween_pace_test)    /* section 145, a test's */
             logf_("tween pace: %u frames drawn halfway, %u of them then as they are; %u frames drawn once (cuts, no "
-                  "3D scene)", th, tf, tw);
+                  "3D scene); %u second pictures' vectors point back to the halfway places", th, tf, tw, tmv);
         Uint64 lf, lsets, lv;
         gpu_render_tween_light_stats(&lf, &lsets, &lv);
         if (lf)     /* section 146 */

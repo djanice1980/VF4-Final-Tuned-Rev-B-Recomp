@@ -73,7 +73,7 @@ void gpu_render_tween_pace(int on);
 void gpu_render_tween_light(int on);
 void gpu_render_tween_light_stats(Uint64 *frames, Uint64 *sets, Uint64 *verts);
 int gpu_render_tween_last(void);
-void gpu_render_tween_pace_stats(unsigned *half, unsigned *full, unsigned *whole);
+void gpu_render_tween_pace_stats(unsigned *half, unsigned *full, unsigned *whole, unsigned *mv);
 /* Section 120. With the vectors on, each frame handed to gpu_render_frame is asked whether it is a cut: a
  * frame the picture before says nothing about (no frame before; another scene: under half of its strip
  * records were in the frame before; another camera: over half of the 3D scene's vertices moved more than an

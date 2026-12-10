@@ -13988,3 +13988,54 @@ map, vertices with colors of their own) keeps this frame's colors.
 A material's own colors are this frame's. The pace test of section 145
 was not run again with it (it draws the same halfway picture). The
 other limits of section 145 stand. Windows itself (it compiles).
+
+## 147. The pace with an upscaler (2026-12-10)
+
+Section 145's pace draws a frame twice, halfway and as it is, and left
+two things wrong for whoever gathers pictures over time (DLSS, FSR):
+
+- **A cut every frame.** Section 120 calls a frame a cut when the
+  frame its vectors point back to was not the one drawn before. A
+  frame's second picture comes after its own first, so every paced
+  frame was such a "cut" (820 of 820) and the upscaler's history
+  would have been thrown away each time.
+- **Vectors to the wrong picture.** A frame's vectors say where each
+  vertex was in the frame before. The halfway picture is drawn from
+  those places, so for it they are right: the picture before it was
+  that frame as it is. But the picture before a frame's second one is
+  its own halfway picture, half the way back.
+
+**What is done** (`gpu_render.c`, `tween_prev`): the renderer knows
+where between the two frames the picture before had this frame's
+scene. For a frame's second picture the vectors sent to the GPU are
+put there (each 3D vertex between its place of then and of now, as
+`tween_apply` put it for the halfway picture), and that picture is no
+cut. The jitter goes on by one place a picture, as it did.
+
+**Measured.** The Windows game under Proton on the Radeon, Vulkan, FSR
+Quality (FSR 3.1.6 there, 853 x 640 to 1280 x 960), the attract
+sequence with the board's clock fixed, on a hidden screen:
+
+| | FSR plain | FSR paced |
+|---|---|---|
+| pictures the upscaler made | 1,226 | 2,046 |
+| cuts | 12 | 12 |
+| of them for a frame not drawn before | 0 | 0 (820 before this) |
+| second pictures with vectors to the halfway places | | 820 of 820 |
+| the upscaler's own work a picture | 0.68 ms | 0.70 ms |
+
+At three frames the paced game's picture as it is and the plain one
+differ by more than 8 of 255 in 8 to 10% of the pixels (their jitter
+is at other places of its sequence), and each differs from the
+picture without an upscaler in about 25%; the paced one is a little
+nearer to it. Looked at 1:1, the halfway and the full picture are both
+gathered pictures: smooth edges, no doubled outline behind the moving
+arm.
+
+**Not done, and known.** DLSS was not run: no NVIDIA card was
+connected. It is handed the same vectors and the same word on cuts by
+the same call, but that is not a run. No run of the old way with FSR
+beside this one, so the picture shows what the fix gives and not what
+it mended. The upscaler's work doubles with the pictures. Ray
+tracing, the shadow volumes, other screen rates, VRR, a setting, a
+fight by hand: as section 145.

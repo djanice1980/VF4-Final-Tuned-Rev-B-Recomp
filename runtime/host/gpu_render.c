@@ -1482,6 +1482,12 @@ static float tween_t = 1.0f;
  * draw moved the scene; tween_kind: what the last call of gpu_render_frame drew */
 static int tw_pace, tw_hold = -1, tween_did, tween_kind;
 static float tween_use = 1.0f;
+/* Section 147: where between the two frames the picture drawn before this one had this frame's scene (0:
+ * that picture was the frame before's own). A frame's second draw is not its first picture: what an
+ * upscaler gathered last is the halfway picture, so the vectors point back to the halfway places and
+ * nothing is a cut */
+static float tween_prev;
+static unsigned stat_tw_mv;
 static unsigned stat_tw_half, stat_tw_full, stat_tw_whole;
 static unsigned stat_tw_frames, stat_tw_cut;
 static Uint64 stat_tw_moved, stat_tw_verts;
@@ -1504,8 +1510,10 @@ int gpu_render_tween_last(void)
     return tween_kind;
 }
 
-void gpu_render_tween_pace_stats(unsigned *half, unsigned *full, unsigned *whole)
+void gpu_render_tween_pace_stats(unsigned *half, unsigned *full, unsigned *whole, unsigned *mv)
 {
+    if (mv)
+        *mv = stat_tw_mv;
     *half = stat_tw_half;
     *full = stat_tw_full;
     *whole = stat_tw_whole;
@@ -2347,6 +2355,33 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
     Uint32 o_mv = o_ls + lsb;
     if (mvb)
         SDL_memcpy(m + o_mv, f->mv, mvb);
+    if (mvb && tween_prev > 0.0f) {
+        /* section 147: where each vertex of the 3D scene was in the picture before, which had it between
+         * the frame before's place and this frame's (as tween_apply put it there) */
+        float *mv = (float *)(void *)(m + o_mv);
+        for (Uint32 d = 0; d < f->ndraws; d++) {
+            if (!f->draws[d].strip)
+                continue;
+            Uint32 end = f->draws[d].first + f->draws[d].count;
+            if (end > f->nv)
+                end = f->nv;
+            for (Uint32 i = f->draws[d].first; i < end; i++) {
+                float *q = &mv[i * 3];
+                const view_gpu_vertex *p = &f->v[i];
+                if (!(q[2] > 1e-30f) || !(p->z > 1e-30f))
+                    continue;
+                float w = 1.0f / p->z;
+                float hx = q[0] + (p->x * w - q[0]) * tween_prev, hy = q[1] + (p->y * w - q[1]) * tween_prev;
+                float hw = q[2] + (w - q[2]) * tween_prev;
+                if (!(hw > 1e-30f) || hx != hx || hy != hy)
+                    continue;
+                q[0] = hx;
+                q[1] = hy;
+                q[2] = hw;
+            }
+        }
+        stat_tw_mv++;
+    }
     SDL_memcpy(m + o_v, f->v, vb);
     tween_apply(f, (view_gpu_vertex *)(void *)(m + o_v), tw_t);
     SDL_memcpy(m + o_s, f->st, sb);
@@ -2764,6 +2799,8 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
          * these vectors speak of). A frame without a 3D scene is none */
         int gap = f->mv_jobs && f->mv_from && f->mv_from != cut_drawn_frame;
         cut_last = pkt->cut || gap;
+        if (tween_prev > 0.0f && cut_drawn_frame == f->frame)   /* section 147: this frame's second picture */
+            cut_last = gap = 0;
         cut_drawn_frame = f->frame;
         stat_cut += (unsigned)cut_last;
         stat_cut_gap += (unsigned)(gap && !pkt->cut);
@@ -2947,6 +2984,7 @@ SDL_GPUTexture *gpu_render_frame(SDL_GPUCommandBuffer *cmd, Uint32 *w, Uint32 *h
          * the upscaler's commands (draw); what is left of one draw did not send is sent here */
         dl_own = dl_on && us_ready() && up_want && up_can && !dl_skip && mo_want == 1 ? SDL_AcquireGPUCommandBuffer(gpu) : NULL;
         tween_use = second ? 1.0f : tw_pace ? 0.5f : tween_t;
+        tween_prev = second ? 0.5f : 0.0f;
         tween_did = 0;
         draw(dl_own ? dl_own : cmd, cmd, &pk[r]);
         if (dl_own) {
