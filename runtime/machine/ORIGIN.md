@@ -256,6 +256,13 @@ What the recomp changed:
   band's with the rest), `gpu_tri` hands them on, and `motion_end` keeps
   the frame for the next. The rasterizers here do not read the new
   floats. Off (the default), the frame has none and nothing is looked up.
+- Which way a triangle is to turn (2026-12-10, docs/design.md section
+  144). `view.h`, `view.c`: `view_host_tween`; while it is on (with
+  `view_host_motion`), `tri_view` hands on a triangle the board draws
+  one way round only when it turned that way in this frame or in the
+  frame before (`face_ask`), and a frame for the host says which way
+  for each (`view_gpu_frame.face`, from `dtri.face`). Off (the default),
+  nothing changes.
 - Which draws are the 3D scene (2026-11-30, docs/design.md section 118;
   `recomp:` markers): a triangle in the scene's lists says whether it
   came from a model's strips (`dtri.mdl`: `tri_fill` 1, `emit` 0), and

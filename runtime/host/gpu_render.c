@@ -102,6 +102,8 @@ typedef struct packet {
     size_t rt_x_cap;
     float *mv;          /* motion vectors (section 117): where each vertex was, three floats each */
     size_t mv_cap;
+    signed char *face;  /* section 144: view_gpu_frame.face */
+    size_t face_cap;
     Uint64 pts;         /* when it is to be shown, by the game's clock (0: as it comes) */
     size_t up_end;      /* the texel uploads up to here are this frame's and those before it */
     struct held *pass;  /* the passes into textures made for it (section 78), in their order: VIEW_GPU_TARGETS */
@@ -131,10 +133,8 @@ static unsigned stat_cut, stat_cut_gap, cut_said;   /* cuts among the frames dra
 static int cut_last;
 static unsigned cut_drawn_frame;        /* the vertical blank of the frame with vectors drawn last */
 
-static int cut_ask(const view_gpu_frame *f)
+static const char *cut_why(const view_gpu_frame *f, Uint32 *n_out, Uint32 *far_out)
 {
-    if (!f->mv_jobs)
-        return 0;
     const char *why = NULL;
     Uint32 n = 0, far_n = 0;
     if (!f->mv_from)
@@ -165,6 +165,17 @@ static int cut_ask(const view_gpu_frame *f)
         if (n && (float)far_n > CUT_FAR_SHARE * (float)n)
             why = "another camera";
     }
+    *n_out = n;
+    *far_out = far_n;
+    return why;
+}
+
+static int cut_ask(const view_gpu_frame *f)
+{
+    if (!f->mv_jobs)
+        return 0;
+    Uint32 n = 0, far_n = 0;
+    const char *why = cut_why(f, &n, &far_n);
     if (!why)
         return 0;
     if (cut_said++ < CUT_SAID)
@@ -264,6 +275,8 @@ static int hold(held *h, const view_gpu_frame *f)
     h->f.nrt_tris = h->f.nrt_strips = h->f.nrt_verts = h->f.nrt_xf = 0;
     h->f.mv = NULL;
     h->f.nmv = 0;
+    h->f.face = NULL;
+    h->f.nface = 0;
     h->f.dirty = NULL;
     h->f.ndirty = 0;
     h->f.arena = NULL;
@@ -321,7 +334,7 @@ void gpu_render_submit_at(const view_gpu_frame *f, Uint64 pts)
         GROW(p->vol, p->vol_cap, (size_t)f->nvol_xyz * 3) || GROW(p->vols, p->vols_cap, f->nvols) ||
         GROW(p->lit, p->lit_cap, (size_t)f->nlit + 1) || GROW(p->lights, p->lights_cap, (size_t)f->nlights + 1) ||
         GROW(p->rt_s, p->rt_s_cap, (size_t)f->nrt_strips + 1) || GROW(p->rt_t, p->rt_t_cap, (size_t)f->nrt_tris + 1) ||
-        GROW(p->mv, p->mv_cap, (size_t)f->nmv * 3 + 1) ||
+        GROW(p->mv, p->mv_cap, (size_t)f->nmv * 3 + 1) || GROW(p->face, p->face_cap, (size_t)f->nface + 1) ||
         (!f->rt_tris && (GROW(p->rt_j, p->rt_j_cap, (size_t)f->nrt_strips + 1) ||
                          GROW(p->rt_v, p->rt_v_cap, (size_t)f->nrt_verts + 1) || GROW(p->rt_x, p->rt_x_cap, (size_t)f->nrt_xf + 1)))) {
         SDL_UnlockMutex(lock);
@@ -365,9 +378,18 @@ void gpu_render_submit_at(const view_gpu_frame *f, Uint64 pts)
         SDL_memcpy(p->mv, f->mv, (size_t)f->nmv * 3 * sizeof(float));
         p->f.mv = p->mv;
         p->cut = cut_ask(f);    /* section 120 */
+        if (f->face && f->nface * 3 == f->nv) {         /* section 144 */
+            SDL_memcpy(p->face, f->face, f->nface);
+            p->f.face = p->face;
+        } else {
+            p->f.face = NULL;
+            p->f.nface = 0;
+        }
     } else {
         p->f.mv = NULL;
         p->f.nmv = 0;
+        p->f.face = NULL;
+        p->f.nface = 0;
         p->cut = 0;
     }
 
@@ -1428,6 +1450,86 @@ void gpu_render_occlusion(int on)
     ao_want = on;
 }
 
+/* gpu_render.h (section 144, a test's): the 3D scene of every picture drawn where it stood between the
+ * frame before (0) and this frame (1, the default: nothing is done). Each vertex of a model's strips
+ * that has a place in the frame before (view_gpu_frame.mv) is put on the line between the two places
+ * as they lie before the eye (x w, y w and w are linear there), so a triangle keeps its perspective.
+ * A frame that is a cut by the upscalers' rule, or has no frame before it, is drawn as it is. Only the
+ * picture's own passes get the places: the vectors' pass, the ray tracing and the shadow volumes do
+ * not, so this is to be looked at with those off. */
+static float tween_t = 1.0f;
+static unsigned stat_tw_frames, stat_tw_cut;
+static Uint64 stat_tw_moved, stat_tw_verts;
+
+void gpu_render_tween(float t)
+{
+    tween_t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+    view_host_tween(tween_t < 1.0f);
+}
+
+static void tween_apply(const view_gpu_frame *f, view_gpu_vertex *v)
+{
+    float t = tween_t;
+    if (!f->mv || f->nmv != f->nv)
+        return;
+    int faces = f->face && f->nface * 3 == f->nv;
+    if (t >= 1.0f && !faces)
+        return;
+    Uint32 n = 0, far_n = 0;
+    if (t < 1.0f) {
+        if (!f->mv_jobs) {              /* no 3D scene */
+            t = 1.0f;
+        } else if (cut_why(f, &n, &far_n)) {
+            stat_tw_cut++;
+            t = 1.0f;
+        } else {
+            stat_tw_frames++;
+        }
+    }
+    for (Uint32 d = 0; d < f->ndraws; d++) {
+        if (!f->draws[d].strip)
+            continue;
+        Uint32 first = f->draws[d].first, end = first + f->draws[d].count;
+        if (end > f->nv)
+            end = f->nv;
+        for (Uint32 i = first; t < 1.0f && i < end; i++) {
+            const float *q = &f->mv[i * 3];
+            stat_tw_verts++;
+            if (!(q[2] > 1e-30f) || !(v[i].z > 1e-30f))
+                continue;
+            float w = 1.0f / v[i].z;
+            float hx = q[0] + (v[i].x * w - q[0]) * t, hy = q[1] + (v[i].y * w - q[1]) * t, hw = q[2] + (w - q[2]) * t;
+            if (!(hw > 1e-30f) || hx != hx || hy != hy)
+                continue;
+            v[i].x = hx / hw;
+            v[i].y = hy / hw;
+            v[i].z = 1.0f / hw;
+            stat_tw_moved++;
+        }
+        /* the triangles the board draws one way round only (view.h, view_gpu_frame.face): by the places
+         * they are drawn at. One left out becomes a point */
+        for (Uint32 i = first - first % 3; faces && i + 2 < end; i += 3) {
+            int face = f->face[i / 3];
+            if (!face)
+                continue;
+            float a = (v[i + 1].x - v[i].x) * (v[i + 2].y - v[i].y) - (v[i + 2].x - v[i].x) * (v[i + 1].y - v[i].y);
+            if (a * (float)face > 0)
+                continue;
+            v[i + 1].x = v[i + 2].x = v[i].x;
+            v[i + 1].y = v[i + 2].y = v[i].y;
+            v[i + 1].z = v[i + 2].z = v[i].z;
+        }
+    }
+}
+
+void gpu_render_tween_stats(unsigned *frames, unsigned *cuts, Uint64 *verts, Uint64 *moved)
+{
+    *frames = stat_tw_frames;
+    *cuts = stat_tw_cut;
+    *verts = stat_tw_verts;
+    *moved = stat_tw_moved;
+}
+
 /* gpu_render.h (section 117) */
 void gpu_render_motion(int mode)
 {
@@ -2036,6 +2138,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
     if (mvb)
         SDL_memcpy(m + o_mv, f->mv, mvb);
     SDL_memcpy(m + o_v, f->v, vb);
+    tween_apply(f, (view_gpu_vertex *)(void *)(m + o_v));
     SDL_memcpy(m + o_s, f->st, sb);
     /* the target pictures this frame's passes into textures are drawn into below (section 78): made
      * here, where the frame's states that name one are checked against them */

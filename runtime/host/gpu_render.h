@@ -56,6 +56,11 @@ void gpu_render_flat_water(int on);
  * gpu_render_motion_stats: the frames that had vectors; over them, the strip records and those found
  * in the frame before; and the frames that had no frame before. */
 void gpu_render_motion(int mode);
+/* a test's (section 144): every picture's 3D scene drawn where it stood between the frame before (t 0)
+ * and this frame (t 1, the default); it needs the vectors (gpu_render_motion). The stats: frames drawn
+ * so, frames left alone as cuts, the 3D vertices and those of them that were moved */
+void gpu_render_tween(float t);
+void gpu_render_tween_stats(unsigned *frames, unsigned *cuts, Uint64 *verts, Uint64 *moved);
 /* Section 120. With the vectors on, each frame handed to gpu_render_frame is asked whether it is a cut: a
  * frame the picture before says nothing about (no frame before; another scene: under half of its strip
  * records were in the frame before; another camera: over half of the 3D scene's vertices moved more than an

@@ -230,6 +230,14 @@ typedef struct view_gpu_frame {
      * were found in that frame */
     const float *mv;
     u32 nmv;                            /* vertices: nv, or 0 */
+    /* recomp (the picture between two frames, docs/design.md section 144): with view_host_tween on
+     * (and mv given), a triangle of v that the board draws only when it turns one way on the screen is
+     * here when it turned that way in this frame or in the one before, and face says which way: the
+     * sign of (x1 - x0)(y2 - y0) - (x2 - x0)(y1 - y0) of its three vertices when it is to be drawn.
+     * The host is to leave it out by the places it draws it at (this frame's: the board's own choice).
+     * 0: drawn whichever way it turns. One for every three vertices */
+    const signed char *face;
+    u32 nface;                          /* nv / 3, or 0 */
     unsigned mv_from;
     u32 mv_jobs, mv_found;
     /* recomp (section 118): the host's own, 0 as the frame comes: how far the host shifts the 3D
@@ -269,6 +277,9 @@ u32 view_rt_job_tris(const view_gpu_frame *f, u32 job, int model, view_rt_tri *o
 /* recomp (section 117): the GPU path's frames to the screen say where each vertex was in the frame
  * before (on), or do not (off, the default). Any thread; the next pass to the screen takes it */
 void view_host_motion(int on);
+/* recomp (section 144): view_gpu_frame.face is given (on) or not (off, the default); it needs
+ * view_host_motion on. Any thread; the next pass to the screen takes it */
+void view_host_tween(int on);
 /* recomp (traced water): while it is on and view_host_gpu_passes is off, a pass into a texture of
  * the kind the host could draw is neither drawn here nor handed on: the states that use its
  * picture are marked as with a pass the host draws (their target), and the frame says so

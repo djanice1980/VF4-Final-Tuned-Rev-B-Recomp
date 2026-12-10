@@ -13791,3 +13791,63 @@ by poking the quest number in a challenge fight). The goals with
 their own values in place: route 1-1 has none, so `<para>` showed 0
 and the stance tags "(null)". The card messages on screen, which are
 the texts of section 141 unchanged. Windows itself.
+
+## 144. A picture between two frames: a test (2026-12-10)
+
+**What.** A test switch, `--tween T` (with `--motion 1`), draws every
+picture's 3D scene where it stood between the frame before (0) and
+this frame (1). It is the first step toward pictures in between the
+board's 60 a second, made from the models and not from two finished
+pictures. Nothing shows it to a player yet: no setting, no pacing, and
+the default picture is unchanged.
+
+**How.** Section 117 already gives the host, for every vertex of the
+3D scene, where it was in the frame before: `mv` = (x w, y w, w).
+`tween_apply` (`gpu_render.c`) blends each vertex of a draw marked
+`strip` (section 118) between that and this frame's (x w, y w, w) by
+T, then divides: the place is a straight line in the space before the
+divide, so a triangle stays flat and its texture stays in
+perspective. It writes the frame's vertex copy on its way to the GPU;
+the 2D layer is left alone. A frame that section 120's rule calls a
+cut is drawn as it is.
+
+**The fault found: culling.** At an elbow a thin spike showed, in
+neither real frame. It was not a wrong match: every vertex's earlier
+place was a vertex of the real frame before. The board leaves out a
+triangle that turns the wrong way on the screen, and `tri_view` did
+that for this frame's pose. In another pose a triangle that turned the
+right way only then is missing, and one that turns the right way only
+now shows its back where the missing one would have covered it. With
+the culling off (a test) the spike was gone.
+
+So while the host asks (`view_host_tween`), `tri_view` hands on a
+triangle that turned the right way in this frame or in the frame
+before, and the frame says for each triangle which way it is to turn
+(`view_gpu_frame.face`; 0 for one drawn both ways). The host leaves a
+triangle out by the places it draws it at (it becomes a point). At
+this frame's own places that is the board's own choice, so a cut or
+T = 1 draws what was drawn before. A triangle that turns the wrong way
+in both frames and the right way between them is still missing; none
+was seen.
+
+**Checked** (Linux, hidden screen, the attract sequence with the
+clock fixed, pictures at twice the board's size, four moments with
+the camera turning). 2,909 frames drawn in between, 23 cuts left as
+they are, every 3D vertex moved. At T = 0.5 a fighter's arm, sleeve
+and belt lie between their two places with sharp edges; the spike is
+gone at T = 0 and T = 0.5. At T = 0 the picture against the real frame
+before: 0.8% and 1.8% of the pixels differ by more than 8 of 255 at
+two moments, 10.7% and 12.2% at the other two. The Windows build
+compiles.
+
+**Not explained.** Those 10.7% and 12.2% lie on the fighters' lit
+skin and cloth and on banners, with the outlines in place. The likely
+cause is that the colors are this frame's (the GPU lights a vertex by
+this frame's normal and lights, sections 67 and 98) while the places
+are the frame before's; that has not been measured apart from other
+causes. The blinking 2D text is a part of it and is expected.
+
+**Not done.** Pacing (a picture at its own time between two frames,
+which needs the newer frame held back one step), the shadow volumes,
+the motion vectors' own pass and ray tracing at the blended places, a
+fight played by hand, a throw, Windows itself.

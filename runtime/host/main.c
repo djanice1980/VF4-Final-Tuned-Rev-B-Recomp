@@ -100,6 +100,8 @@
  *                     them in the picture's place (2: red and green are 128 and 8 steps a pixel
  *                     since the frame before, blue is full where one was written) (section 117)
  *                     (3: the depth made beside them, as the picture: section 118)
+ *   --tween T         for tests, with --motion 1: every picture's 3D scene drawn where it stood between
+ *                     the frame before (0) and this frame (1) (section 144)
  *   --jitter X,Y|seq  for tests: the GPU renderer draws the 3D scene shifted by X, Y pixels of the
  *                     picture every frame, or by a sequence of places within a pixel (section 118)
  *   --dlss FOLDER     for tests: NVIDIA's upscaler, DLSS Super Resolution, brings the picture to the
@@ -2742,6 +2744,7 @@ static int draw_first_test = -1;        /* --draw-first */
 static Uint64 link_ns_test;             /* --link-ms: the next buffer no sooner than this after a present */
 static int no_share_test;               /* --no-share: the ray tracing on a device of its own, as before section 114 */
 static int rt_keep_test = -1;           /* --rt-keep: kept meshes off (0), on (1), on with a test's fault (2); without it on */
+static float tween_test = 1.0f;         /* --tween: the 3D scene drawn between the frame before and this one (section 144) */
 static int motion_test;                 /* --motion: motion vectors made (1), made and shown (2) (section 117) */
 static int jitter_test;                 /* --jitter: the 3D scene shifted by a sequence (1) or by jitter_xy (2) (section 118) */
 static float jitter_xy[2];
@@ -4860,6 +4863,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--no-share")) no_share_test = 1;
         else if (!strcmp(a, "--rt-keep") && v) rt_keep_test = atoi(argv[++i]);
         else if (!strcmp(a, "--motion") && v) motion_test = atoi(argv[++i]);
+        else if (!strcmp(a, "--tween") && v) tween_test = (float)atof(argv[++i]);
         else if (!strcmp(a, "--jitter") && v) {
             const char *s = argv[++i];
             jitter_test = !strcmp(s, "seq") ? 1 : 2;
@@ -5219,6 +5223,7 @@ int main(int argc, char **argv)
     if (rt_keep_test == 2)
         rt_keep_fail_at(100);
     gpu_render_motion(motion_test);     /* motion vectors (section 117): a test's switch so far */
+    gpu_render_tween(tween_test);
     gpu_render_jitter(jitter_test, jitter_xy[0], jitter_xy[1]);     /* section 118: likewise */
     gpu_render_upscale(upscale_test > 0, upscale_test);             /* section 119: likewise */
     upscaler_apply();                                               /* sections 121 and 122 */
@@ -6461,6 +6466,12 @@ int main(int argc, char **argv)
                   "frame before was not drawn)", mf, mj ? 100.0 * (double)mfound / (double)mj : 0.0, (double)mj / mf,
                   m1, cuts, gaps);
         }
+        unsigned twf, twc;
+        Uint64 twv, twm;
+        gpu_render_tween_stats(&twf, &twc, &twv, &twm);
+        if (twf || twc)     /* section 144, a test's */
+            logf_("tween %.2f: %u frames drawn between two frames, %u left as they are (cuts); %.1f%% of their 3D "
+                  "vertices were moved", (double)tween_test, twf, twc, twv ? 100.0 * (double)twm / (double)twv : 0.0);
         unsigned uf;
         Uint64 uo, uu;
         gpu_render_upscale_stats(&uf, &uo, &uu);

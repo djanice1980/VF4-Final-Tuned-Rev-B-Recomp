@@ -295,6 +295,7 @@ typedef struct dtri {
     float key;
     s16 ylo, yhi;                       /* the rows it can touch */
     u32 spr;                            /* recomp (section 104): 1: one of a sprite's two triangles */
+    int face;                           /* recomp (section 144): view.h's view_gpu_frame.face */
     u32 mdl;                            /* recomp (section 118): 1: of a model's strip (the 3D scene), 0: sent
                                          * to the chips already transformed (the 2D layer) */
 } dtri;
@@ -1383,6 +1384,7 @@ typedef struct tlctx {
     u32 spare;                          /* recomp: tri_room's spare left for the guard band's pieces */
     u32 gl;                             /* recomp (section 67): the strip's record + 1 when the GPU lights it */
     int recut;                          /* recomp (section 98): a triangle the GPU was to light needs cutting */
+    int face;                           /* recomp (section 144): the triangle in hand's (dtri.face) */
 } tlctx;
 
 /* recomp: the guard band. A triangle cut at the near plane, or one close to
@@ -1470,7 +1472,7 @@ static inline void project(const xform *xf, const vv *p, rv *o)
 }
 
 /* fills a triangle's record; 0 when it cannot be seen */
-static inline int tri_fill(dtri *d, const rv *a, const rv *b, const rv *c, u32 st, u32 gl)
+static inline int tri_fill(dtri *d, const rv *a, const rv *b, const rv *c, u32 st, u32 gl, int face)
 {
     float lox = a->x < b->x ? a->x : b->x, hix = a->x > b->x ? a->x : b->x;
     float loy = a->y < b->y ? a->y : b->y, hiy = a->y > b->y ? a->y : b->y;
@@ -1488,6 +1490,7 @@ static inline int tri_fill(dtri *d, const rv *a, const rv *b, const rv *c, u32 s
     d->st = st;
     d->gl = gl;
     d->spr = 0;
+    d->face = face;
     d->mdl = 1;                         /* recomp (section 118): emit says otherwise */
     d->key = (a->z + b->z + c->z) * (1.0f / 3);
     d->ylo = (s16)(loy < 0 ? 0 : (int)loy);
@@ -1506,12 +1509,44 @@ static void tri_guard(tlctx *c, const vv *poly, int n)
         project(c->xf, &cut[i], &o[i]);
     u32 made = 0;                       /* the triangle's own two, then the spare */
     for (int i = 2; i < n && made < 2 + c->spare; i++) {
-        u32 one = (u32)tri_fill(&c->out[c->n], &o[0], &o[i - 1], &o[i], c->st, c->gl);
+        u32 one = (u32)tri_fill(&c->out[c->n], &o[0], &o[i - 1], &o[i], c->st, c->gl, c->face);
         c->n += one;
         made += one;
     }
     if (made > 2)
         c->spare -= made - 2;
+}
+
+/* recomp (the picture between two frames, docs/design.md section 144): the board leaves a triangle
+ * out when it turns the wrong way on the screen in this frame. A picture drawn between this frame
+ * and the one before has the model in another pose: a triangle that turned the right way only then
+ * is missing from it, and one that turns the right way only now shows its back where the missing
+ * one would have covered it (a spike at a fighter's elbow). So while the host asks (view_host_tween)
+ * a triangle that turned the right way in either frame is handed on, with the way it is to turn
+ * (face), and the host leaves it out by the pose it draws; at this frame's own pose that is the
+ * board's own choice. */
+static int tw_on, tw_live;
+
+void view_host_tween(int on)
+{
+    __atomic_store_n(&tw_on, on != 0, __ATOMIC_RELAXED);
+}
+
+/* o: a polygon's first three corners on the screen. 0: left out */
+static int face_ask(tlctx *c, const rv *o, int keep)
+{
+    float now = ((o[1].x - o[0].x) * (o[2].y - o[0].y) - (o[2].x - o[0].x) * (o[1].y - o[0].y)) * (float)keep;
+    if (!tw_live)
+        return now > 0;
+    c->face = keep;
+    if (now > 0)
+        return 1;
+    if (o[0].mw == 0 || o[1].mw == 0 || o[2].mw == 0)
+        return 0;
+    float x0 = o[0].mx / o[0].mw, y0 = o[0].my / o[0].mw;
+    float x1 = o[1].mx / o[1].mw, y1 = o[1].my / o[1].mw;
+    float x2 = o[2].mx / o[2].mw, y2 = o[2].my / o[2].mw;
+    return ((x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)) * (float)keep > 0;
 }
 
 /* keep: 0 both faces; +1 or -1 only the triangles that turn that way on
@@ -1520,6 +1555,7 @@ static void tri_view(tlctx *c, const vv *a, const vv *b, const vv *cc, int keep)
 {
     float nz = c->near_z;
     vv fa, fb_;
+    c->face = 0;
     if (c->flat) {
         /* one colour for the triangle: its last vertex's */
         fa = *a;
@@ -1538,7 +1574,7 @@ static void tri_view(tlctx *c, const vv *a, const vv *b, const vv *cc, int keep)
         project(c->xf, a, &o[0]);
         project(c->xf, b, &o[1]);
         project(c->xf, cc, &o[2]);
-        if (keep && ((o[1].x - o[0].x) * (o[2].y - o[0].y) - (o[2].x - o[0].x) * (o[1].y - o[0].y)) * (float)keep <= 0)
+        if (keep && !face_ask(c, o, keep))
             return;
         if (beyond_guard(&o[0].x, &o[0].y, 3, RV_FLOATS)) {     /* recomp: the guard band */
             if (c->gl) {
@@ -1549,7 +1585,7 @@ static void tri_view(tlctx *c, const vv *a, const vv *b, const vv *cc, int keep)
             tri_guard(c, poly, 3);
             return;
         }
-        c->n += (u32)tri_fill(&c->out[c->n], &o[0], &o[1], &o[2], c->st, c->gl);
+        c->n += (u32)tri_fill(&c->out[c->n], &o[0], &o[1], &o[2], c->st, c->gl, c->face);
         return;
     }
     if (c->gl) {
@@ -1580,15 +1616,14 @@ static void tri_view(tlctx *c, const vv *a, const vv *b, const vv *cc, int keep)
     }
     for (int i = 0; i < n; i++)
         project(c->xf, &cl[i], &o[i]);
-    if (keep && n >= 3 &&
-        ((o[1].x - o[0].x) * (o[2].y - o[0].y) - (o[2].x - o[0].x) * (o[1].y - o[0].y)) * (float)keep <= 0)
+    if (keep && n >= 3 && !face_ask(c, o, keep))
         return;
     if (beyond_guard(&o[0].x, &o[0].y, n, RV_FLOATS)) {         /* recomp: the guard band */
         tri_guard(c, cl, n);
         return;
     }
     for (int i = 2; i < n; i++)
-        c->n += (u32)tri_fill(&c->out[c->n], &o[0], &o[i - 1], &o[i], c->st, c->gl);
+        c->n += (u32)tri_fill(&c->out[c->n], &o[0], &o[i - 1], &o[i], c->st, c->gl, c->face);
 }
 
 /* recomp (motion vectors, docs/design.md section 117): a strip record's place in the frame before,
@@ -1630,7 +1665,7 @@ static void strip_job(scene *sc, sjob *j)
     float gloss = spec ? ldexpf(1.0f + (float)(j->gloss & 31) / 32.0f, (j->gloss >> 5) - 1) : 0;
     const float *m = xf->m, *nm = xf->n;
     tlctx c = { xf, sc->tris[j->k] + j->first, 0, j->st, j->flat, xf->near_z > 0 ? xf->near_z : 0.05f,
-                tri_spare(j->count), 0, 0 };
+                tri_spare(j->count), 0, 0, 0 };
     /* recomp (section 67): the GPU lights a strip whose every vertex would be lit below: no
      * vertex with colours of its own, no bump map, and not a material that only takes its base
      * colour. Its record says what the lights need of the material */
@@ -2066,7 +2101,7 @@ static void emit(const rv *a, const rv *b, const rv *c, const rstate *st)
         a = &fa;
         b = &fb_;
     }
-    if (!tri_fill(d, a, b, c, state_add(sc, st), 0))
+    if (!tri_fill(d, a, b, c, state_add(sc, st), 0, 0))
         return;
     for (int i = 0; i < 3; i++)         /* recomp (section 117): nothing is known of where it was */
         d->v[i].mx = d->v[i].my = d->v[i].mw = 0;
@@ -3789,6 +3824,8 @@ static inline u32 gpu_rgba(float r, float g, float b, float a)
 
 static float *gpu_mv;                   /* recomp (section 117): where each of gpu_v's vertices was (view.h) */
 static u32 gpu_mv_cap;
+static signed char *gpu_face;            /* recomp (section 144): each of gpu_v's triangles' (view.h) */
+static u32 gpu_face_cap;
 
 static void gpu_tri(const scene *sc, const dtri *d, u32 list, float *zmax, u32 solid)
 {
@@ -3811,8 +3848,11 @@ static void gpu_tri(const scene *sc, const dtri *d, u32 list, float *zmax, u32 s
         gpu_d[gpu_d_n++] = k;
     }
     GROW(gpu_v, gpu_v_cap, gpu_v_n + 3);
-    if (mo_live)
+    if (mo_live) {
         GROW(gpu_mv, gpu_mv_cap, (gpu_v_n + 3) * 3);
+        GROW(gpu_face, gpu_face_cap, gpu_v_n / 3 + 1);
+        gpu_face[gpu_v_n / 3] = (signed char)d->face;
+    }
     for (int i = 0; i < 3; i++) {
         const rv *p = &d->v[i];
         if (mo_live) {
@@ -4000,6 +4040,7 @@ static void motion_begin(scene *sc)
         }
     }
     mo_live = 1;
+    tw_live = __atomic_load_n(&tw_on, __ATOMIC_RELAXED);
 }
 
 /* after it was handed over: this scene is the frame before from now on */
@@ -4007,6 +4048,7 @@ static void motion_end(const scene *sc)
 {
     u32 n = sc->jobs_n;
     mo_live = 0;
+    tw_live = 0;
     GROW(mo_hist, mo_hist_cap, n + 1);
     memset(mo_head, 0, sizeof mo_head);
     mo_bytes_n = 0;
@@ -4373,6 +4415,8 @@ static void gpu_export(scene *sc)
     if (mo_live) {                      /* recomp (section 117) */
         f.mv = gpu_mv;
         f.nmv = gpu_v_n;
+        f.face = tw_live ? gpu_face : NULL;     /* section 144 */
+        f.nface = tw_live ? gpu_v_n / 3 : 0;
         f.mv_from = mo_from;
         f.mv_jobs = sc->jobs_n;
         f.mv_found = mo_found;
