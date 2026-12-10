@@ -212,6 +212,23 @@ def isa_check(path):
                      "Build the release's launcher with tools/build_launcher_linux.sh" % (path, line.strip()))
 
 
+def stale_check(path):
+    """The Linux launcher is built apart from the CMake folders (tools/build_launcher_linux.sh), so nothing
+    rebuilds it here. One older than a source it is made from is refused: the Linux packages of 0.5.37 to
+    0.5.41 carried the launcher built for 0.5.36."""
+    built = os.path.getmtime(path)
+    newer = []
+    for d in ("launcher", "ui", "host"):
+        top = os.path.join(ROOT, "runtime", d)
+        for name in sorted(os.listdir(top)):
+            if name.endswith((".c", ".h")) and os.path.getmtime(os.path.join(top, name)) > built:
+                newer.append("runtime/%s/%s" % (d, name))
+    if newer:
+        sys.exit("%s is older than %d of its sources (%s%s).\n"
+                 "Build the release's launcher again with tools/build_launcher_linux.sh"
+                 % (path, len(newer), ", ".join(newer[:4]), ", ..." if len(newer) > 4 else ""))
+
+
 def main():
     a = sys.argv[1:]
     version = None
@@ -256,6 +273,7 @@ def main():
         f.write("\n")
     if kind == "linux":
         isa_check(launcher)
+        stale_check(launcher)
     shutil.copy2(launcher, os.path.join(out, os.path.basename(launcher)))
     if kind == "linux" and sdl_dir:
         # SDL3 for the release (docs/design.md section 124): its library beside the launcher, its headers
