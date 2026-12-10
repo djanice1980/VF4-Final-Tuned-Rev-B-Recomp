@@ -728,7 +728,9 @@ Japanese; USA, Export, Korea and Australia skip the warning and show win
 streaks in English, and USA adds a rating screen to the attract loop.
 Shun Di reddens as he drinks in every region (after 0.5.41; the game does
 it in Japan only). The game's text is the same in every region, and it is
-Japanese: Language (after 0.5.41) puts this project's English in place of
+Japanese: Language (after 0.5.41) puts this project's English (after
+0.5.42 with the wording of Sega's English release of VF4 Evolution where
+that game has the same line) in place of
 the card and network messages, the quest goals and the challenge mode's
 goals, and leaves the rest as the game has it (pictures of text, titles).
 It is off in a two-PC game. Operator

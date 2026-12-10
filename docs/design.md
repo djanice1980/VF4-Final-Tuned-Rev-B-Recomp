@@ -13706,3 +13706,88 @@ on screen (line width, the value tags in place). The quit prompt. The
 fixed card lines on screen. Back to Japanese in a run. Windows.
 
 **Left.** The pictures of text, the title names, the wide digits.
+
+## 143. English texts moved; Sega's wording (2026-12-10)
+
+**Why.** Sega released VF4 and VF4 Evolution in English, and Evolution
+has many of the same goals. The project's English should use the words
+Sega chose ("striking attack", "opponent", "evade attack", "midair
+combo", "Ring Out"), and whole lines where Evolution has the line.
+Sega's lines are much longer than the Japanese ones, and sections 141
+and 142 wrote each English text over its Japanese string, so a line had
+to fit that string's room: 39 bytes for a 67-character line.
+
+**Where the wording comes from.** The player's own disc image of
+Evolution (USA) was read. Its text is in `FTX_US/*.FTS` inside
+`VF4FILES.CVM`, in full-width characters. `LC_MISSION` has the quest
+goals as the same name + number + suffix pieces Final Tuned joins;
+`LIBVA_GAME` has the quest orders, which cover about half of the
+challenge goals. The repository rule against game data has one
+exception for this, decided 2026-12-09: Sega's English phrases from
+the earlier English releases may stand word for word in the English
+texts. Nothing else of those discs is used, and none of Final Tuned's
+Japanese text is in the repository. The goals only Final Tuned has
+(half gravity, moves that can be canceled, the stance combos) and the
+card and network messages are the project's own, in the same words.
+
+**Two kinds of string.** The translator makes an address the code
+loads from its literal pool a constant of the generated C, so a string
+the code reaches that way cannot go anywhere else: 18 rows stay in
+place as before (`E_ROW`). The other 213 strings are reached only
+through pointer words in the game's data: `mission_table`, the
+challenge tables `msn_texts_a` and `msn_texts_b` with their condition
+and special lists, and the card messages' line lists. Those are moved.
+
+**Moved.** The stretches of the image the 213 strings fill (six,
+6,256 bytes) are room laid out anew: `gen_en.py` places each English
+text anywhere in it, longest first, and a text that ends another one
+shares its bytes. `hle_locale_frame` checks every stretch (CRC-32 of
+the game's bytes) and every pointer word (the game's value), all or
+none; then it keeps the stretches, clears them, writes the texts
+(`E_TEXT`) and sets the 317 words (`E_WORD`). The way back writes the
+words and the stretches' bytes back.
+
+**More room.** Sega's lines need more than 6,256 bytes. The read-only
+data ends at 0x0C2429C8 (the C library's digit strings) and `.data`
+starts at 0x0C243000, on a 4 KiB boundary; the 1,584 zero bytes from
+0x0C2429D0 are the linker's padding. The generator checks that they
+are zero and that no word of the image points into them, and uses
+them as a seventh stretch. It is in main RAM like the rest, so a
+saved state and the rollback hash need nothing new.
+
+**A text per word.** A pointer word can have a text of its own
+(`@WORD|text` in the spec), whatever string it shares in the game.
+That ends the stiff lines of section 142: five quests share the suffix
+at 0x217F2C and now read "Land 8 striking attacks", "Throw your
+opponent 4 times", "Perform 2 midair combos"; the quests whose name
+is the game's empty string get a name ("Jump in the air "); the seven
+tails are lines of their own ("Defeat your opponent!" is no longer
+the tail of "Defeat the strong opponent!").
+
+**Limits found on screen.**
+
+- A quest goal is one line of 8 pixels a byte centered on x = 144
+  (player 1), so 36 bytes reach the screen's left edge, the counter
+  the game adds ("     /16") included. Eleven of Sega's quest lines
+  are longer ("Don't let your opponent evade an attack 3 times") and
+  are cut down with the same words ("Don't get evaded 3 times"). The
+  generator joins all 30 as the game does and refuses a longer one.
+- A challenge goal is drawn in a box across the screen: 70 characters
+  fit on a line, and `<BR>` gives a second line on the route map. In
+  the fight panel a second line runs under the card icons, so the
+  five two-line goals have a one-line text for `msn_texts_a`.
+
+**Checked** (Linux, headless, `--english`). 18 of 18 rows in place,
+317 of 317 pointers, 26 words in the notes. On screen: 90 challenge
+texts on the route map, the 16 longest in the fight panel, and the 30
+quest goals (the table's word or the quest number poked from the
+controller script). `language own` and `language english` in one run
+(a new controller command): the read-only data and the tables are the
+image's bytes again, then the English again. The Windows build
+compiles.
+
+**Not checked.** A quest in a real quest match (the lines were shown
+by poking the quest number in a challenge fight). The goals with
+their own values in place: route 1-1 has none, so `<para>` showed 0
+and the stance tags "(null)". The card messages on screen, which are
+the texts of section 141 unchanged. Windows itself.

@@ -8,10 +8,18 @@
  *   hook at obj_set_materials_tint, the first routine it calls after the question, writes it back.
  *
  * - English text (the host's Language setting; off, nothing is done). The game's messages are Japanese
- *   strings in its image, drawn with a font that has Latin letters too. english_texts.h lists strings by
- *   their place in the image with the English to put there; a string is replaced only when its bytes are
- *   the ones the English was written for (length and CRC-32), and the English is never longer than the room
- *   the string has. The English is the project's own writing; nothing of the game's text is here.
+ *   strings in its image, drawn with a font that has Latin letters too. english_texts.h has the English in
+ *   two kinds (docs/design.md sections 141 to 143):
+ *     in place: a string the game's code reaches by its address (a constant of the translated code). The
+ *       English is written over it and is never longer than the room the string has.
+ *     moved: a string the game reaches only through pointer words of its data (tables). The stretches of
+ *       the image such strings fill, and the linker's padding at the end of the read-only data, are room
+ *       laid out anew: the English goes anywhere in it, whatever its length, and each pointer word is set
+ *       to its text. Two words that share one of the game's strings can so have texts of their own.
+ *   Nothing is changed unless the image's bytes are the ones the English was written for (length and
+ *   CRC-32 of a string or a stretch, the value of a word). The English is the project's own translation,
+ *   with the wording of Sega's English release of VF4 Evolution where that game has the same line; nothing
+ *   of the game's Japanese text is here.
  *
  * The routines and words are the game's, by the names the decompilation gives them.
  */
@@ -51,10 +59,44 @@ static void hook_materials_tint(sh4 *c, routine *r)
 
 /* ---- English ---- */
 
+/* english_texts.h is read four times, once per kind of line */
+#define E_RUN(at, len, crc)
+#define E_TEXT(at, text)
+#define E_WORD(word, was, text)
+#define E_ROW(at, len, crc, text) { at, len, crc, text },
 static const struct { u32 at; u32 len; u32 crc; const char *text; } english[] = {
 #include "english_texts.h"
 };
+#undef E_ROW
+#define E_ROW(at, len, crc, text)
 #define ENGLISH_N (int)(sizeof english / sizeof english[0])
+
+/* the moved strings: the stretches of the image that are their room, the English laid out in them, and the
+ * pointer words (the offset a word holds in the game's image, and the text it gets) */
+#undef E_RUN
+#define E_RUN(at, len, crc) { at, len, crc },
+static const struct { u32 at; u32 len; u32 crc; } runs[] = {
+#include "english_texts.h"
+};
+#undef E_RUN
+#define E_RUN(at, len, crc)
+#define RUNS_N (int)(sizeof runs / sizeof runs[0])
+#undef E_TEXT
+#define E_TEXT(at, text) { at, text },
+static const struct { u32 at; const char *text; } moved_texts[] = {
+#include "english_texts.h"
+};
+#undef E_TEXT
+#define E_TEXT(at, text)
+#define MOVED_TEXTS_N (int)(sizeof moved_texts / sizeof moved_texts[0])
+#undef E_WORD
+#define E_WORD(word, was, text) { word, was, text },
+static const struct { u32 word; u32 was; u32 text; } moved_words[] = {
+#include "english_texts.h"
+};
+#undef E_WORD
+#define MOVED_WORDS_N (int)(sizeof moved_words / sizeof moved_words[0])
+#define RUNS_ROOM 8192u         /* the stretches' bytes together, at most (checked before anything is moved) */
 
 /* Words in round brackets inside the command notes (a stance, "rising", ...): the notes are the game's
  * command lists with such a word here and there, so the word alone is replaced where it stands, found by the
@@ -74,6 +116,8 @@ static u8 own[ENGLISH_N][ENGLISH_ROOM];
 static u8 replaced[ENGLISH_N];
 static u8 notes_own[NOTES_END - NOTES_AT];
 static int notes_kept;
+static u8 runs_own[RUNS_ROOM];  /* the stretches' own bytes, one after the other */
+static int moved_on;            /* the strings are moved: the stretches hold the English, the words point there */
 /* The game uses the tail of some notes as a string of its own (its pointers into the middle of a string):
  * tails[] has a 1 at each such place, found by reading every word of the image once. */
 #define IMAGE_WORDS_END 0x0c2c0000u
@@ -110,6 +154,52 @@ static u32 row_span(int i)
 {
     u32 n = (u32)strlen(english[i].text);
     return (n > english[i].len ? n : english[i].len) + 1;
+}
+
+/* The moved strings, all or none: every stretch must hold the game's bytes and every word the game's value.
+ * Then the stretches are kept and cleared, the English is written and the words are set. Returns the words
+ * set (0: the image is another one, nothing was changed). */
+static int moved_apply(void)
+{
+    u32 room = 0;
+    for (int i = 0; i < RUNS_N; i++) {
+        room += runs[i].len;
+        if (room > RUNS_ROOM || crc_of(IMAGE_BASE + runs[i].at, runs[i].len) != runs[i].crc)
+            return 0;
+    }
+    for (int i = 0; i < MOVED_WORDS_N; i++)
+        if (g_r32(IMAGE_BASE + moved_words[i].word) != IMAGE_BASE + moved_words[i].was ||
+            moved_words[i].text >= (u32)MOVED_TEXTS_N)
+            return 0;
+    u32 k = 0;
+    for (int i = 0; i < RUNS_N; i++)
+        for (u32 b = 0; b < runs[i].len; b++) {
+            runs_own[k++] = (u8)g_r8(IMAGE_BASE + runs[i].at + b);
+            g_w8(IMAGE_BASE + runs[i].at + b, 0);
+        }
+    for (int i = 0; i < MOVED_TEXTS_N; i++) {
+        u32 a = IMAGE_BASE + moved_texts[i].at;
+        for (const char *t = moved_texts[i].text; *t; t++)
+            g_w8(a++, (u8)*t);
+    }
+    for (int i = 0; i < MOVED_WORDS_N; i++)
+        g_w32(IMAGE_BASE + moved_words[i].word, IMAGE_BASE + moved_texts[moved_words[i].text].at);
+    moved_on = 1;
+    return MOVED_WORDS_N;
+}
+
+/* the way back: the words first, then the stretches' own bytes */
+static void moved_undo(void)
+{
+    if (!moved_on)
+        return;
+    for (int i = 0; i < MOVED_WORDS_N; i++)
+        g_w32(IMAGE_BASE + moved_words[i].word, IMAGE_BASE + moved_words[i].was);
+    u32 k = 0;
+    for (int i = 0; i < RUNS_N; i++)
+        for (u32 b = 0; b < runs[i].len; b++)
+            g_w8(IMAGE_BASE + runs[i].at + b, runs_own[k++]);
+    moved_on = 0;
 }
 
 /* One note: each "(word)" whose word has a byte above 0x7F and is in the table gets its English; the rest
@@ -192,7 +282,9 @@ void hle_locale_frame(void)
             for (u32 k = 0; k < NOTES_END - NOTES_AT; k++)
                 g_w8(IMAGE_BASE + NOTES_AT + k, notes_own[k]);
         notes_kept = 0;
-        fprintf(stderr, "locale: %d texts back as the game has them\n", done);
+        int back = moved_on ? MOVED_WORDS_N : 0;
+        moved_undo();
+        fprintf(stderr, "locale: %d texts and %d moved ones back as the game has them\n", done, back);
         return;
     }
     /* first every row is checked against the game's own string, whole (its length, its end and its bytes),
@@ -233,7 +325,9 @@ void hle_locale_frame(void)
         words += note_words(a, e);
         a = e;
     }
-    fprintf(stderr, "locale: %d of %d texts in English, %d words in the command notes\n", done, ENGLISH_N, words);
+    int moved = moved_apply();
+    fprintf(stderr, "locale: %d of %d texts in English in place, %d of %d pointers to moved ones, "
+            "%d words in the command notes\n", done, ENGLISH_N, moved, MOVED_WORDS_N, words);
     if (!done)
         __atomic_store_n(&language, 0, __ATOMIC_RELAXED);      /* another image: not asked again */
 }
@@ -243,6 +337,7 @@ void hle_locale_install(sh4 *c)
     (void)c;
     memset(replaced, 0, sizeof replaced);
     notes_kept = 0;
+    moved_on = 0;
     shun_kept = -1;
     if (disp_program != PROGRAM_MAIN)
         return;

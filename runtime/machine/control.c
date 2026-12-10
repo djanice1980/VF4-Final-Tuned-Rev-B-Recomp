@@ -101,6 +101,7 @@ static const char *const help_text =
     "            [frame length|chunked|close] [fail drop|hang|reset|garbage|cut] [delay MS] [piece N] [body TEXT]\n"
     "            KEY: poweron score power_on start end message select; net reply KEY default\n"
     "  net clock +SECONDS | net keepalive MS | net load FILE | net status   (README.md has the rest)\n"
+    "  language english|own       recomp: the texts in English or as the game has them (a run with --english)\n"
     "  echo TEXT\n"
     "  quit\n";
 
@@ -945,6 +946,10 @@ static int execute(sh4 *c, char *line)
         char msg[400];
         if (hw_net_command(c, tok + 1, n - 1, msg, sizeof msg))  /* the network board (hw_dimm_net.c, net_server.c) */
             err(msg, NULL);
+        return 0;
+    }
+    if (!strcmp(cmd, "language") && n >= 2) {          /* recomp: hle_locale.c; done at the next vertical blank */
+        hle_locale_language(!strcmp(tok[1], "english"));
         return 0;
     }
     if (!strcmp(cmd, "echo")) {
