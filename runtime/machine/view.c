@@ -336,7 +336,18 @@ typedef struct sjob {
 /* modifier volumes: triangles on the screen, and which of them make a volume */
 typedef struct vtri {
     float x[3], y[3], z[3];
+    /* recomp (section 151): the model's strip it came of (1 + which vrec; 0: none, it came to the chips
+     * transformed), the three vertices of that strip its triangle had, and each corner as weights of
+     * those three (a corner the near plane or the guard band made lies between them) */
+    u32 rec, vi[3];
+    float bw[3][3];
 } vtri;
+/* recomp (section 151): a model's strip sent as a volume of the opaque list: its vertices' places as
+ * the game sent them (pos: where in the scene's vpos, count of them), its matrix and projection */
+typedef struct vrec {
+    u32 pos, count;
+    float m[16], near_z;
+} vrec;
 typedef struct vol {
     u32 first, n;
     int kind;                           /* 1: inside it is shadow; 2: inside it is not */
@@ -408,7 +419,11 @@ typedef struct scene {
     u32 vt_n[2], vt_cap[2];
     vol *vols[2];
     u32 vols_n[2], vols_cap[2];
-    u32 *order;                         /* the translucent triangles from the back */
+    vrec *vr;                           /* recomp (section 151) */
+    u32 vr_n, vr_cap;
+    float *vpos;
+    u32 vpos_n, vpos_cap;
+    u32 *order;                        /* the translucent triangles from the back */
     u32 order_n, order_cap;
     u64 *sortv;                         /* recomp: order_sort's keys and numbers, twice */
     u32 sortv_cap;
@@ -2196,7 +2211,7 @@ static void emit(const rv *a, const rv *b, const rv *c, const rstate *st)
 }
 
 /* a triangle of a modifier volume, on the screen */
-static void vol_tri(int which, const float *x, const float *y, const float *z)
+static void vol_tri(int which, const float *x, const float *y, const float *z, u32 rec, const u32 *vi, const float *bw)
 {
     scene *sc = cur;
     for (int i = 0; i < 3; i++)
@@ -2207,6 +2222,11 @@ static void vol_tri(int which, const float *x, const float *y, const float *z)
     memcpy(t->x, x, sizeof t->x);
     memcpy(t->y, y, sizeof t->y);
     memcpy(t->z, z, sizeof t->z);
+    t->rec = rec;                       /* recomp (section 151) */
+    if (rec) {
+        memcpy(t->vi, vi, sizeof t->vi);
+        memcpy(t->bw, bw, sizeof t->bw);
+    }
 }
 
 /* the triangle that closes a volume has come: what was collected since the last one is a volume */
@@ -2238,42 +2258,57 @@ static void vol_close(int which, int kind)
 }
 
 /* a volume's triangle in view space: cut at the near plane, projected */
-static void vol_tri_view(int which, const float (*p)[3])
+static void vol_tri_view(int which, const float (*p)[3], u32 rec, const u32 *vi)
 {
     const xform *xf = &es.xf;
     float nz = xf->near_z > 0 ? xf->near_z : 0.05f;
-    float cl[4][3];
+    /* recomp (section 151): after a corner's place, its weights of the triangle's three vertices; they
+     * go through the two cuts as the place does */
+    float cl[4][6];
     int n = 0;
     for (int i = 0; i < 3; i++) {
-        const float *a = p[i], *b = p[(i + 1) % 3];
+        int k = (i + 1) % 3;
+        const float *a = p[i], *b = p[k];
         int ain = a[2] >= nz, bin = b[2] >= nz;
-        if (ain)
-            memcpy(cl[n++], a, sizeof cl[0]);
+        if (ain) {
+            memcpy(cl[n], a, 3 * sizeof(float));
+            cl[n][3] = cl[n][4] = cl[n][5] = 0;
+            cl[n++][3 + i] = 1.0f;
+        }
         if (ain != bin) {
             float t = (nz - a[2]) / (b[2] - a[2]);
             cl[n][0] = a[0] + (b[0] - a[0]) * t;
             cl[n][1] = a[1] + (b[1] - a[1]) * t;
-            cl[n++][2] = nz;
+            cl[n][2] = nz;
+            cl[n][3] = cl[n][4] = cl[n][5] = 0;
+            cl[n][3 + i] = 1.0f - t;
+            cl[n++][3 + k] = t;
         }
     }
-    float x[8], y[8], z[8];
+    float x[8], y[8], z[8], w[8][3];
     for (int i = 0; i < n; i++) {
         z[i] = 1.0f / cl[i][2];
         x[i] = xf->cx + xf->sx * cl[i][0] * z[i];
         y[i] = xf->cy + xf->sy * cl[i][1] * z[i];
+        memcpy(w[i], cl[i] + 3, sizeof w[i]);
     }
     if (beyond_guard(x, y, n, 1)) {     /* recomp: the guard band (a volume's count holds on the screen) */
-        float cut[8][3];
-        n = guard_cut(xf, cl[0], n, cut[0], 3);
+        float cut[8][6];
+        n = guard_cut(xf, cl[0], n, cut[0], 6);
         for (int i = 0; i < n; i++) {
             z[i] = 1.0f / cut[i][2];
             x[i] = xf->cx + xf->sx * cut[i][0] * z[i];
             y[i] = xf->cy + xf->sy * cut[i][1] * z[i];
+            memcpy(w[i], cut[i] + 3, sizeof w[i]);
         }
     }
     for (int i = 2; i < n; i++) {
         float tx[3] = { x[0], x[i - 1], x[i] }, ty[3] = { y[0], y[i - 1], y[i] }, tz[3] = { z[0], z[i - 1], z[i] };
-        vol_tri(which, tx, ty, tz);
+        float tw[3][3];
+        memcpy(tw[0], w[0], sizeof tw[0]);
+        memcpy(tw[1], w[i - 1], sizeof tw[0]);
+        memcpy(tw[2], w[i], sizeof tw[0]);
+        vol_tri(which, tx, ty, tz, rec, vi, tw[0]);
     }
 }
 
@@ -2299,7 +2334,25 @@ static u32 model_strip(u32 addr, u32 end)
         int which = es.list == 3, kind = (h[1] ^ es.link_or1) >> 29 & 3;
         const float *m = es.xf.m;
         float first[3] = { 0, 0, 0 }, before[3] = { 0, 0, 0 }, prev[3] = { 0, 0, 0 };
+        u32 first_i = 0, before_i = 0, prev_i = 0, rec = 0;
         int have = 0;
+        if (!which) {                   /* recomp (section 151): kept for where its corners were a frame ago */
+            GROW(sc->vr, sc->vr_cap, sc->vr_n + 1);
+            GROW(sc->vpos, sc->vpos_cap, sc->vpos_n + count * 3);
+            vrec *r = &sc->vr[sc->vr_n++];
+            r->pos = sc->vpos_n;
+            r->count = count;
+            memcpy(r->m, m, 12 * sizeof(float));
+            r->m[12] = es.xf.sx;
+            r->m[13] = es.xf.cx;
+            r->m[14] = es.xf.sy;
+            r->m[15] = es.xf.cy;
+            r->near_z = es.xf.near_z > 0 ? es.xf.near_z : 0.05f;
+            for (u32 i = 0; i < count; i++)
+                memcpy(sc->vpos + sc->vpos_n + i * 3, p + (size_t)i * (size_t)size + 4, 3 * sizeof(float));
+            sc->vpos_n += count * 3;
+            rec = sc->vr_n;
+        }
         for (u32 i = 0; i < count; i++, p += size) {
             u32 ctl = *(const u32 *)p;
             const float *f = (const float *)(p + 4);
@@ -2309,22 +2362,30 @@ static u32 model_strip(u32 addr, u32 end)
             if (have == 0) {
                 memcpy(first, v, sizeof v);
                 memcpy(prev, v, sizeof v);
+                first_i = prev_i = i;
                 have = 1;
             } else if (have == 1) {
                 memcpy(before, prev, sizeof v);
                 memcpy(prev, v, sizeof v);
+                before_i = prev_i;
+                prev_i = i;
                 have = 2;
             } else {
                 float t[3][3];
+                u32 ti[3] = { code == 2 ? first_i : before_i, prev_i, i };
                 memcpy(t[0], code == 2 ? first : before, sizeof v);
                 memcpy(t[1], prev, sizeof v);
                 memcpy(t[2], v, sizeof v);
                 if (code)
-                    vol_tri_view(which, (const float (*)[3])t);
-                if (code == 3)
+                    vol_tri_view(which, (const float (*)[3])t, rec, ti);
+                if (code == 3) {
                     memcpy(first, before, sizeof v);
+                    first_i = before_i;
+                }
                 memcpy(before, prev, sizeof v);
                 memcpy(prev, v, sizeof v);
+                before_i = prev_i;
+                prev_i = i;
             }
             if (ctl >> 31)
                 have = 0;
@@ -2537,7 +2598,7 @@ static void chip_vertex(const u32 *w)
         int which = es.list == 3, kind = es.st.isp >> 29 & 3;
         float x[3] = { f32(w[1]), f32(w[4]), f32(w[7]) }, y[3] = { f32(w[2]), f32(w[5]), f32(w[8]) };
         float z[3] = { f32(w[3]), f32(w[6]), f32(w[9]) };
-        vol_tri(which, x, y, z);
+        vol_tri(which, x, y, z, 0, NULL, NULL);
         if (kind == 1 || kind == 2)
             vol_close(which, kind);
         return;
@@ -3313,6 +3374,7 @@ static scene *scene_open(u32 key)
         s->tris_n[k] = s->runs_n[k] = 0, s->run_open[k] = 0;
     s->st_n = s->xf_n = s->ls_n = s->jobs_n = s->vcopy_n = s->order_n = 0;
     s->vt_n[0] = s->vt_n[1] = s->vols_n[0] = s->vols_n[1] = 0;
+    s->vr_n = s->vpos_n = 0;
     s->edge_n = 0;
     s->used = 1;
     s->key = key;
@@ -3811,6 +3873,9 @@ static void gpu_target_use(rstate *st, int self)
 
 static view_gpu_vertex *gpu_v;
 static u32 gpu_v_n, gpu_v_cap;
+/* recomp (section 151): flat_motion's: each 2D triangle's first vertex in gpu_v, then its five words */
+static u32 *g2;
+static u32 g2_n, g2_cap;
 static view_gpu_state *gpu_st;
 static u32 gpu_st_cap;
 static view_gpu_draw *gpu_d;
@@ -3917,6 +3982,15 @@ static void gpu_tri(const scene *sc, const dtri *d, u32 list, float *zmax, u32 s
         gpu_d[gpu_d_n++] = k;
     }
     GROW(gpu_v, gpu_v_cap, gpu_v_n + 3);
+    if (tw_live && !d->mdl) {           /* recomp (section 151): flat_motion's */
+        GROW(g2, g2_cap, g2_n + 6);
+        g2[g2_n++] = gpu_v_n;
+        g2[g2_n++] = st->pcw;
+        g2[g2_n++] = st->isp;
+        g2[g2_n++] = st->tsp;
+        g2[g2_n++] = st->tcw;
+        g2[g2_n++] = list;
+    }
     if (mo_live) {
         GROW(gpu_mv, gpu_mv_cap, (gpu_v_n + 3) * 3);
         GROW(gpu_face, gpu_face_cap, gpu_v_n / 3 + 1);
@@ -4203,6 +4277,307 @@ static void motion_end(const scene *sc)
     mo_hist_have = 1;
 }
 
+/* recomp (docs/design.md section 151): the shadows between two frames. The opaque list's volumes are
+ * models' strips as the scene's are, so a volume's strip is looked up in the frame before as motion_begin
+ * looks a scene's strip up (its vertices' fingerprint, or the nearest one with as many vertices), and
+ * each corner's place then is worked out with that frame's matrix: vtri says which three vertices of the
+ * strip the corner lies between and how. */
+typedef struct hvol {
+    u64 name;
+    u32 pos, count;
+    u8 taken;
+    float m[16], at[3];
+} hvol;
+static hvol *vh;
+static u32 vh_n, vh_cap, vh_frame;
+static int vh_have;
+static float *vh_pos;
+static u32 vh_pos_cap;
+static float *gpu_vmv;
+static u32 gpu_vmv_cap, gpu_vol_found;
+
+static void vol_motion(const scene *sc)
+{
+    static u64 *name;
+    static float *at;
+    static const float **use_m, **use_p;
+    static u32 name_cap, at_cap, m_cap, p_cap;
+    u32 n = sc->vr_n;
+    GROW(name, name_cap, n + 1);
+    GROW(at, at_cap, 3 * (n + 1));
+    GROW(use_m, m_cap, n + 1);
+    GROW(use_p, p_cap, n + 1);
+    int have = vh_have && machine_frame - vh_frame <= 8u;
+    for (u32 i = 0; i < vh_n; i++)
+        vh[i].taken = 0;
+    for (u32 i = 0; i < n; i++) {
+        const vrec *r = &sc->vr[i];
+        const float *f = sc->vpos + r->pos, *m = r->m;
+        name[i] = rt_name((const u8 *)f, r->count * 3 * (u32)sizeof(float), 0);
+        float *a = at + 3 * (size_t)i;
+        a[0] = a[1] = a[2] = 0;
+        if (r->count) {
+            a[0] = f[0] * m[0] + f[1] * m[3] + f[2] * m[6] + m[9];
+            a[1] = f[0] * m[1] + f[1] * m[4] + f[2] * m[7] + m[10];
+            a[2] = f[0] * m[2] + f[1] * m[5] + f[2] * m[8] + m[11];
+        }
+        hvol *same = NULL, *other = NULL;
+        float ds = 0, dn = 0;
+        for (u32 h = 0; have && h < vh_n; h++) {
+            hvol *c = &vh[h];
+            if (c->count != r->count)
+                continue;
+            float dx = c->at[0] - a[0], dy = c->at[1] - a[1], dz = c->at[2] - a[2], d = dx * dx + dy * dy + dz * dz;
+            if (c->name == name[i]) {
+                if (!same || d < ds) {
+                    same = c;
+                    ds = d;
+                }
+            } else if (!c->taken && (!other || d < dn)) {
+                other = c;
+                dn = d;
+            }
+        }
+        if (same && other && dn * 16.0f < ds)   /* (as motion_begin) */
+            same = NULL;
+        use_m[i] = use_p[i] = NULL;
+        if (same) {
+            use_m[i] = same->m;
+            use_p[i] = f;
+        } else if (other) {
+            other->taken = 1;
+            use_m[i] = other->m;
+            use_p[i] = vh_pos + other->pos;
+        }
+    }
+    /* the corners, in gpu_vol's own order */
+    GROW(gpu_vmv, gpu_vmv_cap, gpu_vol_n + 9);
+    gpu_vol_found = 0;
+    u32 o = 0;
+    for (u32 k = 0; k < sc->vols_n[0]; k++) {
+        const vol *v = &sc->vols[0][k];
+        const vtri *t = sc->vt[0] + v->first;
+        float *q0 = gpu_vmv + o;
+        int ok = v->n > 0;
+        float lx = 1e9f, ly = 1e9f, hx = -1e9f, hy = -1e9f;
+        for (u32 i = 0; ok && i < v->n; i++) {
+            if (!t[i].rec || !use_m[t[i].rec - 1]) {
+                ok = 0;
+                break;
+            }
+            const vrec *r = &sc->vr[t[i].rec - 1];
+            const float *pm = use_m[t[i].rec - 1], *pp = use_p[t[i].rec - 1];
+            for (int c = 0; c < 3; c++) {
+                float g[3] = { 0, 0, 0 };
+                for (int j = 0; j < 3; j++) {
+                    const float *s = pp + (size_t)t[i].vi[j] * 3;
+                    float w = t[i].bw[c][j];
+                    g[0] += s[0] * w;
+                    g[1] += s[1] * w;
+                    g[2] += s[2] * w;
+                }
+                float PX = g[0] * pm[0] + g[1] * pm[3] + g[2] * pm[6] + pm[9];
+                float PY = g[0] * pm[1] + g[1] * pm[4] + g[2] * pm[7] + pm[10];
+                float PZ = g[0] * pm[2] + g[1] * pm[5] + g[2] * pm[8] + pm[11];
+                float *q = q0 + (i * 3 + (u32)c) * 3;
+                q[0] = pm[13] * PZ + pm[12] * PX + (float)draw_ox * PZ;
+                q[1] = pm[15] * PZ + pm[14] * PY;
+                q[2] = PZ;
+                float x = PZ > 0 ? q[0] / PZ : 0, y = PZ > 0 ? q[1] / PZ : 0;
+                if (!(PZ >= r->near_z * 0.999f && x > -GUARD_FAR && x < GUARD_FAR && y > -GUARD_FAR && y < GUARD_FAR)) {
+                    ok = 0;
+                    break;
+                }
+                if (x < lx) lx = x;
+                if (x > hx) hx = x;
+                if (y < ly) ly = y;
+                if (y > hy) hy = y;
+            }
+        }
+        if (ok) {
+            view_gpu_volume *g = &gpu_vols[k];
+            lx = floorf(lx < -30000.0f ? -30000.0f : lx);
+            ly = floorf(ly < -30000.0f ? -30000.0f : ly);
+            hx = ceilf(hx > 30000.0f ? 30000.0f : hx);
+            hy = ceilf(hy > 30000.0f ? 30000.0f : hy);
+            if (lx < g->x0) g->x0 = lx;
+            if (ly < g->y0) g->y0 = ly;
+            if (hx > g->x1) g->x1 = hx;
+            if (hy > g->y1) g->y1 = hy;
+            gpu_vol_found++;
+        } else {
+            for (u32 i = 0; i < v->n * 3; i++) {
+                const float *p = gpu_vol + o + i * 3;
+                float w = p[2] > 1e-30f ? 1.0f / p[2] : 1.0f;
+                q0[i * 3] = p[0] * w;
+                q0[i * 3 + 1] = p[1] * w;
+                q0[i * 3 + 2] = w;
+            }
+        }
+        o += v->n * 9;
+    }
+    /* this scene is the frame before from now on */
+    GROW(vh, vh_cap, n + 1);
+    GROW(vh_pos, vh_pos_cap, sc->vpos_n + 1);
+    memcpy(vh_pos, sc->vpos, (size_t)sc->vpos_n * sizeof(float));
+    for (u32 i = 0; i < n; i++) {
+        vh[i].name = name[i];
+        vh[i].pos = sc->vr[i].pos;
+        vh[i].count = sc->vr[i].count;
+        vh[i].taken = 0;
+        memcpy(vh[i].m, sc->vr[i].m, sizeof vh[i].m);
+        memcpy(vh[i].at, at + 3 * (size_t)i, sizeof vh[i].at);
+    }
+    vh_n = n;
+    vh_frame = machine_frame;
+    vh_have = 1;
+}
+
+/* recomp (docs/design.md section 151): the 2D layer between two frames. A triangle sent to the chips
+ * already transformed has no name, so it is found in the frame before by what it is drawn with: the
+ * same four words of the chip, the same list, and
+ *  1. the same texture coordinates: the nearest such triangle that no other took, each corner within
+ *     FLAT_FAR pixels of where it is now (one that stood where it stands, with its colors, first; then
+ *     one with its colors before one without);
+ *  2. or the same place and texture coordinates that all moved alike, by FLAT_SCROLL texels at most
+ *     (a pattern that scrolls across a polygon that stands still).
+ * A triangle not found is drawn where it is, as before. */
+#define FLAT_FAR 32.0f
+#define FLAT_SCROLL 4.0f
+#define FLAT_BUCKETS 2048u
+typedef struct hflat {
+    view_gpu_flat t;
+    u32 w[5], k1, k2, n1, n2;
+    u8 taken;
+} hflat;
+static hflat *fh, *fcur;
+static u32 fh_n, fh_cap, fcur_cap, fh_frame, fh_h1[FLAT_BUCKETS], fh_h2[FLAT_BUCKETS];
+static int fh_have;
+static view_gpu_flat *gpu_flat;
+static u32 gpu_flat_n, gpu_flat_cap, gpu_flat_found;
+
+static int flat_differs(const view_gpu_flat *a, const view_gpu_flat *b)
+{
+    return memcmp(a->x, b->x, sizeof a->x + sizeof a->y + sizeof a->z + sizeof a->u + sizeof a->v) != 0 ||
+           memcmp(a->col, b->col, sizeof a->col + sizeof a->ofs) != 0;
+}
+
+static void flat_take(hflat *c, const hflat *now, u32 at)
+{
+    c->taken = 1;
+    gpu_flat_found++;
+    if (!flat_differs(&c->t, &now->t))
+        return;
+    GROW(gpu_flat, gpu_flat_cap, gpu_flat_n + 1);
+    gpu_flat[gpu_flat_n] = c->t;
+    gpu_flat[gpu_flat_n++].at = at;
+}
+
+static void flat_motion(void)
+{
+    u32 n = g2_n / 6;
+    GROW(fcur, fcur_cap, n + 1);
+    int have = fh_have && machine_frame - fh_frame <= 8u;
+    gpu_flat_n = gpu_flat_found = 0;
+    for (u32 i = 0; i < fh_n; i++)
+        fh[i].taken = 0;
+    for (u32 i = 0; i < n; i++) {
+        hflat *c = &fcur[i];
+        const view_gpu_vertex *v = gpu_v + g2[i * 6];
+        memset(c, 0, sizeof *c);
+        for (int k = 0; k < 3; k++) {
+            /* (-0 and 0 are one place) */
+            c->t.x[k] = v[k].x + 0.0f;
+            c->t.y[k] = v[k].y + 0.0f;
+            c->t.z[k] = v[k].z;
+            c->t.u[k] = v[k].u + 0.0f;
+            c->t.v[k] = v[k].v + 0.0f;
+            c->t.col[k] = v[k].col;
+            c->t.ofs[k] = v[k].ofs;
+        }
+        memcpy(c->w, g2 + i * 6 + 1, sizeof c->w);
+        u64 h = rt_name((const u8 *)c->w, sizeof c->w, 0);
+        c->k1 = (u32)(h ^ rt_name((const u8 *)c->t.u, sizeof c->t.u + sizeof c->t.v, 1));
+        c->k2 = (u32)(h ^ rt_name((const u8 *)c->t.x, sizeof c->t.x + sizeof c->t.y, 2));
+    }
+    /* 1, in two turns: what stands as it stood takes its own first */
+    for (int turn = 0; have && turn < 2; turn++)
+        for (u32 i = 0; i < n; i++) {
+            hflat *c = &fcur[i], *best = NULL;
+            float bd = 0;
+            if (c->taken)
+                continue;
+            for (u32 h = fh_h1[c->k1 % FLAT_BUCKETS]; h; h = fh[h - 1].n1) {
+                hflat *p = &fh[h - 1];
+                if (p->taken || p->k1 != c->k1 || memcmp(p->w, c->w, sizeof c->w) ||
+                    memcmp(p->t.u, c->t.u, sizeof c->t.u + sizeof c->t.v))
+                    continue;
+                float d = 0;
+                int far_ = 0;
+                for (int k = 0; k < 3; k++) {
+                    float dx = p->t.x[k] - c->t.x[k], dy = p->t.y[k] - c->t.y[k];
+                    d += dx * dx + dy * dy;
+                    if (!(fabsf(dx) <= FLAT_FAR && fabsf(dy) <= FLAT_FAR))
+                        far_ = 1;
+                }
+                int tint = memcmp(p->t.col, c->t.col, sizeof c->t.col + sizeof c->t.ofs) != 0;
+                if (far_ || (turn == 0 && (d != 0 || tint)))
+                    continue;
+                if (tint)
+                    d += 1e9f;
+                if (!best || d < bd) {
+                    best = p;
+                    bd = d;
+                }
+            }
+            if (best) {
+                c->taken = 1;
+                flat_take(best, c, g2[i * 6]);
+            }
+        }
+    /* 2 */
+    for (u32 i = 0; have && i < n; i++) {
+        hflat *c = &fcur[i];
+        if (c->taken)
+            continue;
+        float us = (float)(8u << (c->w[2] >> 3 & 7)), vs = (float)(8u << (c->w[2] & 7));
+        for (u32 h = fh_h2[c->k2 % FLAT_BUCKETS]; h; h = fh[h - 1].n2) {
+            hflat *p = &fh[h - 1];
+            if (p->taken || p->k2 != c->k2 || memcmp(p->w, c->w, sizeof c->w) ||
+                memcmp(p->t.x, c->t.x, sizeof c->t.x + sizeof c->t.y))
+                continue;
+            float du = c->t.u[0] - p->t.u[0], dv = c->t.v[0] - p->t.v[0];
+            int alike = fabsf(du) * us <= FLAT_SCROLL && fabsf(dv) * vs <= FLAT_SCROLL;
+            for (int k = 1; alike && k < 3; k++)
+                alike = fabsf(c->t.u[k] - p->t.u[k] - du) * us < 0.01f && fabsf(c->t.v[k] - p->t.v[k] - dv) * vs < 0.01f;
+            if (!alike)
+                continue;
+            c->taken = 1;
+            flat_take(p, c, g2[i * 6]);
+            break;
+        }
+    }
+    /* this frame's are the frame before's from now on */
+    hflat *sw = fh;
+    u32 swc = fh_cap;
+    fh = fcur;
+    fh_cap = fcur_cap;
+    fcur = sw;
+    fcur_cap = swc;
+    fh_n = n;
+    memset(fh_h1, 0, sizeof fh_h1);
+    memset(fh_h2, 0, sizeof fh_h2);
+    for (u32 i = 0; i < n; i++) {
+        fh[i].taken = 0;
+        fh[i].n1 = fh_h1[fh[i].k1 % FLAT_BUCKETS];
+        fh_h1[fh[i].k1 % FLAT_BUCKETS] = i + 1;
+        fh[i].n2 = fh_h2[fh[i].k2 % FLAT_BUCKETS];
+        fh_h2[fh[i].k2 % FLAT_BUCKETS] = i + 1;
+    }
+    fh_frame = machine_frame;
+    fh_have = 1;
+}
+
 static void rt_export(const scene *sc, view_gpu_frame *f, int triangles)
 {
     /* recomp (section 116): the strip records, their vertices as the game sent them (the scene's
@@ -4416,6 +4791,7 @@ static void gpu_export(scene *sc)
     }
     float zmax = 0;
     gpu_v_n = gpu_d_n = 0;
+    g2_n = 0;
     /* recomp (section 73): which runs are a strip's (the 3D scene); the others came straight to the chips */
     static u8 *strips[2];
     static u32 strips_cap[2];
@@ -4535,6 +4911,17 @@ static void gpu_export(scene *sc)
         f.mv_from = mo_from;
         f.mv_jobs = sc->jobs_n;
         f.mv_found = mo_found;
+        if (tw_live) {                  /* section 151 */
+            vol_motion(sc);
+            f.vol_mv = gpu_vmv;
+            f.nvol_mv = gpu_vol_n / 3;
+            f.vol_found = gpu_vol_found;
+            flat_motion();
+            f.flat = gpu_flat;
+            f.nflat = gpu_flat_n;
+            f.flat_seen = g2_n / 6;
+            f.flat_found = gpu_flat_found;
+        }
     }
     memcpy(f.rt_mirror_bg, rt_mirror_bg, sizeof f.rt_mirror_bg);    /* recomp (traced water) */
     f.arena = gpu_arena;

@@ -116,6 +116,15 @@ typedef struct view_gpu_volume {
     int kind;                           /* 1 inside is shadow; 2 inside is not */
     float x0, y0, x1, y1;               /* the pixels it can touch, inclusive */
 } view_gpu_volume;
+/* recomp (docs/design.md section 151): a triangle of the 2D layer (one sent to the chips already
+ * transformed) that was found in the frame before and stood or looked otherwise there: at is its
+ * first vertex in v, the rest its three vertices then (the target's pixels, z, texture coordinates,
+ * base and offset color as view_gpu_vertex has them) */
+typedef struct view_gpu_flat {
+    u32 at;
+    float x[3], y[3], z[3], u[3], v[3];
+    u32 col[3], ofs[3];
+} view_gpu_flat;
 typedef struct view_gpu_range {
     u32 at, n;                          /* texels of the arena to upload */
 } view_gpu_range;
@@ -259,6 +268,22 @@ typedef struct view_gpu_frame {
 #define VIEW_GPU_WAS_FLOATS 12
     unsigned mv_from;
     u32 mv_jobs, mv_found;
+    /* recomp (the shadows and the 2D layer between two frames, docs/design.md section 151): with
+     * view_host_tween on (and mv given).
+     * vol_mv: where each corner of vol_xyz was in the frame before, as mv has a vertex: (x w, y w, w).
+     * A volume is given them whole or not at all: one made of models' strips that were all found in
+     * that frame, with every corner before the near plane then; any other volume's corners have their
+     * own places of this frame. A volume that is given them has x0..y1 wide enough for both frames
+     * (a corner between the two is on the line between its two places). vol_found: those volumes.
+     * flat: the 2D layer's triangles that were found in the frame before and differ from what they
+     * were there; flat_seen: the 2D layer's triangles, flat_found: those found in that frame (the
+     * ones that did not change too) */
+    const float *vol_mv;
+    u32 nvol_mv;                        /* corners: nvol_xyz, or 0 */
+    u32 vol_found;
+    const view_gpu_flat *flat;
+    u32 nflat;
+    u32 flat_seen, flat_found;
     /* recomp (section 118): the host's own, 0 as the frame comes: how far the host shifts the 3D
      * scene on the target for this frame, in the target's pixels (a temporal upscaler's jitter).
      * Whoever goes from a pixel back to a place before the eye by proj adds it to proj[1] and

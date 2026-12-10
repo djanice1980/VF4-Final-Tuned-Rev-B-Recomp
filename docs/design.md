@@ -14236,3 +14236,107 @@ follow, so "taken to follow" is as untried as section 112 left it. A
 fixed screen whose rate the number does not divide (144 pictures on
 240 Hz) shows them unevenly, as it would any 144 pictures. No real
 screen by eye, no fight by hand, Windows itself, DLSS.
+
+## 151. The shadows and the 2D layer between two frames (2026-12-10)
+
+Sections 144 to 149 put the 3D scene between two frames and left two
+things with the game's frames: the shadows (the opaque list's modifier
+volumes) and the 2D layer (what the game sends to the chips already
+transformed). On a picture between two frames a fighter's shadow was a
+frame ahead of the fighter, and a name or a flare crossing the screen
+moved 60 times a second under a scene that moved 120.
+
+**The shadows.** A volume is made of models' strips, as the scene is,
+so the view can say where it was:
+
+- `model_strip` keeps each strip sent as a volume of the opaque list:
+  its vertices' places as the game sent them, its matrix and
+  projection (`vrec`). A volume's triangle (`vtri`) says which strip
+  it came of, which three vertices, and each corner as weights of those
+  three: the near plane's cut and the guard band's make corners between
+  vertices, and the weights go through both cuts as the place does.
+- `vol_motion`, when the frame is built: each strip is looked up in the
+  frame before as `motion_begin` looks a scene's strip up (the same
+  vertices, the nearest one; or the nearest with as many vertices that
+  no other took, with that frame's vertices). A corner's place then is
+  that frame's matrix and projection on the same weights of that
+  frame's vertices.
+- `view_gpu_frame.vol_mv` has it as `mv` has a vertex: (x w, y w, w).
+  A volume is given its places whole or not at all, since a volume
+  with one corner elsewhere is open and its shadow leaks: every strip
+  found, every corner before the near plane then and inside the guard
+  band. Any other volume has its own places. A volume that moves has
+  its rectangle (`x0..y1`) widened to hold both frames.
+- The renderer (`tween_vol`) puts each corner between its two places
+  as `tween_apply` does a vertex, in memory of its own (section 148).
+
+**The 2D layer.** A triangle sent to the chips transformed has no
+name. `flat_motion` finds it in the frame before by what it is drawn
+with (the chip's four words and its list) and:
+
+1. the same texture coordinates: the nearest such triangle that no
+   other took, each corner within 32 pixels (`FLAT_FAR`) of where it
+   is now. What stands exactly as it stood takes its own first, then
+   one with the same colors before one without. So a line of equal
+   glyphs keeps each glyph its own, and a cursor that jumps a row is
+   not slid there.
+2. or the same place, and texture coordinates that all moved alike by
+   4 texels at most (`FLAT_SCROLL`): a pattern scrolling over a
+   polygon that stands still. A digit that changes moves by a glyph
+   and is not taken.
+
+`view_gpu_frame.flat` lists the triangles found that differ from what
+they were, with their three vertices then; `tween_flat` puts place, z,
+texture coordinates and both colors between (a sprite's span of texels
+goes along with its coordinates). A triangle not found is drawn where
+it is, as before. A page with no 3D scene used to be drawn once; now
+one whose 2D layer moved is drawn between its two frames too
+(`tween_ask`), and one where nothing moved is still drawn once.
+
+A cut of the 3D scene (section 120) leaves the whole picture as it is,
+the shadows and the 2D layer with it.
+
+`--tween-shadows 0` and `--tween-2d 0` leave each with the game's
+frames, to compare.
+
+**Measured.** The attract sequence, the board's clock fixed, pictures
+at two vertical blanks one after the other (a, b), and b drawn with
+`--tween 0`: everything where the frame before had it, so it is to be
+picture a. Pixels of 1,228,800 that differ from a:
+
+| vertical blank | what moves there | before | now |
+|---|---|---|---|
+| 5000 | a fighter's shadow on the floor | 51,511 | 46,661 |
+| 3070 | a fade over the whole picture | 1,029,025 | 2,426 |
+| 3400 | a flare and a name crossing | 42,344 | 20,320 |
+| 3794 | the same, another fighter | 40,241 | 2,983 |
+| 4650 | the same | 57,142 | 19,350 |
+
+At 5000 the shadow is pixel for pixel frame a's (seen 1:1); what is
+left there is leaves in the air, which are not found in the frame
+before. Through the sequence 93.4% of the volumes were given places
+(18.1 a picture), and where the 2D layer moved, 97.1% of its triangles
+were found.
+
+The pace is section 149's, unchanged. Game clock + interpolation on a
+hidden screen, the attract sequence at the game's own pace, the Radeon:
+
+| | Linux, 120 Hz | Linux, 144 Hz | Windows, Vulkan, 144 | Windows, DirectX, 144 | Windows, FSR Quality, 144 |
+|---|---|---|---|---|---|
+| presents with a new picture | 99.3% | 99.3% | 99.3% | 99.2% | 99.3% |
+| new picture to new picture, median | 8.37 ms | 6.93 ms | 6.93 ms | 6.94 ms | 6.94 ms |
+| pictures with volumes put between | 820 | 1,800 | 1,799 | 1,802 | 1,797 |
+| volumes given places | 92.4% | 92.4% | 92.4% | 92.4% | 92.4% |
+| game frames never drawn | 0 of 830 | 0 | 0 | 0 | 0 |
+
+(Windows: the Windows game under Proton.)
+
+**Not done, and known.** Leaves and other small pieces that the frame
+before does not account for stay with the game's frames. A triangle of
+the 2D layer that moves more than 32 pixels a frame is not found, and
+moves 60 times a second as before. Equal tiles a regular step apart
+that scroll by more than half the step are taken for their neighbors.
+The volumes of the translucent list are not drawn by this renderer at
+all, as before. No real screen by eye, no fight by hand, no menu
+page of the game's own with a moving 2D layer was looked at; Windows
+itself; DLSS.

@@ -83,6 +83,13 @@ void gpu_render_tween_light(int on);
 void gpu_render_tween_light_stats(Uint64 *frames, Uint64 *sets, Uint64 *verts);
 int gpu_render_tween_last(void);
 void gpu_render_tween_pace_stats(unsigned *half, unsigned *full, unsigned *whole, unsigned *mv);
+/* Section 151: the shadows (the volumes) and the 2D layer are put between the two frames as the 3D scene is
+ * (both on from the start; off: they move with the game's frames, as before, to compare). The pictures drawn
+ * between two frames that had volumes, their volumes and those of them moved; the pictures that had a 2D
+ * layer with something to move, their 2D triangles, those found in the frame before, those moved */
+void gpu_render_tween_parts(int shadows, int layer);
+void gpu_render_tween_parts_stats(Uint64 *vol_pics, Uint64 *vols, Uint64 *vols_found, Uint64 *flat_pics, Uint64 *seen,
+                                  Uint64 *found, Uint64 *moved);
 /* Section 120. With the vectors on, each frame handed to gpu_render_frame is asked whether it is a cut: a
  * frame the picture before says nothing about (no frame before; another scene: under half of its strip
  * records were in the frame before; another camera: over half of the 3D scene's vertices moved more than an

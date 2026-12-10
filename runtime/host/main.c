@@ -104,7 +104,9 @@
  *                     the frame before (0) and this frame (1) (section 144)
  *   --tween-pace      for tests, with --motion 1 on a screen at twice the game's rate: every frame is
  *                     shown halfway from the frame before, then as it is one refresh later (section 145)
- *   --tween-shots F N PREFIX   with it: every picture drawn of the N frames from vertical blank F on,
+ *   --tween-shadows 0, --tween-2d 0   for tests: the shadows, the 2D layer are left with the game's
+ *                     frames in a picture between two (section 151)
+ *   --tween-shots F N PREFIX  with it: every picture drawn of the N frames from vertical blank F on,
  *                     as PREFIX-<blank>-<half|full|once>.bmp
  *   --jitter X,Y|seq  for tests: the GPU renderer draws the 3D scene shifted by X, Y pixels of the
  *                     picture every frame, or by a sequence of places within a pixel (section 118)
@@ -2758,6 +2760,7 @@ static int rt_keep_test = -1;           /* --rt-keep: kept meshes off (0), on (1
 static float tween_test = 1.0f;         /* --tween: the 3D scene drawn between the frame before and this one (section 144) */
 static int tween_pace_test;             /* --tween-pace (section 145) */
 static int tween_light_test = 1;        /* --tween-light 0|1 (section 146) */
+static int tween_vol_test = 1, tween_flat_test = 1;     /* --tween-shadows 0|1, --tween-2d 0|1 (section 151) */
 static unsigned tween_shots_from, tween_shots_n;        /* --tween-shots */
 static const char *tween_shots_prefix;
 static int motion_test;                 /* --motion: motion vectors made (1), made and shown (2) (section 117) */
@@ -5036,6 +5039,8 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--tween-pace")) tween_pace_test = 1;
         else if (!strcmp(a, "--tween-step") && v) gpu_render_tween_step((float)SDL_atof(argv[++i]));
         else if (!strcmp(a, "--tween-light") && v) tween_light_test = atoi(argv[++i]);
+        else if (!strcmp(a, "--tween-shadows") && v) tween_vol_test = atoi(argv[++i]);
+        else if (!strcmp(a, "--tween-2d") && v) tween_flat_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween-shots") && i + 3 < argc) {
             tween_shots_from = (unsigned)strtoul(argv[++i], NULL, 10);
             tween_shots_n = (unsigned)strtoul(argv[++i], NULL, 10);
@@ -5403,6 +5408,7 @@ int main(int argc, char **argv)
     gpu_render_tween(tween_test);
     gpu_render_tween_pace(tween_pace_test);
     gpu_render_tween_light(tween_light_test);
+    gpu_render_tween_parts(tween_vol_test, tween_flat_test);
     gpu_render_jitter(jitter_test, jitter_xy[0], jitter_xy[1]);     /* section 118: likewise */
     gpu_render_upscale(upscale_test > 0, upscale_test);             /* section 119: likewise */
     upscaler_apply();                                               /* sections 121 and 122 */
@@ -6699,6 +6705,15 @@ int main(int argc, char **argv)
         if (lf)     /* section 146 */
             logf_("tween light: %llu pictures lit between two frames: %.1f light sets and %.0f vertices a picture",
                   (unsigned long long)lf, (double)lsets / (double)lf, (double)lv / (double)lf);
+        Uint64 vp, vn, vfound, fp, fseen, ffound, fmoved;
+        gpu_render_tween_parts_stats(&vp, &vn, &vfound, &fp, &fseen, &ffound, &fmoved);
+        if (vp || fp)   /* section 151 */
+            logf_("tween shadows and 2D: %llu pictures with volumes between two frames: %.1f volumes a picture, %.1f%% "
+                  "of them moved; %llu pictures with 2D triangles moved: %.0f 2D triangles a picture, %.1f%% found in "
+                  "the frame before, %.1f moved a picture", (unsigned long long)vp, vp ? (double)vn / (double)vp : 0.0,
+                  vn ? 100.0 * (double)vfound / (double)vn : 0.0, (unsigned long long)fp,
+                  fp ? (double)fseen / (double)fp : 0.0, fseen ? 100.0 * (double)ffound / (double)fseen : 0.0,
+                  fp ? (double)fmoved / (double)fp : 0.0);
         unsigned uf;
         Uint64 uo, uu;
         gpu_render_upscale_stats(&uf, &uo, &uu);

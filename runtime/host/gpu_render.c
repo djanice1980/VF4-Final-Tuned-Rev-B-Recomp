@@ -106,6 +106,10 @@ typedef struct packet {
     size_t face_cap;
     float *mn, *lit_was, *lights_was;   /* section 146: view_gpu_frame's */
     size_t mn_cap, lit_was_cap, lights_was_cap;
+    float *vol_mv;      /* section 151: view_gpu_frame's */
+    size_t vol_mv_cap;
+    view_gpu_flat *flat;
+    size_t flat_cap;
     Uint64 pts;         /* when it is to be shown, by the game's clock (0: as it comes) */
     size_t up_end;      /* the texel uploads up to here are this frame's and those before it */
     struct held *pass;  /* the passes into textures made for it (section 78), in their order: VIEW_GPU_TARGETS */
@@ -280,6 +284,9 @@ static int hold(held *h, const view_gpu_frame *f)
     h->f.face = NULL;
     h->f.nface = 0;
     h->f.mn = h->f.lit_was = h->f.lights_was = NULL;
+    h->f.vol_mv = NULL;         /* section 151 */
+    h->f.flat = NULL;
+    h->f.nvol_mv = h->f.nflat = 0;
     h->f.nmn = h->f.nlit_was = h->f.nlights_was = 0;
     h->f.dirty = NULL;
     h->f.ndirty = 0;
@@ -341,6 +348,7 @@ void gpu_render_submit_at(const view_gpu_frame *f, Uint64 pts)
         GROW(p->mv, p->mv_cap, (size_t)f->nmv * 3 + 1) || GROW(p->face, p->face_cap, (size_t)f->nface + 1) ||
         GROW(p->mn, p->mn_cap, (size_t)f->nmn * 3 + 1) || GROW(p->lit_was, p->lit_was_cap, (size_t)f->nlit_was + 1) ||
         GROW(p->lights_was, p->lights_was_cap, (size_t)f->nlights_was + 1) ||
+        GROW(p->vol_mv, p->vol_mv_cap, (size_t)f->nvol_mv * 3 + 1) || GROW(p->flat, p->flat_cap, (size_t)f->nflat + 1) ||
         (!f->rt_tris && (GROW(p->rt_j, p->rt_j_cap, (size_t)f->nrt_strips + 1) ||
                          GROW(p->rt_v, p->rt_v_cap, (size_t)f->nrt_verts + 1) || GROW(p->rt_x, p->rt_x_cap, (size_t)f->nrt_xf + 1)))) {
         SDL_UnlockMutex(lock);
@@ -410,6 +418,21 @@ void gpu_render_submit_at(const view_gpu_frame *f, Uint64 pts)
     } else {
         p->f.mn = p->f.lit_was = p->f.lights_was = NULL;
         p->f.nmn = p->f.nlit_was = p->f.nlights_was = 0;
+    }
+    /* section 151: where the volumes' corners and the 2D layer's triangles were */
+    if (p->f.mv && f->vol_mv && f->nvol_mv == f->nvol_xyz && f->nvol_mv) {
+        SDL_memcpy(p->vol_mv, f->vol_mv, (size_t)f->nvol_mv * 3 * sizeof(float));
+        p->f.vol_mv = p->vol_mv;
+    } else {
+        p->f.vol_mv = NULL;
+        p->f.nvol_mv = 0;
+    }
+    if (p->f.mv && f->flat && f->nflat) {
+        SDL_memcpy(p->flat, f->flat, (size_t)f->nflat * sizeof *p->flat);
+        p->f.flat = p->flat;
+    } else {
+        p->f.flat = NULL;
+        p->f.nflat = 0;
     }
 
     p->f.lit = p->lit;
@@ -1548,13 +1571,111 @@ void gpu_render_tween_pace_stats(unsigned *half, unsigned *full, unsigned *whole
     *whole = stat_tw_whole;
 }
 
+/* Section 151: the shadows and the 2D layer between two frames as well. tween_vol_on, tween_flat_on: a
+ * test's switches (--tween-shadows 0, --tween-2d 0: as before, they move with the game's frames) */
+static int tween_vol_on = 1, tween_flat_on = 1;
+static Uint64 stat_tv_pics, stat_tv_vols, stat_tv_found, stat_tf_pics, stat_tf_seen, stat_tf_found, stat_tf_moved;
+
+void gpu_render_tween_parts(int shadows, int layer)
+{
+    tween_vol_on = shadows != 0;
+    tween_flat_on = layer != 0;
+}
+
+void gpu_render_tween_parts_stats(Uint64 *vol_pics, Uint64 *vols, Uint64 *vols_found, Uint64 *flat_pics, Uint64 *seen,
+                                  Uint64 *found, Uint64 *moved)
+{
+    *vol_pics = stat_tv_pics;
+    *vols = stat_tv_vols;
+    *vols_found = stat_tv_found;
+    *flat_pics = stat_tf_pics;
+    *seen = stat_tf_seen;
+    *found = stat_tf_found;
+    *moved = stat_tf_moved;
+}
+
+/* a color between two, byte by byte */
+static Uint32 tween_col(Uint32 was, Uint32 now, float t)
+{
+    if (was == now)
+        return now;
+    Uint32 o = 0;
+    for (int s = 0; s < 32; s += 8) {
+        float a = (float)(was >> s & 255), b = (float)(now >> s & 255);
+        o |= (Uint32)(a + (b - a) * t + 0.5f) << s;
+    }
+    return o;
+}
+
+/* the 2D layer's triangles that the frame before had elsewhere or otherwise: between the two (in v, the
+ * renderer's own copy of the frame's vertices) */
+static void tween_flat(const view_gpu_frame *f, view_gpu_vertex *v, float t)
+{
+    stat_tf_pics++;
+    stat_tf_seen += f->flat_seen;
+    stat_tf_found += f->flat_found;
+    for (Uint32 i = 0; i < f->nflat; i++) {
+        const view_gpu_flat *w = &f->flat[i];
+        if (w->at + 3 > f->nv)
+            continue;
+        view_gpu_vertex *p = v + w->at;
+        for (int k = 0; k < 3; k++) {
+            float u = w->u[k] + (p[k].u - w->u[k]) * t, tv = w->v[k] + (p[k].v - w->v[k]) * t;
+            if (!p[k].lit && p[k].l[1] == 1.0f) {       /* a sprite's corner: the span it holds its texels to goes along */
+                p[k].n[0] += u - p[k].u;
+                p[k].n[2] += u - p[k].u;
+                p[k].n[1] += tv - p[k].v;
+                p[k].l[0] += tv - p[k].v;
+            }
+            p[k].x = w->x[k] + (p[k].x - w->x[k]) * t;
+            p[k].y = w->y[k] + (p[k].y - w->y[k]) * t;
+            p[k].z = w->z[k] + (p[k].z - w->z[k]) * t;
+            p[k].u = u;
+            p[k].v = tv;
+            p[k].col = tween_col(w->col[k], p[k].col, t);
+            p[k].ofs = tween_col(w->ofs[k], p[k].ofs, t);
+        }
+        stat_tf_moved++;
+    }
+}
+
+/* the volumes' corners between their two places (out: nvol_xyz corners, the frame's own to begin with) */
+static void tween_vol(const view_gpu_frame *f, float *out, float t)
+{
+    stat_tv_pics++;
+    stat_tv_vols += f->nvols;
+    stat_tv_found += f->vol_found;
+    for (Uint32 i = 0; i < f->nvol_xyz; i++) {
+        const float *q = &f->vol_mv[i * 3];
+        float *p = &out[i * 3];
+        if (!(q[2] > 1e-30f) || !(p[2] > 1e-30f))
+            continue;
+        float w = 1.0f / p[2];
+        float hx = q[0] + (p[0] * w - q[0]) * t, hy = q[1] + (p[1] * w - q[1]) * t, hw = q[2] + (w - q[2]) * t;
+        if (!(hw > 1e-30f) || hx != hx || hy != hy)
+            continue;
+        p[0] = hx / hw;
+        p[1] = hy / hw;
+        p[2] = 1.0f / hw;
+    }
+}
+
 /* where between the frame before (0) and this one (1) this draw puts the scene; 1: as it is */
 static float tween_ask(const view_gpu_frame *f)
 {
     float t = tween_use;
     Uint32 n = 0, far_n = 0;
-    if (!f->mv || f->nmv != f->nv || t >= 1.0f || !f->mv_jobs)     /* (mv_jobs 0: no 3D scene) */
+    if (!f->mv || f->nmv != f->nv || t >= 1.0f)
         return 1.0f;
+    if (!f->mv_jobs) {
+        /* no 3D scene: section 151: a page whose 2D layer moved is drawn between the two as well; one
+         * where nothing did is drawn once, as it is */
+        if (!tween_flat_on || !f->nflat)
+            return 1.0f;
+        stat_tw_frames++;
+        tween_did = 1;
+        return t;
+    }
     if (cut_why(f, &n, &far_n)) {
         stat_tw_cut++;
         return 1.0f;
@@ -2425,6 +2546,8 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
         tv = tw_v;
         SDL_memcpy(tv, f->v, vb);
         tween_apply(f, tv, tw_t);
+        if (tw_t < 1.0f && tween_flat_on && f->flat && f->nflat)     /* section 151 */
+            tween_flat(f, tv, tw_t);
     } else {
         SDL_memcpy(m + o_v, f->v, vb);
     }
@@ -2438,7 +2561,18 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
         mirror_rooms(f, pass_bits);
     if (pass_states((view_gpu_state *)(void *)(m + o_s), f->nst, pass_bits, -1) && f->rt_mirror != 1)
         stat_pass_stale++;      /* (traced water: the rays draw over those polygons) */
-    SDL_memcpy(m + o_vol, f->vol_xyz, volb);
+    /* section 151: the volumes' corners between their two places, worked out in memory of the renderer's
+     * own as the vertices are (section 148) */
+    static float *tw_vol;
+    static size_t tw_vol_cap;
+    if (volb && tw_t < 1.0f && tween_vol_on && f->vol_mv && f->nvol_mv == f->nvol_xyz &&
+        !GROW(tw_vol, tw_vol_cap, (size_t)f->nvol_xyz * 3 + 1)) {
+        SDL_memcpy(tw_vol, f->vol_xyz, volb);
+        tween_vol(f, tw_vol, tw_t);
+        SDL_memcpy(m + o_vol, tw_vol, volb);
+    } else {
+        SDL_memcpy(m + o_vol, f->vol_xyz, volb);
+    }
     if (litb)
         SDL_memcpy(m + o_lit, f->lit, litb);
     if (ls_own)
