@@ -13653,3 +13653,56 @@ does nothing outside Japan is read from its code.
 **Left.** Mission and quest goals (about 147 strings, some joined
 from pieces in Japanese word order), command notes (23), and the
 pictures of text: card record labels, banners, region emblems.
+
+## 142. English quest and challenge goals; string tails (2026-12-09)
+
+**What.** 135 more rows in `english_texts.h` (225 in all): the quest
+goals, the challenge mode's goals and condition lines, its quit prompt,
+and the result words. And nine words that stand in round brackets in
+the command notes (a stance, "rising", ...), in `english_phrases.h`.
+
+**Quest goals are joined.** `mission_text_draw` prints a quest as
+name + number + suffix from `mission_table`, and several quests share a
+piece. Each piece's English is written so that every quest using it
+reads: "Strike " 8 " times", "Under " 8 " strikes: win", "" 2
+" downs = fail". Three names are empty for that reason.
+
+**Tails (a fault of section 141, found here).** The game's linker let
+a string that ends another one share its bytes: 13 places in the text
+area point into the middle of a string. A challenge goal read "the
+elite!" on screen for "Beat the elite!": the route's goal is the tail
+of the stronger foe's. The same holds for three card messages of
+section 141, where a line of one message is the tail of a line of
+another: as committed in d030f7c the renewal prompt's last line would
+have read "se take care." and the rank match's "lose" line ". Lose:
+down.". Now the generator reads every word of the image and refuses a
+text unless its tail is marked and starts at the same byte, or the
+text ends before it (the tail is then empty). The texts were rewritten
+to fit: "Top Foe: win!" with the tail "Foe: win!", "Win to rise Lose to
+drop" with the tail "Lose to drop".
+
+**Rows that share bytes.** The quest name at 0x217f88 has its tail as
+the name of two more quests, with other English, so both are rows.
+`hle_locale_frame` now checks and keeps every row first and writes
+afterward, in the table's order. It keeps a row's whole span (the
+longer of the two strings): section 141's code kept the game's length
+only, so going back to Japanese would have left the end of a longer
+English line behind.
+
+**Command notes.** The notes are the game's command lists, so they are
+not in the repository. A word in round brackets is found by the CRC-32
+of its bytes and replaced where it stands; the rest of the note moves
+up. Where the game uses the note's tail (found at run time, the same
+way), spaces after the bracket keep the tail in place.
+
+**Checked** (Linux, headless). 225 of 225 rows and 26 words replaced.
+Read back from the game's memory: the 30 quest goals as joined, and
+the notes. On screen in challenge mode: the route's goal on the route
+map and in the fight, and "No card changes during a game." in the card
+bar.
+
+**Not checked.** The other 60-odd challenge goals and the quest goals
+on screen (line width, the value tags in place). The quit prompt. The
+fixed card lines on screen. Back to Japanese in a run. Windows.
+
+**Left.** The pictures of text, the title names, the wide digits.

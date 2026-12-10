@@ -110,7 +110,8 @@ const option_info options[OPT_COUNT] = {
                      "game's text is the same in every region: see Language.", 1 },
     [OPT_LANGUAGE] = { "Language",
                        "The game's own text is Japanese. English puts this project's translation in place of "
-                       "the card and network messages; the rest is as the game has it. Not in a two-PC game.", 0 },
+                       "the card and network messages and the quest and challenge goals; the rest is as the "
+                       "game has it. Not in a two-PC game.", 0 },
     [OPT_LATENCY] = { "Latency optimization",
                       "For two PCs over a slow connection. On, this PC doesn't wait for the other player's late "
                       "controls: it guesses them, and puts a wrong guess right at once, unseen (rollback). Off, "

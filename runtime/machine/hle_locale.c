@@ -56,12 +56,38 @@ static const struct { u32 at; u32 len; u32 crc; const char *text; } english[] = 
 };
 #define ENGLISH_N (int)(sizeof english / sizeof english[0])
 
+/* Words in round brackets inside the command notes (a stance, "rising", ...): the notes are the game's
+ * command lists with such a word here and there, so the word alone is replaced where it stands, found by the
+ * CRC-32 of its bytes; the English is never longer than the word. */
+static const struct { u32 crc; u32 len; const char *text; } phrases[] = {
+#include "english_phrases.h"
+};
+#define PHRASES_N (int)(sizeof phrases / sizeof phrases[0])
+#define NOTES_AT 0x218ec8u      /* the notes' strings in the image: from, to */
+#define NOTES_END 0x219aa0u
+
 static int language;            /* the host's choice: 0 the game's own, 1 English (any thread) */
 /* the game's own bytes of each string replaced, kept while the run lasts so that the choice can be undone
  * (a restart need not load the image again); in memory only */
-#define ENGLISH_ROOM 96
+#define ENGLISH_ROOM 136
 static u8 own[ENGLISH_N][ENGLISH_ROOM];
 static u8 replaced[ENGLISH_N];
+static u8 notes_own[NOTES_END - NOTES_AT];
+static int notes_kept;
+/* The game uses the tail of some notes as a string of its own (its pointers into the middle of a string):
+ * tails[] has a 1 at each such place, found by reading every word of the image once. */
+#define IMAGE_WORDS_END 0x0c2c0000u
+static u8 tails[NOTES_END - NOTES_AT];
+
+static void tails_find(void)
+{
+    memset(tails, 0, sizeof tails);
+    for (u32 a = IMAGE_BASE; a < IMAGE_WORDS_END; a += 4) {
+        u32 v = g_r32(a);
+        if (v > IMAGE_BASE + NOTES_AT && v < IMAGE_BASE + NOTES_END && g_r8(v - 1))
+            tails[v - IMAGE_BASE - NOTES_AT] = 1;
+    }
+}
 
 void hle_locale_language(int english_on)
 {
@@ -79,6 +105,67 @@ static u32 crc_of(u32 a, u32 n)
     return ~crc;
 }
 
+/* the bytes a row covers: the game's string or the English, whichever is longer, and the zero */
+static u32 row_span(int i)
+{
+    u32 n = (u32)strlen(english[i].text);
+    return (n > english[i].len ? n : english[i].len) + 1;
+}
+
+/* One note: each "(word)" whose word has a byte above 0x7F and is in the table gets its English; the rest
+ * of the string moves up and zeros fill the end. Where the game uses a tail of the note, spaces after the
+ * bracket keep that tail where it is. Returns the words replaced. */
+static int note_words(u32 a, u32 end)
+{
+    int done = 0;
+    u32 r = a, w = a;
+    while (r < end && g_r8(r)) {
+        u8 ch = (u8)g_r8(r);
+        if (ch == '(') {
+            u32 e = r + 1;
+            int high = 0;
+            while (e < end && g_r8(e) && g_r8(e) != ')') {
+                high |= g_r8(e) >= 0x80;
+                e++;
+            }
+            if (high && g_r8(e) == ')') {
+                u32 n = e - r - 1, crc = crc_of(r + 1, n);
+                int f = -1;
+                for (int i = 0; i < PHRASES_N; i++)
+                    if (phrases[i].crc == crc && phrases[i].len == n && strlen(phrases[i].text) <= n)
+                        f = i;
+                if (f >= 0) {
+                    g_w8(w++, '(');
+                    for (const char *t = phrases[f].text; *t; t++)
+                        g_w8(w++, (u8)*t);
+                    g_w8(w++, ')');
+                    r = e + 1;
+                    int tail = 0;
+                    for (u32 k = r; k < end; k++)
+                        tail |= tails[k - IMAGE_BASE - NOTES_AT];
+                    while (tail && w < r)
+                        g_w8(w++, ' ');
+                    done++;
+                    continue;
+                }
+            }
+        }
+        /* a two-byte character is copied whole: its second byte may look like a bracket's */
+        if (ch >= 0x80 && r + 1 < end && g_r8(r + 1)) {
+            u8 c2 = (u8)g_r8(r + 1);
+            g_w8(w++, ch);
+            g_w8(w++, c2);
+            r += 2;
+            continue;
+        }
+        g_w8(w++, ch);
+        r++;
+    }
+    while (w < r)
+        g_w8(w++, 0);
+    return done;
+}
+
 /* Once a vertical blank after the game has started (its image is in memory by then), on the machine's
  * thread. Whether the texts are in place is read from memory, the first one's first byte (a Japanese
  * string starts with a byte above 0xA0), so a machine started again with a fresh image is done again. */
@@ -91,33 +178,63 @@ void hle_locale_frame(void)
     int have = g_r8(first) == (u8)english[0].text[0];
     if (want == have)
         return;
-    int done = 0;
-    for (int i = 0; i < ENGLISH_N; i++) {
-        u32 a = IMAGE_BASE + english[i].at, len = english[i].len;
-        if (!want) {
+    int done = 0, words = 0;
+    if (!want) {
+        for (int i = 0; i < ENGLISH_N; i++) {
+            u32 a = IMAGE_BASE + english[i].at;
             if (replaced[i])
-                for (u32 k = 0; k <= len; k++)
+                for (u32 k = 0; k < row_span(i); k++)
                     g_w8(a + k, own[i][k]);
             done += replaced[i];
             replaced[i] = 0;
-            continue;
         }
-        /* the game's own string, whole: its length, its end and its bytes */
-        if (len >= ENGLISH_ROOM || g_r8(a + len) != 0 || crc_of(a, len) != english[i].crc)
+        if (notes_kept)
+            for (u32 k = 0; k < NOTES_END - NOTES_AT; k++)
+                g_w8(IMAGE_BASE + NOTES_AT + k, notes_own[k]);
+        notes_kept = 0;
+        fprintf(stderr, "locale: %d texts back as the game has them\n", done);
+        return;
+    }
+    /* first every row is checked against the game's own string, whole (its length, its end and its bytes),
+     * and its bytes are kept; then the rows are written, in the table's order (by offset): a row may be the
+     * tail of the one before it */
+    for (int i = 0; i < ENGLISH_N; i++) {
+        u32 a = IMAGE_BASE + english[i].at, len = english[i].len;
+        replaced[i] = 0;
+        if (row_span(i) > ENGLISH_ROOM || g_r8(a + len) != 0 || crc_of(a, len) != english[i].crc)
             continue;
-        for (u32 k = 0; k <= len; k++)
+        for (u32 k = 0; k < row_span(i); k++)
             own[i][k] = (u8)g_r8(a + k);
-        u32 n = (u32)strlen(english[i].text);
+        replaced[i] = 1;
+    }
+    for (u32 k = 0; k < NOTES_END - NOTES_AT; k++)
+        notes_own[k] = (u8)g_r8(IMAGE_BASE + NOTES_AT + k);
+    tails_find();
+    notes_kept = 1;
+    for (int i = 0; i < ENGLISH_N; i++) {
+        if (!replaced[i])
+            continue;
+        u32 a = IMAGE_BASE + english[i].at, n = (u32)strlen(english[i].text);
         for (u32 k = 0; k < n; k++)
             g_w8(a + k, (u8)english[i].text[k]);
         /* zeros to the old end: the room past it was zeros already */
-        for (u32 k = n; k < len || k == n; k++)
+        for (u32 k = n; k < english[i].len || k == n; k++)
             g_w8(a + k, 0);
-        replaced[i] = 1;
         done++;
     }
-    fprintf(stderr, "locale: %d of %d texts %s\n", done, ENGLISH_N, want ? "in English" : "back as the game has them");
-    if (want && !done)
+    for (u32 a = IMAGE_BASE + NOTES_AT; a < IMAGE_BASE + NOTES_END; ) {
+        if (!g_r8(a)) {
+            a++;
+            continue;
+        }
+        u32 e = a;
+        while (e < IMAGE_BASE + NOTES_END && g_r8(e))
+            e++;
+        words += note_words(a, e);
+        a = e;
+    }
+    fprintf(stderr, "locale: %d of %d texts in English, %d words in the command notes\n", done, ENGLISH_N, words);
+    if (!done)
         __atomic_store_n(&language, 0, __ATOMIC_RELAXED);      /* another image: not asked again */
 }
 
@@ -125,6 +242,7 @@ void hle_locale_install(sh4 *c)
 {
     (void)c;
     memset(replaced, 0, sizeof replaced);
+    notes_kept = 0;
     shun_kept = -1;
     if (disp_program != PROGRAM_MAIN)
         return;

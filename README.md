@@ -729,8 +729,9 @@ streaks in English, and USA adds a rating screen to the attract loop.
 Shun Di reddens as he drinks in every region (after 0.5.41; the game does
 it in Japan only). The game's text is the same in every region, and it is
 Japanese: Language (after 0.5.41) puts this project's English in place of
-the card and network messages, and leaves the rest as the game has it. It
-is off in a two-PC game. Operator
+the card and network messages, the quest goals and the challenge mode's
+goals, and leaves the rest as the game has it (pictures of text, titles).
+It is off in a two-PC game. Operator
 test menu presses the cabinet's Test switch and shows the operator bar,
 where A is Test and X is Service until B or the test menu's EXIT. Restart
 the game turns the cabinet off and on (records, settings and cards are
