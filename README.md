@@ -376,10 +376,11 @@ the game's 60 frames a second meet the screen's refresh.
   8 ms at 120 Hz), since a picture between two frames cannot be drawn
   before the second exists, and it costs drawing: the scene is drawn at
   every refresh, four times a frame at 240 Hz. It needs the GPU
-  renderer, and is not used in a two-PC game, with the frame limiter or
-  VRR in use, with Frame skip or with ray tracing: Game clock is used
-  then, and the game's menu says why. Shadows and the 2D layer still
-  move 60 times a second.
+  renderer, and is not used in a two-PC game, with Frame limiter at 60,
+  with Frame skip or with ray tracing: Game clock is used then, and the
+  game's menu says why. With Frame limiter at 90, 120, 144 or 180 it
+  draws that many pictures a second and no more (below). Shadows and the
+  2D layer still move 60 times a second.
 - **Screen refresh** (0.5.12's way): on a screen at 60 Hz or a multiple of
   it (59.94, 120, 240) the game follows the screen, so no frame is passed
   over, and runs up to a quarter of a percent fast or slow with it.
@@ -431,7 +432,14 @@ VRR), and for a PC whose pictures reach the screen slowly.
   way where the PC does not keep up (an external graphics card with the
   screen on another chip: at 3840 x 2160 every frame was up for the same
   time with it, a third to two thirds of them without; ray tracing at
-  that size it does not help).
+  that size it does not help). 90, 120, 144 and 180 are for Game clock +
+  interpolation: that many pictures a second, each at its own time, on a
+  screen faster than that. It is how to hold the drawing to 120 pictures
+  on a 240 Hz screen, and how a VRR screen gets interpolation: it follows
+  the rate chosen. On a screen no faster than the number a picture goes
+  out at every refresh, and without interpolation they are 60. With
+  interpolation chosen, Auto is Off (a picture at every refresh) and 60
+  is one picture a frame, so no interpolation.
 - **VRR**: turn it on when the screen's variable refresh rate is on in
   the system for fullscreen windows. The game cannot ask the system, so
   it is yours to say. Each frame is then handed over once, at the game's
@@ -883,7 +891,7 @@ a two-PC game each PC plays its own.
   japan: the board's region, as the cabinet's BIOS gives it), `latency`
   (auto | on | off: a two-PC game's latency optimization; default auto),
   `pacing` (game | screen | off | interpolate: Frame pacing, above; default game.
-  0.5.12's `pace = timer` is read as off), `limiter` (auto | off | 60: the
+  0.5.12's `pace = timer` is read as off), `limiter` (auto | off | 60 | 90 | 120 | 144 | 180: the
   Frame limiter, above; default auto) and `vrr` (off | on: VRR, above;
   default off),
   `lighting` (gpu | cpu: which chip works out the lights with the GPU

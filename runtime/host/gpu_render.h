@@ -72,6 +72,9 @@ void gpu_render_tween_pace(int on);
  * hand between its two places, as it is, or the next frame. gpu_render_tween_last's 1 is then a frame
  * drawn short of its place, 2 that frame as it is, 3 a frame drawn once as it is */
 void gpu_render_tween_step(float step);
+/* section 150: the next call of gpu_render_frame has a picture a step on to draw: the frame in hand short of
+ * its place or as it is, or a frame that waits (0: the step goes past the frame in hand and none waits yet) */
+int gpu_render_tween_ready(void);
 float gpu_render_tween_at(void);        /* where the last call of gpu_render_frame drew the scene (1: as it is) */
 /* Section 146: a picture between two frames is lit as the scene stood between them (on, as it starts) or
  * by this frame's normals and lights alone (off: section 144's picture, to compare). The frames whose

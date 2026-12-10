@@ -14170,3 +14170,68 @@ at. The drawing grows with the rate (four scenes a frame at 240 Hz);
 nothing lowers it on a slow PC. As section 148: shadows and the 2D
 layer at 60 a second, DLSS not run, no real screen seen by eye, no
 fight by hand, Windows itself.
+
+## 150. The frame limiter with interpolation (2026-12-10)
+
+Section 148 turned interpolation off wherever the limiter or VRR was in
+use, since section 112's limiter hands over one picture a frame. So a
+VRR screen had no interpolation at all, and a 240 Hz screen could have
+it only at 240 pictures a second, four scenes a frame.
+
+**The setting.** Frame limiter has four more values: 90, 120, 144 and
+180 (`settings_limiter_rate`). `limit_decide` says what the limiter
+comes to with Game clock + interpolation chosen and nothing else
+against it (`smooth_could`):
+
+- Auto: Off, VRR or not. Interpolation is a picture at every refresh.
+- 60: one picture a frame, so no interpolation (the note says to
+  choose a higher value or Off).
+- 90 to 180: that many pictures a second, where the screen's rate less
+  3 is no less; else Off, a picture at every refresh, which is no more
+  than was asked for.
+
+Without interpolation the four are 60. With VRR in use the screen is
+taken to follow the rate, as it follows 60 in section 112.
+
+**The turn.** The window's thread makes a turn every 1/rate of a
+second by the game's clock (`tick_next`), and the renderer's step is
+the game's rate over that rate (section 149). A turn starts when its
+time is near, by what the draw takes of late (`tick_lead`), and the
+renderer has a picture a step on to draw (`gpu_render_tween_ready`:
+the frame in hand short of its place or as it is, or a frame that
+waits). It draws, waits for its time and presents. Where the frame the
+step needs has not come yet, the turn waits for it and the times after
+go on from that one: the times settle as far behind the game's frames
+as the frames come unevenly, and no further. A turn with nothing new
+(the menu, section 112's beat) starts the times afresh.
+
+**Measured.** A hidden 240 Hz screen, the attract sequence's 3D part,
+the Radeon, the Linux game in a window:
+
+| limiter | new picture to new picture: median, 5%, 95% | the game's time between two | frames never drawn |
+|---|---|---|---|
+| 90 | 11.12 ms, 11.04, 11.21 | 0.667 of a frame | 0 of 830 |
+| 120 | 8.33 ms, 8.25, 8.43 | 0.500 | 0 |
+| 144 | 6.95 ms, 6.88, 7.02 | 0.417 | 0 |
+| 180 | 5.55 ms, 5.49, 5.63 | 0.333 | 0 |
+
+Every present had a new picture. The steps are evener than a
+refresh's own under gamescope (section 149's 120 Hz: 7.50 to 9.25 ms),
+since the times are the game's clock's. From a frame handed over to
+its first picture: 1.8 ms at 120, 4.5 at 144 (60, no interpolation:
+3.7).
+
+The other cases: 60 gave one picture a frame and the note; Auto with
+VRR on and fullscreen gave a picture at every refresh (240); 120 with
+VRR on and fullscreen ran as 120 with the screen taken to follow;
+120 with plain Game clock ran as 60; on a 120 Hz screen 120 was a
+picture at every refresh and 90 ran as 90. The Windows game under
+Proton at 120 with Vulkan and with DirectX: as the Linux game (8.34
+and 8.33 ms, no frame lost). The menu's notes for these were read on
+shots.
+
+**Not done.** No real VRR screen: gamescope's hidden screen does not
+follow, so "taken to follow" is as untried as section 112 left it. A
+fixed screen whose rate the number does not divide (144 pictures on
+240 Hz) shows them unevenly, as it would any 144 pictures. No real
+screen by eye, no fight by hand, Windows itself, DLSS.

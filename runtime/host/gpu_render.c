@@ -1502,6 +1502,16 @@ void gpu_render_tween_step(float step)
     tw_step = step < 0.05f ? 0.05f : step > 1.0f ? 1.0f : step;
 }
 
+int gpu_render_tween_ready(void)
+{
+    if (!lock)
+        return 0;
+    SDL_LockMutex(lock);
+    int r = pk_nwait > 0 || (tw_hold >= 0 && tw_pos + tw_step <= 1.0f + TW_NEAR);
+    SDL_UnlockMutex(lock);
+    return r;
+}
+
 float gpu_render_tween_at(void)
 {
     return tween_kind ? tween_use : 1.0f;

@@ -283,6 +283,7 @@ static double sure_hz(void)
 {
     return SDL_GetAtomicInt(&sure_mhz) / 1000.0;
 }
+static SDL_AtomicInt limit_rate_now;            /* section 150: the limiter's pictures a second with interpolation (0: one a frame) */
 static SDL_AtomicInt limit_now;                 /* settings_limit: 0 a picture at every refresh, 1 one for each frame
                                                  * (the frame limiter), 2 the same and the screen follows (VRR):
                                                  * what the window's thread goes by now (section 112) */
@@ -1394,6 +1395,12 @@ static int pace_text(char *by, size_t n)
 {
     double screen = sure_hz();
     int limit = SDL_GetAtomicInt(&limit_now);
+    int rate = SDL_GetAtomicInt(&limit_rate_now);
+    if (limit && rate) {    /* section 150 */
+        SDL_snprintf(by, n, "the game's own clock, %d pictures a second handed to the screen with interpolation (%s)",
+                     rate, limit == 2 ? "VRR: the screen is taken to follow" : "the frame limiter");
+        return 0;
+    }
     if (limit) {            /* section 112 */
         SDL_snprintf(by, n, "the game's own clock, each frame handed to the screen once (%s)",
                      limit == 2 ? "VRR: the screen is taken to follow" : "the frame limiter");
@@ -3714,10 +3721,39 @@ static void pacing_note(char *buf, size_t n)
                                          * the same (a window uncovered or resized gets it) */
 static Uint64 limit_looked;
 static int limit_is, limit_said = -1;
+static int limit_rate_is;               /* section 150: the pictures a second it hands over with interpolation (0: one a frame) */
 
 static void limit_look(void)
 {
     limit_looked = 0;
+}
+
+static const rt_backend *raytracing_wanted(void);
+#define SMOOTH_LO 70.0f
+/* Section 150: Game clock + interpolation is chosen and nothing but the limiter stands against it (smooth_why) */
+static int smooth_could(float hz)
+{
+    return cfg_.pacing == PACING_SMOOTH && use_gpu && !in_session && cfg_.skip == SKIP_OFF && !raytracing_wanted() &&
+           hz >= SMOOTH_LO;
+}
+
+/* Section 150: what the limiter and VRR come to with interpolation chosen. Auto is Off (interpolation is a
+ * picture at every refresh); 60 stays one picture a frame, so no interpolation; 90, 120, 144 and 180 are that
+ * many pictures a second where the screen is faster by SETTINGS_LIMIT_UNDER, and Off where it is not (a
+ * picture at every refresh is no more than that many). *rate: the pictures a second, 0 for one a frame */
+static int limit_decide(int full, float hz, int *rate)
+{
+    int limit = settings_limit(cfg_.limiter, cfg_.vrr, full, hz), r = settings_limiter_rate(cfg_.limiter);
+    *rate = 0;
+    if (limit && smooth_could(hz)) {
+        if (cfg_.limiter == LIMITER_AUTO)
+            limit = 0;
+        else if (r > 60 && hz - SETTINGS_LIMIT_UNDER < (float)r)
+            limit = 0;
+        else if (r > 60)
+            *rate = r;
+    }
+    return limit;
 }
 
 static int limit_in_use(void)
@@ -3728,13 +3764,17 @@ static int limit_in_use(void)
     limit_looked = now;
     int full = window_full();
     float hz = system_refresh(main_win);
-    limit_is = settings_limit(cfg_.limiter, cfg_.vrr, full, hz);
+    limit_is = limit_decide(full, hz, &limit_rate_is);
     int tight = hz > 0 && hz - SETTINGS_LIMIT_UNDER < 60.0f;
     /* what is said: one line for each state the three can be in */
-    int say = limit_is + 4 * cfg_.limiter + 16 * (cfg_.vrr != 0) + 32 * full + 64 * tight;
+    int say = limit_is + 4 * cfg_.limiter + 64 * (cfg_.vrr != 0) + 128 * full + 256 * tight + 512 * limit_rate_is;
     if (say != limit_said) {
         limit_said = say;
-        if (limit_is == 2)
+        if (limit_is && limit_rate_is)
+            logf_("screen: the frame limiter with interpolation: %d pictures a second at the game's own time%s (the "
+                  "screen: %.2f Hz)", limit_rate_is, limit_is == 2 ? ", and the screen is taken to follow (VRR)" : "",
+                  (double)hz);
+        else if (limit_is == 2)
             logf_("screen: VRR: each frame is handed to the screen once, at the game's own 60 a second, and the "
                   "screen is taken to follow (its top rate: %.2f Hz)", (double)hz);
         else if (limit_is == 1)
@@ -3757,14 +3797,22 @@ static void limit_note(int vrr, char *buf, size_t n)
 {
     int full = window_full();
     float hz = system_refresh(main_win);
-    int in_use = settings_limit(cfg_.limiter, cfg_.vrr, full, hz);
-    int tight = hz > 0 && hz - SETTINGS_LIMIT_UNDER < 60.0f;
+    int rate = 0, in_use = limit_decide(full, hz, &rate), could = smooth_could(hz);
+    int tight = hz > 0 && hz - SETTINGS_LIMIT_UNDER < 60.0f, named = settings_limiter_rate(cfg_.limiter);
     buf[0] = 0;
     if (vrr) {
         if (!cfg_.vrr)
             return;
         if (cfg_.limiter == LIMITER_OFF)
             SDL_snprintf(buf, n, "Not in use: Frame limiter is Off, so a picture goes out at every refresh.");
+        else if (could && cfg_.limiter == LIMITER_AUTO)
+            SDL_snprintf(buf, n, "Not in use: interpolation with Frame limiter on Auto is a picture at every refresh. "
+                         "Choose 90, 120, 144 or 180 there.");
+        else if (full && !tight && !in_use)
+            SDL_snprintf(buf, n, "Not in use: Frame limiter's %d is no less than this screen's %.0f Hz.", named,
+                         (double)hz);
+        else if (full && !tight && rate)
+            SDL_snprintf(buf, n, "In use: %d pictures a second go out, and the screen is taken to follow.", rate);
         else if (!full)
             SDL_snprintf(buf, n, "Not in use in a window: fullscreen only.");
         else if (tight)
@@ -3773,9 +3821,19 @@ static void limit_note(int vrr, char *buf, size_t n)
         else
             SDL_snprintf(buf, n, "In use: each frame goes out once, and the screen is taken to follow.");
     } else if (cfg_.limiter == LIMITER_AUTO) {
-        SDL_snprintf(buf, n, in_use ? "Auto: 60 a second now (VRR is in use)." : "Auto: Off now.");
-    } else if (cfg_.limiter == LIMITER_ON && tight) {
+        SDL_snprintf(buf, n, in_use ? "Auto: 60 a second now (VRR is in use)."
+                     : could && cfg_.vrr ? "Auto: Off now (interpolation: a picture at every refresh)." : "Auto: Off now.");
+    } else if (named >= 60 && tight) {
         SDL_snprintf(buf, n, "Not in use: this screen (%.0f Hz) shows one picture a frame by itself.", (double)hz);
+    } else if (named > 60 && !could) {
+        SDL_snprintf(buf, n, "As 60 now: more than 60 only with Frame pacing on Game clock + interpolation.");
+    } else if (named > 60 && !in_use) {
+        SDL_snprintf(buf, n, "Not in use: this screen (%.0f Hz) is no faster than %d. A picture goes out at every "
+                     "refresh.", (double)hz, named);
+    } else if (named > 60) {
+        SDL_snprintf(buf, n, "In use: %d pictures a second, with interpolation.", rate);
+    } else if (named == 60 && could) {
+        SDL_snprintf(buf, n, "In use: one picture a frame, so no interpolation. For it choose 90 to 180, or Off.");
     }
 }
 
@@ -3786,10 +3844,10 @@ static void limit_note(int vrr, char *buf, size_t n)
  * picture has the scene one refresh further on (gpu_render_tween_step: the game's rate over the
  * screen's; a rate within a hundredth of a whole number of refreshes to a frame is taken for that).
  * Under SMOOTH_LO there is next to nothing between two frames to show. And not with
- * the software renderer, in a two-PC game, with the frame limiter or VRR in use (one picture a frame),
+ * the software renderer, in a two-PC game, with the frame limiter at 60 (one picture a frame; section
+ * 150: at 90 to 180 it runs, that many pictures a second: limit_decide),
  * with Frame skip (a frame every other blank) or with ray tracing (its rays go by the frame's own
  * places). smooth_why: 0 when it runs, else why not; looked at SMOOTH_LOOK_NS apart */
-#define SMOOTH_LO 70.0f
 #define SMOOTH_LOOK_NS 250000000ull
 enum { SMOOTH_ON, SMOOTH_NOT_CHOSEN, SMOOTH_SOFTWARE, SMOOTH_SESSION, SMOOTH_LIMIT, SMOOTH_SKIP, SMOOTH_RAYS, SMOOTH_RATE };
 static float smooth_hz;
@@ -3809,14 +3867,15 @@ static int smooth_why(void)
         why = SMOOTH_SOFTWARE;
     else if (in_session)
         why = SMOOTH_SESSION;
-    else if (limit_in_use())
+    else if (limit_in_use() && !limit_rate_is)
         why = SMOOTH_LIMIT;
     else if (cfg_.skip != SKIP_OFF)
         why = SMOOTH_SKIP;
     else if (raytracing_wanted())
         why = SMOOTH_RAYS;
     else {
-        smooth_hz = screen_rate(NULL, NULL, NULL, NULL);
+        /* (section 150: the limiter's pictures a second where it paces them, else the screen's refreshes) */
+        smooth_hz = limit_in_use() ? (float)limit_rate_is : screen_rate(NULL, NULL, NULL, NULL);
         if (!(smooth_hz >= SMOOTH_LO))
             why = SMOOTH_RATE;
         else {
@@ -3834,13 +3893,16 @@ static void smooth_text(int why, char *buf, size_t n)
 {
     switch (why) {
     case SMOOTH_ON:
-        SDL_snprintf(buf, n, "Interpolation is in use: a new picture at each refresh (this screen: %.0f Hz).",
-                     (double)smooth_hz);
+        if (limit_in_use() && limit_rate_is)
+            SDL_snprintf(buf, n, "Interpolation is in use: %d new pictures a second (Frame limiter).", limit_rate_is);
+        else
+            SDL_snprintf(buf, n, "Interpolation is in use: a new picture at each refresh (this screen: %.0f Hz).",
+                         (double)smooth_hz);
         break;
     case SMOOTH_SOFTWARE: SDL_snprintf(buf, n, "No interpolation with the software renderer: Game clock is used."); break;
     case SMOOTH_SESSION: SDL_snprintf(buf, n, "No interpolation in a two-PC game: Game clock is used."); break;
     case SMOOTH_LIMIT:
-        SDL_snprintf(buf, n, "No interpolation while the frame limiter or VRR is in use: one picture a frame.");
+        SDL_snprintf(buf, n, "No interpolation with Frame limiter at 60: one picture a frame. Choose 90 to 180, or Off.");
         break;
     case SMOOTH_SKIP: SDL_snprintf(buf, n, "No interpolation with Frame skip: Game clock is used."); break;
     case SMOOTH_RAYS: SDL_snprintf(buf, n, "No interpolation with ray tracing: Game clock is used."); break;
@@ -3858,10 +3920,10 @@ static void smooth_text(int why, char *buf, size_t n)
 /* window thread, each turn: the renderer is told, and the log says each change */
 static void smooth_turn(void)
 {
-    int why = smooth_why();
-    if (why == smooth_said)
+    int why = smooth_why(), say = why + 16 * (why == SMOOTH_ON ? (int)(smooth_hz + 0.5f) : 0);
+    if (say == smooth_said)
         return;
-    smooth_said = why;
+    smooth_said = say;
     gpu_render_tween_pace(tween_pace_test || why == SMOOTH_ON);
     if (why != SMOOTH_NOT_CHOSEN) {
         char t[200];
@@ -6007,12 +6069,28 @@ int main(int argc, char **argv)
          * up or to be drawn, for a shot, and LIMIT_BEAT_NS after the last present */
         int limit = limit_in_use();
         SDL_SetAtomicInt(&limit_now, limit);
+        SDL_SetAtomicInt(&limit_rate_now, limit ? limit_rate_is : 0);
         idle_turn = 0;
+        /* Section 150: the limiter with interpolation: limit_rate_is pictures a second, tick_ns apart by
+         * the game's clock, each the scene a step on (gpu_render_tween_step, smooth_why). A turn is made
+         * when the next one's time is near (tick_lead: what its draw takes) and the renderer has it to
+         * draw. Where the frame it needs is not there yet the turn waits for it, and the times after go
+         * from that one: so they settle as far behind the game's frames as those come unevenly */
+        static Uint64 tick_next, tick_lead;
+        int tick = limit && limit_rate_is && use_gpu && smooth_is == SMOOTH_ON;
+        Uint64 tick_ns = tick ? 1000000000ull / (Uint64)limit_rate_is : 0;
+        if (!tick)
+            tick_next = 0;
         if (limit) {
             unsigned lf[2];
             Uint64 lp[2];
             int there = 0;
-            if (use_gpu) {
+            if (tick) {
+                Uint64 t = SDL_GetTicksNS();
+                if (tick_next && t > tick_next + 4 * tick_ns)
+                    tick_next = 0;              /* nothing came for a while: the next goes as it comes */
+                there = gpu_render_tween_ready() && (!tick_next || t + tick_lead + LIMIT_WAIT_NS >= tick_next);
+            } else if (use_gpu) {
                 there = gpu_render_waiting(lf, lp);
             } else {
                 SDL_LockMutex(shared.lock);
@@ -6336,13 +6414,26 @@ int main(int argc, char **argv)
             win_at(WIN_DRAW);
             upto = ~0u;
             waiting = gpu_render_waiting(wait_frame, wait_pts);
-            if (limit)
+            if (limit && !tick)
                 show_pts = waiting ? wait_pts[waiting - 1] : 0;     /* the newest, at its own time */
-            else if (last_sc && pacing == PACING_GAME)
+            else if (!limit && last_sc && pacing == PACING_GAME)
                 upto = vsync_pick(wait_frame, wait_pts, waiting, 1);
             pre_tex = gpu_render_frame(cmd, &pre_w, &pre_h, &pre_frame, upto);
             win_at(WIN_EARLIER);
             pre_ns = SDL_GetTicksNS() - t0;
+        }
+        if (tick) {         /* section 150: at its time; one whose draw ran past it at once, and on from there */
+            Uint64 t = SDL_GetTicksNS(), took = pre_ns < tick_ns ? pre_ns : tick_ns;
+            tick_lead = took > tick_lead ? took : tick_lead - (tick_lead - took) / 64;
+            if (!gpu_render_tween_last()) {
+                tick_next = 0;                  /* a turn with nothing new (the menu, the beat) */
+            } else {
+                if (tick_next > t && tick_next - t < 2 * FRAME_NS)
+                    SDL_DelayPrecise(tick_next - t);
+                else
+                    tick_next = t;
+                tick_next += tick_ns;
+            }
         }
         /* Section 112: the limiter hands each frame over at its own time by the game's clock, not
          * when it happened to be ready: the steps from one to the next are then even, which is all

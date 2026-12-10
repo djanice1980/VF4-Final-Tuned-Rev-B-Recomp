@@ -28,7 +28,7 @@ const char *const settings_card_default[2] = { "p1", "p2" };
 const char *const settings_region_text[REGIONS] = { "Japan", "USA", "Export", "Korea", "Australia" };
 const char *const settings_latency_name[LATENCIES] = { "auto", "on", "off" };
 const char *const settings_pacing_name[PACINGS] = { "game", "screen", "off", "interpolate" };
-const char *const settings_limiter_name[LIMITERS] = { "auto", "off", "60" };
+const char *const settings_limiter_name[LIMITERS] = { "auto", "off", "60", "90", "120", "144", "180" };
 const char *const settings_lighting_name[LIGHTINGS] = { "cpu", "gpu" };
 const char *const settings_skip_name[SKIPS] = { "off", "half" };
 const char *const settings_detail_name[DETAILS] = { "full", "low" };
@@ -257,6 +257,12 @@ int settings_wine(void)
         known = SDL_getenv("WINEPREFIX") || SDL_getenv("STEAM_COMPAT_DATA_PATH");
 #endif
     return known;
+}
+
+int settings_limiter_rate(int limiter)
+{
+    static const int rate[LIMITERS] = { 0, 0, 60, 90, 120, 144, 180 };
+    return limiter >= 0 && limiter < LIMITERS ? rate[limiter] : 0;
 }
 
 int settings_limit(int limiter, int vrr, int fullscreen, float hz)
@@ -898,10 +904,12 @@ int settings_save(const settings *s, const char *path)
         "                       # or more pictures between the frames are drawn (smoother motion, some\n"
         "                       # more delay; the GPU renderer, not in a two-PC game)\n",
         settings_pacing_name[s->pacing]);
-    PUT("limiter = %s          # auto | off | 60: the frame limiter: how many pictures a second the game hands\n"
-        "                       # to the screen. off: one at every refresh of the screen (each frame twice at\n"
-        "                       # 120 Hz); 60: one for each frame of the game; auto: off, and 60 while vrr is\n"
-        "                       # in use. Not used on a screen under 63 Hz, which paces the pictures itself\n",
+    PUT("limiter = %s          # auto | off | 60 | 90 | 120 | 144 | 180: the frame limiter: how many pictures a\n"
+        "                       # second the game hands to the screen. off: one at every refresh of the screen (each\n"
+        "                       # frame twice at 120 Hz); 60: one for each frame of the game; auto: off, and 60\n"
+        "                       # while vrr is in use. 90 to 180: with pacing = interpolate that many\n"
+        "                       # pictures a second, on a screen faster than that (else as 60); with it, 60\n"
+        "                       # means no interpolation and auto means off. Not used on a screen under 63 Hz\n",
         settings_limiter_name[s->limiter]);
     PUT("vrr = %s               # off | on: on when the screen's variable refresh (G-Sync, FreeSync, HDMI VRR)\n"
         "                       # is turned on in the system for fullscreen windows; the game cannot ask. Each\n"
