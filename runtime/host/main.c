@@ -2750,6 +2750,7 @@ static int no_share_test;               /* --no-share: the ray tracing on a devi
 static int rt_keep_test = -1;           /* --rt-keep: kept meshes off (0), on (1), on with a test's fault (2); without it on */
 static float tween_test = 1.0f;         /* --tween: the 3D scene drawn between the frame before and this one (section 144) */
 static int tween_pace_test;             /* --tween-pace (section 145) */
+static int tween_light_test = 1;        /* --tween-light 0|1 (section 146) */
 static unsigned tween_shots_from, tween_shots_n;        /* --tween-shots */
 static const char *tween_shots_prefix;
 static int motion_test;                 /* --motion: motion vectors made (1), made and shown (2) (section 117) */
@@ -4872,6 +4873,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--motion") && v) motion_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween") && v) tween_test = (float)atof(argv[++i]);
         else if (!strcmp(a, "--tween-pace")) tween_pace_test = 1;
+        else if (!strcmp(a, "--tween-light") && v) tween_light_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween-shots") && i + 3 < argc) {
             tween_shots_from = (unsigned)strtoul(argv[++i], NULL, 10);
             tween_shots_n = (unsigned)strtoul(argv[++i], NULL, 10);
@@ -5238,6 +5240,7 @@ int main(int argc, char **argv)
     gpu_render_motion(motion_test);     /* motion vectors (section 117): a test's switch so far */
     gpu_render_tween(tween_test);
     gpu_render_tween_pace(tween_pace_test);
+    gpu_render_tween_light(tween_light_test);
     gpu_render_jitter(jitter_test, jitter_xy[0], jitter_xy[1]);     /* section 118: likewise */
     gpu_render_upscale(upscale_test > 0, upscale_test);             /* section 119: likewise */
     upscaler_apply();                                               /* sections 121 and 122 */
@@ -6498,6 +6501,11 @@ int main(int argc, char **argv)
         if (tween_pace_test)    /* section 145, a test's */
             logf_("tween pace: %u frames drawn halfway, %u of them then as they are; %u frames drawn once (cuts, no "
                   "3D scene)", th, tf, tw);
+        Uint64 lf, lsets, lv;
+        gpu_render_tween_light_stats(&lf, &lsets, &lv);
+        if (lf)     /* section 146 */
+            logf_("tween light: %llu pictures lit between two frames: %.1f light sets and %.0f vertices a picture",
+                  (unsigned long long)lf, (double)lsets / (double)lf, (double)lv / (double)lf);
         unsigned uf;
         Uint64 uo, uu;
         gpu_render_upscale_stats(&uf, &uo, &uu);

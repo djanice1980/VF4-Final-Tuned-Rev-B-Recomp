@@ -267,6 +267,15 @@ What the recomp changed:
   145). `view.c`, `motion_begin`: a record of the frame before with the
   same vertices is passed over for one of the same make at under a
   quarter of its distance (banners that wave alike, a step apart).
+- What lit the frame before (2026-12-10, docs/design.md section 146).
+  `view.c`, while the host asks for pictures between frames and lights
+  the scene itself: the frame before's strip records keep their normal
+  matrix, environment offsets and light set (`hjob`), and its light
+  sets are kept (`mo_sets`, by `sets_fill`, which `gpu_export` uses
+  too). `strip_job` puts a vertex's normal of then into two color
+  floats the GPU's lighting leaves free (`oct_put`), and a frame for
+  the host carries `mn`, `lit_was` and `lights_was` (`view.h`). Off (the
+  default), nothing changes.
 - Which draws are the 3D scene (2026-11-30, docs/design.md section 118;
   `recomp:` markers): a triangle in the scene's lists says whether it
   came from a model's strips (`dtri.mdl`: `tri_fill` 1, `emit` 0), and

@@ -13926,3 +13926,65 @@ textures are drawn twice too). Ray tracing, the shadow volumes and the
 motion vectors' pass do not follow the blended places. Nothing for a
 screen that is not at twice the game's rate, for VRR or for the frame
 limiter. No setting; a fight by hand; Windows itself (it compiles).
+
+## 146. The in-between picture, lit as the scene stood (2026-12-10)
+
+Section 145 found the halfway picture's lighting to be the newer
+frame's: the vertex shader lights a vertex from its normal, the point
+it is lit at and its strip record's light set (section 67), and all
+three were this frame's wherever the vertex was drawn.
+
+**What is done.** Each of the three is put between its two values, as
+the places are. The shaders do not change: the host rewrites what it
+sends them.
+
+- The machine's side keeps, of the frame before, each strip record's
+  normal matrix, environment offsets and light set, and the light sets
+  themselves. While the host asks (`view_host_tween`) and lights the
+  scene itself, a frame carries `mn` (each vertex's normal then),
+  `lit_was` (for each strip record: that frame's projection, its light
+  set then, its environment offsets then) and `lights_was` (view.h).
+- A vertex's normal of then goes through the triangle lists in two
+  color floats the GPU's lighting leaves free, folded as an
+  octahedron's faces. Such a vertex is never cut (section 98), so
+  nothing is ever read between two of them. The lists grow by nothing.
+- The point a vertex was lit at needs no room at all: it follows from
+  the motion vector and that frame's projection.
+- The host (`tween_light`) puts the normal between the two and brings
+  it back to length 1, the point between the two, and the texture
+  coordinates of a material that takes them from its normal between
+  the two.
+- Light sets are shared by many records, and a record's set of then is
+  whichever that frame gave it. So for each pair (this frame's set,
+  that frame's set) that some record has, a set between the two is
+  made after the frame's own, and the record is sent there
+  (`tween_set`): colors, places, falls and cones between; a direction
+  kept at its length; a light that came on or went off fades; a light
+  of another kind is taken whole from the nearer frame. A pair of the
+  same floats makes no set. The attract sequence makes 5.8 sets a
+  picture.
+
+`--tween-light 0` draws section 144's picture again, to compare.
+
+**Measured.** As section 145: `--tween 0` against the real frame
+before, pixels more than 8 of 255 apart, at four moments of the
+attract sequence:
+
+| moment | this frame's lights | lights between | section 145's "texture only" |
+|---|---|---|---|
+| 1 | 9.53% | 0.42% | 0.44% |
+| 2 | 0.80% | 0.80% | 0.80% |
+| 3 | 1.78% | 1.79% | 1.93% |
+| 4 | 10.23% | 1.10% | 0.89% |
+
+Pixels that differ at all: 37.2, 23.5, 12.5, 38.3% before; 1.0, 1.5,
+4.2, 5.0% now. What is left is what section 145 had with the lights
+taken out: the 2D layer, edges, and pieces with no place in the frame
+before (a falling leaf).
+
+**Not done, and known.** Only what the GPU lights: a strip the
+machine's thread lights itself (one cut by the near plane, a bump
+map, vertices with colors of their own) keeps this frame's colors.
+A material's own colors are this frame's. The pace test of section 145
+was not run again with it (it draws the same halfway picture). The
+other limits of section 145 stand. Windows itself (it compiles).

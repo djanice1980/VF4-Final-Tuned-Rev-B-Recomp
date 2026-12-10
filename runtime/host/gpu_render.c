@@ -104,6 +104,8 @@ typedef struct packet {
     size_t mv_cap;
     signed char *face;  /* section 144: view_gpu_frame.face */
     size_t face_cap;
+    float *mn, *lit_was, *lights_was;   /* section 146: view_gpu_frame's */
+    size_t mn_cap, lit_was_cap, lights_was_cap;
     Uint64 pts;         /* when it is to be shown, by the game's clock (0: as it comes) */
     size_t up_end;      /* the texel uploads up to here are this frame's and those before it */
     struct held *pass;  /* the passes into textures made for it (section 78), in their order: VIEW_GPU_TARGETS */
@@ -277,6 +279,8 @@ static int hold(held *h, const view_gpu_frame *f)
     h->f.nmv = 0;
     h->f.face = NULL;
     h->f.nface = 0;
+    h->f.mn = h->f.lit_was = h->f.lights_was = NULL;
+    h->f.nmn = h->f.nlit_was = h->f.nlights_was = 0;
     h->f.dirty = NULL;
     h->f.ndirty = 0;
     h->f.arena = NULL;
@@ -335,6 +339,8 @@ void gpu_render_submit_at(const view_gpu_frame *f, Uint64 pts)
         GROW(p->lit, p->lit_cap, (size_t)f->nlit + 1) || GROW(p->lights, p->lights_cap, (size_t)f->nlights + 1) ||
         GROW(p->rt_s, p->rt_s_cap, (size_t)f->nrt_strips + 1) || GROW(p->rt_t, p->rt_t_cap, (size_t)f->nrt_tris + 1) ||
         GROW(p->mv, p->mv_cap, (size_t)f->nmv * 3 + 1) || GROW(p->face, p->face_cap, (size_t)f->nface + 1) ||
+        GROW(p->mn, p->mn_cap, (size_t)f->nmn * 3 + 1) || GROW(p->lit_was, p->lit_was_cap, (size_t)f->nlit_was + 1) ||
+        GROW(p->lights_was, p->lights_was_cap, (size_t)f->nlights_was + 1) ||
         (!f->rt_tris && (GROW(p->rt_j, p->rt_j_cap, (size_t)f->nrt_strips + 1) ||
                          GROW(p->rt_v, p->rt_v_cap, (size_t)f->nrt_verts + 1) || GROW(p->rt_x, p->rt_x_cap, (size_t)f->nrt_xf + 1)))) {
         SDL_UnlockMutex(lock);
@@ -391,6 +397,19 @@ void gpu_render_submit_at(const view_gpu_frame *f, Uint64 pts)
         p->f.face = NULL;
         p->f.nface = 0;
         p->cut = 0;
+    }
+    /* section 146: what lit the frame before */
+    if (p->f.mv && f->mn && f->nmn == f->nv && f->lit_was && f->nlit_was / VIEW_GPU_WAS_FLOATS == f->nlit / VIEW_GPU_LIT_FLOATS) {
+        SDL_memcpy(p->mn, f->mn, (size_t)f->nmn * 3 * sizeof(float));
+        SDL_memcpy(p->lit_was, f->lit_was, (size_t)f->nlit_was * sizeof(float));
+        if (f->nlights_was)
+            SDL_memcpy(p->lights_was, f->lights_was, (size_t)f->nlights_was * sizeof(float));
+        p->f.mn = p->mn;
+        p->f.lit_was = p->lit_was;
+        p->f.lights_was = p->lights_was;
+    } else {
+        p->f.mn = p->f.lit_was = p->f.lights_was = NULL;
+        p->f.nmn = p->f.nlit_was = p->f.nlights_was = 0;
     }
 
     p->f.lit = p->lit;
@@ -1492,26 +1511,188 @@ void gpu_render_tween_pace_stats(unsigned *half, unsigned *full, unsigned *whole
     *whole = stat_tw_whole;
 }
 
-static void tween_apply(const view_gpu_frame *f, view_gpu_vertex *v)
+/* where between the frame before (0) and this one (1) this draw puts the scene; 1: as it is */
+static float tween_ask(const view_gpu_frame *f)
 {
     float t = tween_use;
+    Uint32 n = 0, far_n = 0;
+    if (!f->mv || f->nmv != f->nv || t >= 1.0f || !f->mv_jobs)     /* (mv_jobs 0: no 3D scene) */
+        return 1.0f;
+    if (cut_why(f, &n, &far_n)) {
+        stat_tw_cut++;
+        return 1.0f;
+    }
+    stat_tw_frames++;
+    tween_did = 1;
+    return t;
+}
+
+/* Section 146: the scene between two frames is lit as it stood between them. The vertex shader lights a
+ * vertex from its normal, the point it is lit at, and its strip record's light set (scene.vert), all of
+ * this frame; left so, a picture drawn at the frame before's places still had this frame's light on it
+ * (section 145's table). With what lit the frame before (view.h: mn, lit_was, lights_was) each of the
+ * three is put between its two values, as the places are. Nothing in the shaders changes.
+ * A light set is shared by many strip records, and a record's set of then is whichever that frame gave
+ * it, so a set between is made for each pair (this frame's set, that frame's set) that some record has,
+ * after this frame's sets, and the record is sent there. tw_pair: those pairs; tw_rec: each record's
+ * pair, or -1 (not known then, or its two sets are the same floats). */
+#define TW_PAIRS 256
+static Uint32 tw_pair[TW_PAIRS][2], tw_npair, tw_base;
+static int *tw_rec;
+static size_t tw_rec_cap;
+static Uint64 stat_tl_verts, stat_tl_sets, stat_tl_frames;
+static int tween_light_on = 1;
+
+void gpu_render_tween_light(int on)
+{
+    tween_light_on = on != 0;
+}
+
+/* the floats the sets between need after f's own nlights; 0: nothing of the lights is between */
+static Uint32 tween_light_room(const view_gpu_frame *f, float t)
+{
+    tw_npair = 0;
+    if (t >= 1.0f || !f->mn || !f->lit_was || !f->nlit || !tween_light_on)
+        return 0;
+    Uint32 nrec = f->nlit / VIEW_GPU_LIT_FLOATS;
+    if (GROW(tw_rec, tw_rec_cap, (size_t)nrec + 1))
+        return 0;
+    tw_base = (f->nlights + VIEW_GPU_LIGHTSET_FLOATS - 1) / VIEW_GPU_LIGHTSET_FLOATS;
+    Uint32 now_sets = (f->rt_fog_at ? f->rt_fog_at : f->nlights) / VIEW_GPU_LIGHTSET_FLOATS;
+    Uint32 was_sets = f->nlights_was / VIEW_GPU_LIGHTSET_FLOATS;
+    for (Uint32 r = 0; r < nrec; r++) {
+        const float *rec = &f->lit[r * VIEW_GPU_LIT_FLOATS], *was = &f->lit_was[r * VIEW_GPU_WAS_FLOATS];
+        tw_rec[r] = -1;
+        if (was[0] == 0.0f || !(rec[8] >= 0.0f) || !(was[5] >= 0.0f))
+            continue;
+        Uint32 a = (Uint32)rec[8], b = (Uint32)was[5], k = 0;
+        if (a >= now_sets || b >= was_sets)
+            continue;
+        if (!SDL_memcmp(&f->lights[a * VIEW_GPU_LIGHTSET_FLOATS], &f->lights_was[b * VIEW_GPU_LIGHTSET_FLOATS],
+                        VIEW_GPU_LIGHTSET_FLOATS * sizeof(float)))
+            continue;
+        while (k < tw_npair && (tw_pair[k][0] != a || tw_pair[k][1] != b))
+            k++;
+        if (k == tw_npair) {
+            if (tw_npair == TW_PAIRS)
+                continue;
+            tw_pair[k][0] = a;
+            tw_pair[k][1] = b;
+            tw_npair++;
+        }
+        tw_rec[r] = (int)k;
+    }
+    stat_tl_frames++;
+    return (tw_base + tw_npair) * VIEW_GPU_LIGHTSET_FLOATS - f->nlights;
+}
+
+static void tween_set(float *o, const float *now, const float *was, float t)
+{
+    const float *pick = t < 0.5f ? was : now;
+    for (int i = 0; i < 3; i++)
+        o[i] = was[i] + (now[i] - was[i]) * t;
+    o[3] = pick[3];
+    for (int k = 0; k < 15; k++) {
+        const float *n = now + 4 + k * 16, *w = was + 4 + k * 16;
+        float *d = o + 4 + k * 16;
+        Uint32 fn = (Uint32)n[3], fw = (Uint32)w[3];
+        float cn = 1.0f, cw = 1.0f;
+        if (fn != fw && ((fn ^ fw) & 1u) && !(fn & fw & 1u)) {
+            /* a light that came on or went off between the two: its own numbers, its color from or to nothing */
+            if (fn & 1u) {
+                w = n;
+                cw = 0.0f;
+            } else {
+                n = w;
+                cn = 0.0f;
+            }
+        } else if (fn != fw || n[14] != w[14] || n[15] != w[15]) {
+            SDL_memcpy(d, pick + 4 + k * 16, 16 * sizeof(float));      /* another kind of light: no place between */
+            continue;
+        }
+        for (int i = 0; i < 16; i++)
+            d[i] = w[i] + (n[i] - w[i]) * t;
+        for (int i = 0; i < 3; i++)
+            d[i] = w[i] * cw + (n[i] * cn - w[i] * cw) * t;
+        d[3] = n[3];
+        d[14] = n[14];
+        d[15] = n[15];
+        /* its direction keeps its length (two directions' middle is shorter) */
+        float len = SDL_sqrtf(d[4] * d[4] + d[5] * d[5] + d[6] * d[6]);
+        float ln = SDL_sqrtf(n[4] * n[4] + n[5] * n[5] + n[6] * n[6]), lw = SDL_sqrtf(w[4] * w[4] + w[5] * w[5] + w[6] * w[6]);
+        if (len > 1e-12f) {
+            float s = (lw + (ln - lw) * t) / len;
+            d[4] *= s;
+            d[5] *= s;
+            d[6] *= s;
+        }
+    }
+}
+
+/* v, lit, lights: the frame's as they are sent (lights has tween_light_room's room after f's own) */
+static void tween_light(const view_gpu_frame *f, view_gpu_vertex *v, float *lit, float *lights, float t)
+{
+    if (t >= 1.0f || !f->mn || !f->lit_was || !f->nlit)
+        return;
+    Uint32 nrec = f->nlit / VIEW_GPU_LIT_FLOATS;
+    for (Uint32 i = f->nlights; i < tw_base * VIEW_GPU_LIGHTSET_FLOATS; i++)
+        lights[i] = 0.0f;
+    for (Uint32 k = 0; k < tw_npair; k++)
+        tween_set(&lights[(tw_base + k) * VIEW_GPU_LIGHTSET_FLOATS], &f->lights[tw_pair[k][0] * VIEW_GPU_LIGHTSET_FLOATS],
+                  &f->lights_was[tw_pair[k][1] * VIEW_GPU_LIGHTSET_FLOATS], t);
+    stat_tl_sets += tw_npair;
+    for (Uint32 r = 0; r < nrec; r++)
+        if (tw_rec[r] >= 0)
+            lit[r * VIEW_GPU_LIT_FLOATS + 8] = (float)(tw_base + (Uint32)tw_rec[r]);
+    for (Uint32 d = 0; d < f->ndraws; d++) {
+        if (!f->draws[d].strip)
+            continue;
+        Uint32 first = f->draws[d].first, end = first + f->draws[d].count;
+        if (end > f->nv)
+            end = f->nv;
+        for (Uint32 i = first; i < end; i++) {
+            if (!v[i].lit || v[i].lit > nrec)
+                continue;
+            const float *was = &f->lit_was[(v[i].lit - 1) * VIEW_GPU_WAS_FLOATS], *q = &f->mv[i * 3], *pn = &f->mn[i * 3];
+            if (was[0] == 0.0f || was[1] == 0.0f || was[3] == 0.0f)
+                continue;
+            /* the point it was lit at, from where it was on the screen (view.h, lit_was) */
+            float pl[3] = { (q[0] - was[2] * q[2]) / was[1], (q[1] - was[4] * q[2]) / was[3], q[2] };
+            for (int k = 0; k < 3; k++)
+                v[i].l[k] = pl[k] + (v[i].l[k] - pl[k]) * t;
+            if (pn[0] != 0.0f || pn[1] != 0.0f || pn[2] != 0.0f) {
+                float n[3], len;
+                if (was[6] != 0.0f) {   /* texture coordinates from the normal: between the two as well */
+                    float pu = (pn[0] + 1.0f) * 0.5f + was[7], pv = (pn[1] + 1.0f) * 0.5f + was[8];
+                    v[i].u = pu + (v[i].u - pu) * t;
+                    v[i].v = pv + (v[i].v - pv) * t;
+                }
+                for (int k = 0; k < 3; k++)
+                    n[k] = pn[k] + (v[i].n[k] - pn[k]) * t;
+                len = SDL_sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                if (len > 1e-6f && (v[i].n[0] != 0.0f || v[i].n[1] != 0.0f || v[i].n[2] != 0.0f))
+                    for (int k = 0; k < 3; k++)
+                        v[i].n[k] = n[k] / len;
+            }
+            stat_tl_verts++;
+        }
+    }
+}
+
+void gpu_render_tween_light_stats(Uint64 *frames, Uint64 *sets, Uint64 *verts)
+{
+    *frames = stat_tl_frames;
+    *sets = stat_tl_sets;
+    *verts = stat_tl_verts;
+}
+
+static void tween_apply(const view_gpu_frame *f, view_gpu_vertex *v, float t)
+{
     if (!f->mv || f->nmv != f->nv)
         return;
     int faces = f->face && f->nface * 3 == f->nv;
     if (t >= 1.0f && !faces)
         return;
-    Uint32 n = 0, far_n = 0;
-    if (t < 1.0f) {
-        if (!f->mv_jobs) {              /* no 3D scene */
-            t = 1.0f;
-        } else if (cut_why(f, &n, &far_n)) {
-            stat_tw_cut++;
-            t = 1.0f;
-        } else {
-            stat_tw_frames++;
-            tween_did = 1;
-        }
-    }
     for (Uint32 d = 0; d < f->ndraws; d++) {
         if (!f->draws[d].strip)
             continue;
@@ -2104,7 +2285,10 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
     size_t up_bytes = up_take * 4;
     Uint32 vb = f->nv * (Uint32)sizeof(view_gpu_vertex), sb = f->nst * (Uint32)sizeof(view_gpu_state);
     Uint32 volb = f->nvol_xyz * 3 * (Uint32)sizeof(float);
-    Uint32 litb = f->nlit * (Uint32)sizeof(float), lsb = f->nlights * (Uint32)sizeof(float);
+    /* sections 144 and 146: where between the two frames this draw is, and the light sets it adds */
+    float tw_t = tween_ask(f);
+    Uint32 ls_own = f->nlights * (Uint32)sizeof(float);
+    Uint32 litb = f->nlit * (Uint32)sizeof(float), lsb = ls_own + tween_light_room(f, tw_t) * (Uint32)sizeof(float);
     /* motion vectors (section 117): wanted, the device can, and the frame says where its vertices were */
     int mo = mo_can && f->mv && f->nmv == f->nv && f->nv ? mo_want : 0;
     Uint32 mvb = mo ? f->nmv * 3 * (Uint32)sizeof(float) : 0;
@@ -2164,7 +2348,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
     if (mvb)
         SDL_memcpy(m + o_mv, f->mv, mvb);
     SDL_memcpy(m + o_v, f->v, vb);
-    tween_apply(f, (view_gpu_vertex *)(void *)(m + o_v));
+    tween_apply(f, (view_gpu_vertex *)(void *)(m + o_v), tw_t);
     SDL_memcpy(m + o_s, f->st, sb);
     /* the target pictures this frame's passes into textures are drawn into below (section 78): made
      * here, where the frame's states that name one are checked against them */
@@ -2178,8 +2362,10 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
     SDL_memcpy(m + o_vol, f->vol_xyz, volb);
     if (litb)
         SDL_memcpy(m + o_lit, f->lit, litb);
-    if (lsb)
-        SDL_memcpy(m + o_ls, f->lights, lsb);
+    if (ls_own)
+        SDL_memcpy(m + o_ls, f->lights, ls_own);
+    if (tween_light_on)
+        tween_light(f, (view_gpu_vertex *)(void *)(m + o_v), (float *)(void *)(m + o_lit), (float *)(void *)(m + o_ls), tw_t);
     SDL_UnmapGPUTransferBuffer(gpu, xfer);
 
     SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);

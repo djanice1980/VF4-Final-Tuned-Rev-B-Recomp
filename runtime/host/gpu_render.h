@@ -67,6 +67,11 @@ void gpu_render_tween_stats(unsigned *frames, unsigned *cuts, Uint64 *verts, Uin
  * gpu_render_tween_last: what the last call of gpu_render_frame drew: 0 nothing, 1 a frame halfway,
  * 2 that frame as it is, 3 a frame once. The stats: how many of each of 1, 2 and 3 */
 void gpu_render_tween_pace(int on);
+/* Section 146: a picture between two frames is lit as the scene stood between them (on, as it starts) or
+ * by this frame's normals and lights alone (off: section 144's picture, to compare). The frames whose
+ * lights were put between, the light sets made for them, the vertices */
+void gpu_render_tween_light(int on);
+void gpu_render_tween_light_stats(Uint64 *frames, Uint64 *sets, Uint64 *verts);
 int gpu_render_tween_last(void);
 void gpu_render_tween_pace_stats(unsigned *half, unsigned *full, unsigned *whole);
 /* Section 120. With the vectors on, each frame handed to gpu_render_frame is asked whether it is a cut: a

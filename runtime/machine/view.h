@@ -238,6 +238,25 @@ typedef struct view_gpu_frame {
      * 0: drawn whichever way it turns. One for every three vertices */
     const signed char *face;
     u32 nface;                          /* nv / 3, or 0 */
+    /* recomp (the picture between two frames, lit: docs/design.md section 146): with view_host_tween on
+     * and the lights the host's (view_host_gpu_lighting), what lit the frame before, so that the host can
+     * light a picture between the two as the scene stood then.
+     * mn: each of v's vertices' normal in that frame (three floats, length 1, the game's view space);
+     * 0, 0, 0: not known (the vertex is not lit by the host, or its strip record was not in that frame).
+     * lit_was: for each strip record of lit, VIEW_GPU_WAS_FLOATS floats: 1 when the record was found in
+     * that frame and the host lights it; that frame's projection for it (sx, cx, sy, cy: a pixel is
+     * cx + sx X / Z, cy + sy Y / Z, so with mv the point it was lit at is X = (mv[0] - cx mv[2]) / sx,
+     * Y = (mv[1] - cy mv[2]) / sy, Z = mv[2]); its light set's number in lights_was; 1 when its texture
+     * coordinates come from the normal, and what was added to them then (u, v: a coordinate was
+     * (n + 1) / 2 plus that); three spare.
+     * lights_was: that frame's light sets, as lights has this frame's */
+    const float *mn;
+    u32 nmn;                            /* vertices: nv, or 0 */
+    const float *lit_was;
+    u32 nlit_was;                       /* floats */
+    const float *lights_was;
+    u32 nlights_was;                    /* floats */
+#define VIEW_GPU_WAS_FLOATS 12
     unsigned mv_from;
     u32 mv_jobs, mv_found;
     /* recomp (section 118): the host's own, 0 as the frame comes: how far the host shifts the 3D

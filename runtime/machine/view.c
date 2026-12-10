@@ -400,6 +400,8 @@ typedef struct scene {
     int gl_on;
     float *gl_rec;
     u32 gl_cap;
+    float *tw_rec;                      /* recomp (section 146): view.h's lit_was, a record for each strip */
+    u32 tw_cap;
     u8 *vcopy;
     u32 vcopy_n, vcopy_cap;
     vtri *vt[2];                        /* 0: the opaque list's volumes, 1: the translucent list's */
@@ -1631,7 +1633,47 @@ static void tri_view(tlctx *c, const vv *a, const vv *b, const vv *cc, int keep)
 typedef struct mjob {
     const float *m;         /* that frame's vertex matrix for it (12) and its projection (sx, cx, sy, cy); NULL: none */
     const u8 *v;            /* its vertices as they were then; NULL: the same bytes as now */
+    /* recomp (section 146): what lit it then: its normal matrix, what was added to its environment-mapped
+     * coordinates, its light set's number among that frame's */
+    const float *nm;
+    float env_u, env_v;
+    u32 ls;
 } mjob;
+
+/* recomp (section 146): a normal of length 1 in two floats (an octahedron's faces laid flat) and back.
+ * A vertex the GPU lights has two colour floats it does not use (a and oa), and its normal of the frame
+ * before goes there; such a vertex is never cut (section 98), so nothing ever lies between two of them */
+static inline void oct_put(float x, float y, float z, float *a, float *b)
+{
+    float s = fabsf(x) + fabsf(y) + fabsf(z);
+    if (!(s > 0)) {
+        *a = *b = 8.0f;
+        return;
+    }
+    x /= s;
+    y /= s;
+    if (z < 0) {
+        float ox = (1.0f - fabsf(y)) * (x < 0 ? -1.0f : 1.0f), oy = (1.0f - fabsf(x)) * (y < 0 ? -1.0f : 1.0f);
+        x = ox;
+        y = oy;
+    }
+    *a = x;
+    *b = y;
+}
+
+static inline void oct_get(float a, float b, float *n)
+{
+    float z = 1.0f - fabsf(a) - fabsf(b);
+    if (z < 0) {
+        float ox = (1.0f - fabsf(b)) * (a < 0 ? -1.0f : 1.0f), oy = (1.0f - fabsf(a)) * (b < 0 ? -1.0f : 1.0f);
+        a = ox;
+        b = oy;
+    }
+    float len = sqrtf(a * a + b * b + z * z);
+    n[0] = a / len;
+    n[1] = b / len;
+    n[2] = z / len;
+}
 static mjob *mo_use;        /* a strip record's, while mo_live */
 static int mo_live;         /* the scene being drawn is given them */
 
@@ -1691,6 +1733,8 @@ static void strip_job(scene *sc, sjob *j)
      * vertices then where the game has moved them since */
     const float *pm = mo_live ? mo_use[j - sc->jobs].m : NULL;
     const u8 *pv = mo_live ? mo_use[j - sc->jobs].v : NULL;
+    /* recomp (section 146): its normal matrix then, while the host asks for a picture between */
+    const float *pnm = pm && tw_live ? mo_use[j - sc->jobs].nm : NULL;
 again:;
     int keep = j->keep, odd = 0;
     vv first, before, prev;             /* the strip's first vertex, and the last two */
@@ -1774,6 +1818,14 @@ again:;
                     gx = gy = gz = 0;
                 v.r = gx; v.g = gy; v.b = gz; v.a = 0;
                 v.or_ = v.X; v.og = v.Y; v.ob = v.Z; v.oa = 0;
+                v.a = 8.0f;             /* (section 146: no normal of the frame before) */
+                if (pnm) {
+                    /* recomp (section 146): the normal it had in the frame before */
+                    u32 was = pv ? *(const u32 *)(pv + (size_t)i * (size_t)size) : ctl;
+                    float wx = (float)(s8)was, wy = (float)(s8)(was >> 8), wz = (float)(s8)(was >> 16);
+                    oct_put(wx * pnm[0] + wy * pnm[1] + wz * pnm[2], wx * pnm[3] + wy * pnm[4] + wz * pnm[5],
+                            wx * pnm[6] + wy * pnm[7] + wz * pnm[8], &v.a, &v.oa);
+                }
                 if (j->env && len > 0) {
                     v.u = (gx + 1.0f) * 0.5f + xf->env_u;
                     v.v = (gy + 1.0f) * 0.5f + xf->env_v;
@@ -1975,6 +2027,21 @@ again:;
         c.spare = tri_spare(j->count);
         p = sc->vcopy + j->voff;
         goto again;
+    }
+    if (tw_live && sc->gl_on) {
+        /* recomp (section 146): what the host needs to light this strip as in the frame before (view.h,
+         * lit_was). gpu_export adds the wide picture's shift to the projection's center */
+        float *was = sc->tw_rec + (size_t)(j - sc->jobs) * VIEW_GPU_WAS_FLOATS;
+        memset(was, 0, VIEW_GPU_WAS_FLOATS * sizeof(float));
+        if (gl && pnm) {
+            const mjob *u = &mo_use[j - sc->jobs];
+            was[0] = 1.0f;
+            memcpy(was + 1, pm + 12, 4 * sizeof(float));
+            was[5] = (float)u->ls;
+            was[6] = j->env ? 1.0f : 0.0f;
+            was[7] = u->env_u;
+            was[8] = u->env_v;
+        }
     }
     sc->runs[j->k][j->run].n = c.n;
 }
@@ -3826,6 +3893,8 @@ static float *gpu_mv;                   /* recomp (section 117): where each of g
 static u32 gpu_mv_cap;
 static signed char *gpu_face;            /* recomp (section 144): each of gpu_v's triangles' (view.h) */
 static u32 gpu_face_cap;
+static float *gpu_mn;                   /* recomp (section 146): each of gpu_v's vertices' normal then (view.h) */
+static u32 gpu_mn_cap;
 
 static void gpu_tri(const scene *sc, const dtri *d, u32 list, float *zmax, u32 solid)
 {
@@ -3852,6 +3921,8 @@ static void gpu_tri(const scene *sc, const dtri *d, u32 list, float *zmax, u32 s
         GROW(gpu_mv, gpu_mv_cap, (gpu_v_n + 3) * 3);
         GROW(gpu_face, gpu_face_cap, gpu_v_n / 3 + 1);
         gpu_face[gpu_v_n / 3] = (signed char)d->face;
+        if (tw_live)
+            GROW(gpu_mn, gpu_mn_cap, (gpu_v_n + 3) * 3);
     }
     for (int i = 0; i < 3; i++) {
         const rv *p = &d->v[i];
@@ -3869,6 +3940,12 @@ static void gpu_tri(const scene *sc, const dtri *d, u32 list, float *zmax, u32 s
                 q[0] = p->x * w;
                 q[1] = p->y * w;
                 q[2] = w;
+            }
+            if (tw_live) {              /* recomp (section 146) */
+                float *n = &gpu_mn[gpu_v_n * 3];
+                n[0] = n[1] = n[2] = 0;
+                if (d->gl && p->a < 4.0f)
+                    oct_get(p->a, p->oa, n);
             }
         }
         view_gpu_vertex *o = &gpu_v[gpu_v_n++];
@@ -3956,7 +4033,32 @@ typedef struct hjob {                   /* a strip record of the frame before */
     u16 size, format;
     u8 taken;
     float m[16], at[3];                 /* the vertex matrix and sx, cx, sy, cy; its first vertex before the eye */
+    float n[9], env[2];                 /* recomp (section 146): its normal matrix, its environment offsets */
+    u32 ls;                             /* and its light set, of mo_sets */
 } hjob;
+/* recomp (section 146): the frame before's light sets, as view_gpu_frame.lights has them */
+static float *mo_sets;
+static u32 mo_sets_n, mo_sets_cap;
+
+static u32 sets_fill(const scene *sc, float *sets)
+{
+    u32 n = 0;
+    for (u32 i = 0; i < sc->ls_n; i++) {
+        const lightset *s = &sc->ls[i];
+        sets[n++] = s->amb[0]; sets[n++] = s->amb[1]; sets[n++] = s->amb[2];
+        /* recomp (sections 93 and 98): 1 when what is over full goes into the offset color */
+        sets[n++] = s->over ? 1.0f : 0.0f;
+        for (int k = 0; k < 15; k++) {
+            const light *l = &s->l[k];
+            sets[n++] = l->col[0]; sets[n++] = l->col[1]; sets[n++] = l->col[2];
+            sets[n++] = (float)((l->on ? 1 : 0) | (l->point ? 2 : 0) | (l->linear ? 4 : 0));
+            sets[n++] = l->dir[0]; sets[n++] = l->dir[1]; sets[n++] = l->dir[2]; sets[n++] = l->ka;
+            sets[n++] = l->pos[0]; sets[n++] = l->pos[1]; sets[n++] = l->pos[2]; sets[n++] = l->kb;
+            sets[n++] = l->ck; sets[n++] = l->cb; sets[n++] = (float)l->dmode; sets[n++] = (float)l->route;
+        }
+    }
+    return n;
+}
 #define MO_BUCKETS 4096u
 static hjob *mo_hist;
 static u32 mo_hist_n, mo_hist_cap, mo_head[MO_BUCKETS];
@@ -4044,6 +4146,11 @@ static void motion_begin(scene *sc)
             mo_use[i].v = other->voff != ~0u ? mo_bytes + other->voff : NULL;
             mo_found++;
         }
+        const hjob *was = same ? same : other;
+        mo_use[i].nm = was ? was->n : NULL;     /* recomp (section 146) */
+        mo_use[i].env_u = was ? was->env[0] : 0;
+        mo_use[i].env_v = was ? was->env[1] : 0;
+        mo_use[i].ls = was ? was->ls : 0;
     }
     mo_live = 1;
     tw_live = __atomic_load_n(&tw_on, __ATOMIC_RELAXED);
@@ -4073,6 +4180,10 @@ static void motion_end(const scene *sc)
         h->m[13] = xf->cx;
         h->m[14] = xf->sy;
         h->m[15] = xf->cy;
+        memcpy(h->n, xf->n, sizeof h->n);       /* recomp (section 146) */
+        h->env[0] = xf->env_u;
+        h->env[1] = xf->env_v;
+        h->ls = j->ls;
         memcpy(h->at, mo_at + 3 * (size_t)i, sizeof h->at);
         h->voff = ~0u;
         if (!mo_same[i]) {              /* vertices that were not the frame before's: the next frame may ask for them */
@@ -4085,6 +4196,8 @@ static void motion_end(const scene *sc)
         h->next = mo_head[h->key % MO_BUCKETS];
         mo_head[h->key % MO_BUCKETS] = i + 1;
     }
+    GROW(mo_sets, mo_sets_cap, (sc->ls_n + 1) * VIEW_GPU_LIGHTSET_FLOATS);
+    mo_sets_n = sets_fill(sc, mo_sets);
     mo_hist_n = n;
     mo_hist_frame = machine_frame;
     mo_hist_have = 1;
@@ -4388,22 +4501,8 @@ static void gpu_export(scene *sc)
     if (sc->gl_on || rt) {              /* recomp (section 67): the strip records and the light sets */
         static float *sets;
         static u32 sets_cap;
-        u32 n = 0;
         GROW(sets, sets_cap, (sc->ls_n + 1) * VIEW_GPU_LIGHTSET_FLOATS + VIEW_RT_FOG_FLOATS);
-        for (u32 i = 0; i < sc->ls_n; i++) {
-            const lightset *s = &sc->ls[i];
-            sets[n++] = s->amb[0]; sets[n++] = s->amb[1]; sets[n++] = s->amb[2];
-            /* recomp (sections 93 and 98): 1 when what is over full goes into the offset color */
-            sets[n++] = s->over ? 1.0f : 0.0f;
-            for (int k = 0; k < 15; k++) {
-                const light *l = &s->l[k];
-                sets[n++] = l->col[0]; sets[n++] = l->col[1]; sets[n++] = l->col[2];
-                sets[n++] = (float)((l->on ? 1 : 0) | (l->point ? 2 : 0) | (l->linear ? 4 : 0));
-                sets[n++] = l->dir[0]; sets[n++] = l->dir[1]; sets[n++] = l->dir[2]; sets[n++] = l->ka;
-                sets[n++] = l->pos[0]; sets[n++] = l->pos[1]; sets[n++] = l->pos[2]; sets[n++] = l->kb;
-                sets[n++] = l->ck; sets[n++] = l->cb; sets[n++] = (float)l->dmode; sets[n++] = (float)l->route;
-            }
-        }
+        u32 n = sets_fill(sc, sets);
         if (sc->gl_on) {
             f.lit = sc->gl_rec;
             f.nlit = sc->jobs_n * VIEW_GPU_LIT_FLOATS;
@@ -4423,6 +4522,16 @@ static void gpu_export(scene *sc)
         f.nmv = gpu_v_n;
         f.face = tw_live ? gpu_face : NULL;     /* section 144 */
         f.nface = tw_live ? gpu_v_n / 3 : 0;
+        if (tw_live && sc->gl_on && gpu_v_n) {  /* section 146 */
+            for (u32 i = 0; i < sc->jobs_n; i++)
+                sc->tw_rec[(size_t)i * VIEW_GPU_WAS_FLOATS + 2] += (float)draw_ox;
+            f.mn = gpu_mn;
+            f.nmn = gpu_v_n;
+            f.lit_was = sc->tw_rec;
+            f.nlit_was = sc->jobs_n * VIEW_GPU_WAS_FLOATS;
+            f.lights_was = mo_sets;
+            f.nlights_was = mo_sets_n;
+        }
         f.mv_from = mo_from;
         f.mv_jobs = sc->jobs_n;
         f.mv_found = mo_found;
@@ -4816,6 +4925,8 @@ static void scene_draw(scene *sc, int to_texture)
     int mo = gpu && !to_texture && __atomic_load_n(&mo_on, __ATOMIC_RELAXED);
     if (mo)
         motion_begin(sc);
+    if (tw_live && sc->gl_on)           /* recomp (section 146) */
+        GROW(sc->tw_rec, sc->tw_cap, (sc->jobs_n + 1) * VIEW_GPU_WAS_FLOATS);
     pool_run(strip_job_item, (int)sc->jobs_n, sc);
     /* the translucent list from the back to the front */
     sc->order_n = 0;
