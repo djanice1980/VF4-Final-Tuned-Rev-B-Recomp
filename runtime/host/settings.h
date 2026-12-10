@@ -74,9 +74,9 @@ enum { PACING_GAME, PACING_SCREEN, PACING_OFF, PACING_SMOOTH, PACINGS };
  * the game hands to the screen. Off: one at every refresh of the screen, as
  * ever (each frame twice at 120 Hz); 60: one for each frame of the game;
  * Auto (the default): Off, and 60 while VRR is in use. Section 150: 90, 120,
- * 144 and 180 are 60 too, and with Game clock + interpolation that many pictures
+ * 144, 180 and 240 are 60 too, and with Game clock + interpolation that many pictures
  * a second (settings_limiter_rate) */
-enum { LIMITER_AUTO, LIMITER_OFF, LIMITER_ON, LIMITER_90, LIMITER_120, LIMITER_144, LIMITER_180, LIMITERS };
+enum { LIMITER_AUTO, LIMITER_OFF, LIMITER_ON, LIMITER_90, LIMITER_120, LIMITER_144, LIMITER_180, LIMITER_240, LIMITERS };
 /* how far under a screen's rate the limit stays: the game's 60 frames need a
  * screen of 63 Hz or more for the limiter or VRR to be used */
 #define SETTINGS_LIMIT_UNDER 3.0f
@@ -324,7 +324,7 @@ void settings_profile_apply(settings *s, int p);
  * whose they are, else CUSTOM */
 void settings_profile_settle(settings *s);
 extern const char *const settings_pacing_name[PACINGS];       /* "game", "screen", "off", "interpolate" (settings.txt's) */
-extern const char *const settings_limiter_name[LIMITERS];     /* "auto", "off", "60", "90", "120", "144", "180" (settings.txt's) */
+extern const char *const settings_limiter_name[LIMITERS];     /* "auto", "off", "60", "90", "120", "144", "180", "240" (settings.txt's) */
 int settings_limiter_rate(int limiter);         /* the pictures a second a choice names (60 and up), 0 for Auto and Off */
 
 /* The frame limiter and VRR as the game goes by them (docs/design.md section

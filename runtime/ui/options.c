@@ -128,7 +128,7 @@ const option_info options[OPT_COUNT] = {
                       "How many pictures a second the game hands to the screen. Off: one at every refresh of "
                       "the screen (each frame twice at 120 Hz). 60: one for each frame of the game, which is "
                       "less work and the evener way where pictures reach the screen slowly (an external "
-                      "graphics card). Auto: Off, and 60 while VRR is in use. 90 to 180: with Game clock + "
+                      "graphics card). Auto: Off, and 60 while VRR is in use. 90 to 240: with Game clock + "
                       "interpolation, that many pictures a second on a faster screen; else as 60.", 0 },
     [OPT_VRR] = { "VRR",
                   "Turn this on when the screen's variable refresh rate (G-Sync, FreeSync, HDMI VRR) is on in "
@@ -410,7 +410,7 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
         break;
     }
     case OPT_LIMITER: {
-        static const char *const lm[LIMITERS] = { "Auto", "Off", "60", "90", "120", "144", "180" };
+        static const char *const lm[LIMITERS] = { "Auto", "Off", "60", "90", "120", "144", "180", "240" };
         SDL_strlcpy(buf, lm[s->limiter], n);
         break;
     }

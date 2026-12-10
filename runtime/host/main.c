@@ -3738,7 +3738,7 @@ static int smooth_could(float hz)
 }
 
 /* Section 150: what the limiter and VRR come to with interpolation chosen. Auto is Off (interpolation is a
- * picture at every refresh); 60 stays one picture a frame, so no interpolation; 90, 120, 144 and 180 are that
+ * picture at every refresh); 60 stays one picture a frame, so no interpolation; 90, 120, 144, 180 and 240 are that
  * many pictures a second where the screen is faster by SETTINGS_LIMIT_UNDER, and Off where it is not (a
  * picture at every refresh is no more than that many). *rate: the pictures a second, 0 for one a frame */
 static int limit_decide(int full, float hz, int *rate)
@@ -3807,7 +3807,7 @@ static void limit_note(int vrr, char *buf, size_t n)
             SDL_snprintf(buf, n, "Not in use: Frame limiter is Off, so a picture goes out at every refresh.");
         else if (could && cfg_.limiter == LIMITER_AUTO)
             SDL_snprintf(buf, n, "Not in use: interpolation with Frame limiter on Auto is a picture at every refresh. "
-                         "Choose 90, 120, 144 or 180 there.");
+                         "Choose 90 to 240 there.");
         else if (full && !tight && !in_use)
             SDL_snprintf(buf, n, "Not in use: Frame limiter's %d is no less than this screen's %.0f Hz.", named,
                          (double)hz);
@@ -3833,7 +3833,7 @@ static void limit_note(int vrr, char *buf, size_t n)
     } else if (named > 60) {
         SDL_snprintf(buf, n, "In use: %d pictures a second, with interpolation.", rate);
     } else if (named == 60 && could) {
-        SDL_snprintf(buf, n, "In use: one picture a frame, so no interpolation. For it choose 90 to 180, or Off.");
+        SDL_snprintf(buf, n, "In use: one picture a frame, so no interpolation. For it choose 90 to 240, or Off.");
     }
 }
 
@@ -3845,7 +3845,7 @@ static void limit_note(int vrr, char *buf, size_t n)
  * screen's; a rate within a hundredth of a whole number of refreshes to a frame is taken for that).
  * Under SMOOTH_LO there is next to nothing between two frames to show. And not with
  * the software renderer, in a two-PC game, with the frame limiter at 60 (one picture a frame; section
- * 150: at 90 to 180 it runs, that many pictures a second: limit_decide),
+ * 150: at 90 to 240 it runs, that many pictures a second: limit_decide),
  * with Frame skip (a frame every other blank) or with ray tracing (its rays go by the frame's own
  * places). smooth_why: 0 when it runs, else why not; looked at SMOOTH_LOOK_NS apart */
 #define SMOOTH_LOOK_NS 250000000ull
@@ -3902,7 +3902,7 @@ static void smooth_text(int why, char *buf, size_t n)
     case SMOOTH_SOFTWARE: SDL_snprintf(buf, n, "No interpolation with the software renderer: Game clock is used."); break;
     case SMOOTH_SESSION: SDL_snprintf(buf, n, "No interpolation in a two-PC game: Game clock is used."); break;
     case SMOOTH_LIMIT:
-        SDL_snprintf(buf, n, "No interpolation with Frame limiter at 60: one picture a frame. Choose 90 to 180, or Off.");
+        SDL_snprintf(buf, n, "No interpolation with Frame limiter at 60: one picture a frame. Choose 90 to 240, or Off.");
         break;
     case SMOOTH_SKIP: SDL_snprintf(buf, n, "No interpolation with Frame skip: Game clock is used."); break;
     case SMOOTH_RAYS: SDL_snprintf(buf, n, "No interpolation with ray tracing: Game clock is used."); break;

@@ -14178,19 +14178,19 @@ use, since section 112's limiter hands over one picture a frame. So a
 VRR screen had no interpolation at all, and a 240 Hz screen could have
 it only at 240 pictures a second, four scenes a frame.
 
-**The setting.** Frame limiter has four more values: 90, 120, 144 and
-180 (`settings_limiter_rate`). `limit_decide` says what the limiter
+**The setting.** Frame limiter has five more values: 90, 120, 144,
+180 and 240 (`settings_limiter_rate`). `limit_decide` says what the limiter
 comes to with Game clock + interpolation chosen and nothing else
 against it (`smooth_could`):
 
 - Auto: Off, VRR or not. Interpolation is a picture at every refresh.
 - 60: one picture a frame, so no interpolation (the note says to
   choose a higher value or Off).
-- 90 to 180: that many pictures a second, where the screen's rate less
+- 90 to 240: that many pictures a second, where the screen's rate less
   3 is no less; else Off, a picture at every refresh, which is no more
   than was asked for.
 
-Without interpolation the four are 60. With VRR in use the screen is
+Without interpolation the five are 60. With VRR in use the screen is
 taken to follow the rate, as it follows 60 in section 112.
 
 **The turn.** The window's thread makes a turn every 1/rate of a
@@ -14214,6 +14214,7 @@ the Radeon, the Linux game in a window:
 | 120 | 8.33 ms, 8.25, 8.43 | 0.500 | 0 |
 | 144 | 6.95 ms, 6.88, 7.02 | 0.417 | 0 |
 | 180 | 5.55 ms, 5.49, 5.63 | 0.333 | 0 |
+| 240 (a 360 Hz screen) | 4.17 ms, 4.10, 4.24 | 0.250 | 0 |
 
 Every present had a new picture. The steps are evener than a
 refresh's own under gamescope (section 149's 120 Hz: 7.50 to 9.25 ms),

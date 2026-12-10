@@ -378,7 +378,7 @@ the game's 60 frames a second meet the screen's refresh.
   every refresh, four times a frame at 240 Hz. It needs the GPU
   renderer, and is not used in a two-PC game, with Frame limiter at 60,
   with Frame skip or with ray tracing: Game clock is used then, and the
-  game's menu says why. With Frame limiter at 90, 120, 144 or 180 it
+  game's menu says why. With Frame limiter at 90, 120, 144, 180 or 240 it
   draws that many pictures a second and no more (below). Shadows and the
   2D layer still move 60 times a second.
 - **Screen refresh** (0.5.12's way): on a screen at 60 Hz or a multiple of
@@ -432,7 +432,7 @@ VRR), and for a PC whose pictures reach the screen slowly.
   way where the PC does not keep up (an external graphics card with the
   screen on another chip: at 3840 x 2160 every frame was up for the same
   time with it, a third to two thirds of them without; ray tracing at
-  that size it does not help). 90, 120, 144 and 180 are for Game clock +
+  that size it does not help). 90, 120, 144, 180 and 240 are for Game clock +
   interpolation: that many pictures a second, each at its own time, on a
   screen faster than that. It is how to hold the drawing to 120 pictures
   on a 240 Hz screen, and how a VRR screen gets interpolation: it follows
@@ -891,7 +891,7 @@ a two-PC game each PC plays its own.
   japan: the board's region, as the cabinet's BIOS gives it), `latency`
   (auto | on | off: a two-PC game's latency optimization; default auto),
   `pacing` (game | screen | off | interpolate: Frame pacing, above; default game.
-  0.5.12's `pace = timer` is read as off), `limiter` (auto | off | 60 | 90 | 120 | 144 | 180: the
+  0.5.12's `pace = timer` is read as off), `limiter` (auto | off | 60 | 90 | 120 | 144 | 180 | 240: the
   Frame limiter, above; default auto) and `vrr` (off | on: VRR, above;
   default off),
   `lighting` (gpu | cpu: which chip works out the lights with the GPU
