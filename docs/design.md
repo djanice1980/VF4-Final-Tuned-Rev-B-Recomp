@@ -14466,3 +14466,11 @@ other stage's water (a stage whose water moves another way is as it
 was). The ray tracer's own copy of the scene has this frame's texture
 coordinates and the new texture alone. A shadow volume's cut and the
 software renderer know nothing of either.
+
+**Release 0.5.45's own check** (the games the zips built, hidden screens
+at 120 and 144 Hz, Radeon 8060S). Without ray tracing the pace is as in
+section 151. With ray tracing at Medium (7.4 to 8.0 ms a trace, once a
+frame) a new picture came at 99.5% of the refreshes, but less evenly:
+about 81% of them one refresh after the one before at 120 Hz, about 60%
+at 144 Hz, and 10 to 80 of 2,230 frames were not drawn. The picture
+that waits for the rays comes late. Not looked into.
