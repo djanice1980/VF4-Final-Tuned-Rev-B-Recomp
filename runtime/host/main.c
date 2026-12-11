@@ -107,6 +107,8 @@
  *   --tween-shadows 0, --tween-2d 0   for tests: the shadows, the 2D layer are left with the game's
  *                     frames in a picture between two (section 151)
  *   --tween-rays 0    for tests: such a picture takes the traced light at each pixel's own place (section 152)
+ *   --tween-mirror 0  for tests: such a picture takes what the water mirrors where the water's surface is in
+ *                     the frame, not where the mirrored points are (section 156)
  *   --tween-fade 0    for tests: a texture changed for another is not mixed with the one before it (section 153)
  *   --tween-shots F N PREFIX  with it: every picture drawn of the N frames from vertical blank F on,
  *                     as PREFIX-<blank>-<half|full|once>.bmp
@@ -5046,6 +5048,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--tween-2d") && v) tween_flat_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween-fade") && v) tween_fade_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween-rays") && v) gpu_render_tween_rays_test(atoi(argv[++i]));
+        else if (!strcmp(a, "--tween-mirror") && v) gpu_render_tween_mirror_test(atoi(argv[++i]));
         else if (!strcmp(a, "--tween-shots") && i + 3 < argc) {
             tween_shots_from = (unsigned)strtoul(argv[++i], NULL, 10);
             tween_shots_n = (unsigned)strtoul(argv[++i], NULL, 10);
@@ -6735,6 +6738,9 @@ int main(int argc, char **argv)
         if (ra || rh)     /* section 152 */
             logf_("tween rays: %llu pictures short of their frame took the traced light from where their points are in it; "
                   "%llu pictures took the light of a frame traced before", (unsigned long long)rh, (unsigned long long)ra);
+        if (gpu_render_tween_mirror_stats())    /* section 156 */
+            logf_("tween mirror: in %llu of those pictures what the water mirrors was read where the mirrored points are",
+                  (unsigned long long)gpu_render_tween_mirror_stats());
         if (gpu_render_tween_scroll_stats())    /* section 153 */
             logf_("tween scroll: %llu triangles' scrolling texture was put between its two frames'",
                   (unsigned long long)gpu_render_tween_scroll_stats());

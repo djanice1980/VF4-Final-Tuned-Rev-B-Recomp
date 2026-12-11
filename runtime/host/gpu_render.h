@@ -104,6 +104,10 @@ Uint64 gpu_render_tween_fade_stats(void);
 void gpu_render_tween_fade_test(int on);
 /* for a test: 0: a picture short of its frame takes the traced light at each pixel's own place, to compare */
 void gpu_render_tween_rays_test(int on);
+/* section 156: the pictures short of their frame in which what the water mirrors was read where the mirrored
+ * points are in the frame (the camera's move known); and for a test: 0: read where the water's surface is */
+Uint64 gpu_render_tween_mirror_stats(void);
+void gpu_render_tween_mirror_test(int on);
 /* Section 120. With the vectors on, each frame handed to gpu_render_frame is asked whether it is a cut: a
  * frame the picture before says nothing about (no frame before; another scene: under half of its strip
  * records were in the frame before; another camera: over half of the 3D scene's vertices moved more than an

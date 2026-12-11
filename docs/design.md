@@ -14596,4 +14596,91 @@ between them: the pond's mean color goes evenly from picture to picture,
 and the pixels where such a picture is far from both its frames while
 they agree are single pixels of fine texture spread over the whole
 picture, none gathered in the water. The maintainer's own view was not
-matched (a fight by hand, 4x, a trace of 13 ms). Open.
+matched (a fight by hand, 4x, a trace of 13 ms). Open then; found:
+section 156.
+
+## 156. What the water mirrors, between two frames (2026-12-11)
+
+The report section 155 left open, said again with what was missing:
+"The water flickers, it works fine with RT off. It is on every level but
+only happens when panning."
+
+**Cause.** With ray tracing the rays are sent once a frame, and a picture
+short of its frame takes the traced pictures at the place each of its
+points has in the frame (section 152). For light and shadow on a surface
+that is right: they lie on the surface. What water mirrors does not. The
+mirrored scene is the stage once more under the water's plane, each of
+its points as far behind the water as the real one is before it, and when
+the camera travels such a point crosses the picture as something that far
+off does, not as the water's surface does. So a picture between two
+frames had the mirror's picture where the surface had carried it, the
+frame itself had it right, and the picture after that was off again: back
+and forth 60 times a second, by half the difference of the two motions.
+A camera that only turns moves everything alike, and nothing showed;
+the game's camera circles the fighters, which is travel.
+
+Measured on the harbor (`work/sync-kit/s161.sh`: a frame drawn where the
+scene stood a frame before, `--tween 0`, against that frame; 1708 x 960,
+an unplayed fight, vertical blank 8002, where the camera travels 0.075
+units a frame): the mirrored windows in the water stood 4 pixels from
+their place.
+
+**The fix.**
+
+- The tracers' third output (the eye rays' lengths) has two floats a
+  pixel now. The second: where the pixel shows the water's mirror, how
+  far the mirrored point lies before the eye along the same ray (the
+  eye's ray to the water and the mirror's ray from there, added; 100000
+  when the mirror's ray left the scene), else 0. `rt_light.comp`,
+  `rt_light.hlsl`; the filter reads the first as before. The renderer's
+  texture for it is of two floats, and it is made and filled at High
+  quality too when pictures between frames are on (before: only where the
+  traced picture is smaller than the drawn one).
+- The machine's view says how the stage stood before the eye in the frame
+  before (`view.h`, `cam_was`): a strip record's matrix of then times the
+  inverse of its matrix of now is the same twelve numbers for every
+  record of something that stands still in the stage, and the move that
+  the records with the most vertices agree on is taken. Not the water's
+  own record's: the harbor's water does not move as its stage does (its
+  record gave no move at all while the stage's vertices moved).
+- `rt_fill.frag` and `rt_apply.frag` (and their DirectX twins), in a
+  picture short of its frame, where the traced pixel at the surface's
+  place shows the mirror: the place in the frame from where the mirrored
+  point comes to this pixel is found in three steps (a point that far
+  along the frame's ray is put before this picture's eye, which stands
+  between the two frames' as the vertices do, and the place is moved by
+  how far the point misses the pixel), and the mirror's color and share
+  are read there, of traced pixels that show the mirror. The light on
+  the water itself (a shadow the game lets fall on it) stays the
+  surface's.
+
+`--tween-mirror 0` reads the mirror at the surface's place as before, to
+compare.
+
+**Checked.** Harbor, vertical blank 8002, the frame drawn at the frame
+before's place against that frame, pixels more than 8 levels apart
+(everything that moves by itself, the fighters and their shadows, is in
+both counts):
+
+| | as before | with the fix |
+|---|---|---|
+| Linux, Vulkan, Low (traced at half size) | 107,818 | 84,090 |
+| Linux, Vulkan, High (every pixel traced) | 130,540 | 94,059 |
+| Windows under Proton, DirectX 12, Low | 107,817 | 84,092 |
+
+In the water the mirrored windows stand where the frame before has them
+(1:1 crops compared). Consecutive pictures of the same stretch at half
+the way (`s159.sh`, blanks 7999 to 8001): the mirrored picture's steps
+were 5.75, 4.00, 6.62, 4.88 pixels (long, short, long, short) and are
+5.00, 4.88, 6.00, 5.75. A whole frame's picture is the same byte for byte
+as 0.5.47's (Shrine, three frames). Where the camera only turns (blank
+7985: 0.02 radians a frame) the fix changes under a thousand pixels: the
+mirror was right there before.
+
+**Not done, known.** The maintainer's own fast pan at 4x was not
+replayed: the runs are an unplayed fight, whose camera moves less. A
+fighter's mirror image moves with its frame, as a fighter's shadow does
+(section 152). What a pane of glass mirrors (the floors of some stages)
+is still read at the pane's place. Where the mirrored point's place in
+the frame is covered (a fighter stands before that water), the mirror's
+color comes from the surface's place as before.

@@ -680,8 +680,10 @@ static int run(const view_gpu_frame *f, int w, int h, const rt_quality *q, const
             (!into && vbuf_room(&out_back[i], pixels, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 2)))
             return -1;
     if (vbuf_room(&as_scratch, 5u * (16u << 20), STORAGE | ADDRESS, 0) || vbuf_room(&raw_light, pixels, STORAGE, 0) ||
-        vbuf_room(&raw_refl, pixels, STORAGE, 0) || vbuf_room(&raw_depth, pixels, STORAGE | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0) ||
-        (!into && lengths && vbuf_room(&out_back[2], pixels, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 2)))
+        vbuf_room(&raw_refl, pixels, STORAGE, 0) ||
+        /* (section 156) two floats a pixel: the eye ray's length, and how far a mirrored point lies */
+        vbuf_room(&raw_depth, 2 * pixels, STORAGE | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0) ||
+        (!into && lengths && vbuf_room(&out_back[2], 2 * pixels, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 2)))
         return -1;
     rt_scene_fill(f, &sc, stage[B_TRI].map, stage[B_POS].map, w, h, VIEW_GPU_ARENA, q, pl.pts, pl.npts);
     /* The parts the four groups' structures are built of, one after the other: a group's own triangles of the
@@ -859,7 +861,7 @@ static int run(const view_gpu_frame *f, int w, int h, const rt_quality *q, const
             vkCmdCopyBuffer(cmd, out_gpu[i].b, out_back[i].b, 1, &c);
         }
         if (lengths) {
-            VkBufferCopy c = { 0, 0, pixels };
+            VkBufferCopy c = { 0, 0, 2 * pixels };
             vkCmdCopyBuffer(cmd, raw_depth.b, out_back[2].b, 1, &c);
         }
     }

@@ -393,11 +393,12 @@ static int rt_dx_trace(const view_gpu_frame *f, int w, int h, const rt_quality *
             return -1;
     UINT64 pixels = (UINT64)w * (UINT64)h * 4;
     dbuf *uav[5] = { &raw_light, &raw_refl, &raw_depth, &out_gpu[0], &out_gpu[1] };
+    /* (section 156) the lengths: two floats a pixel (the eye ray's, and how far a mirrored point lies) */
     for (int i = 0; i < 5; i++)
-        if (dbuf_room(uav[i], pixels, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON))
+        if (dbuf_room(uav[i], i == 2 ? 2 * pixels : pixels, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON))
             return -1;
     for (int i = 0; i < (reach ? 3 : 2); i++)
-        if (dbuf_room(&out_back[i], pixels, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, 0))
+        if (dbuf_room(&out_back[i], i == 2 ? 2 * pixels : pixels, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, 0))
             return -1;
     rt_scene_fill(f, &sc, stage[B_TRI].map, stage[B_POS].map, w, h, VIEW_GPU_ARENA, q, NULL, 0);
     memcpy(stage[B_STRIP].map, f->rt_strips, bytes[B_STRIP]);
@@ -488,7 +489,7 @@ static int rt_dx_trace(const view_gpu_frame *f, int w, int h, const rt_quality *
     }
     if (reach) {
         transition(&raw_depth, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
-        ID3D12GraphicsCommandList4_CopyBufferRegion(list, out_back[2].r, 0, raw_depth.r, 0, pixels);
+        ID3D12GraphicsCommandList4_CopyBufferRegion(list, out_back[2].r, 0, raw_depth.r, 0, 2 * pixels);
     }
     settle();
     /* run, and wait */

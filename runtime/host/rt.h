@@ -150,8 +150,10 @@ typedef struct rt_backend {
     void (*texels)(Uint32 at, Uint32 n, const Uint32 *data);
     /* traces the frame for a picture w x h; the results, w * h words each (rt_light.comp's two
      * outputs), stay good until the next call. reach, when not NULL: how far each pixel's eye
-     * ray went as well (w * h floats; 0: it met nothing), which the renderer needs to fill a
-     * traced picture smaller than its own in. 0; 1 when the frame holds nothing for the rays
+     * ray went as well (two floats a pixel: that, 0 when it met nothing, and where the pixel shows
+     * the water's mirror how far the mirrored point lies along the same ray, else 0: docs/design.md
+     * section 156), which the renderer needs to fill a traced picture smaller than its own in, and
+     * for a picture between two frames. 0; 1 when the frame holds nothing for the rays
      * (no results: the frame is drawn without traced light and the tracer goes on; docs/design.md
      * section 108); -1 for a fault, with SDL's error */
     int (*trace)(const struct view_gpu_frame *f, int w, int h, const rt_quality *q, const Uint32 **light, const Uint32 **refl,
@@ -169,7 +171,7 @@ typedef struct rt_backend {
     int (*start_on)(const struct vkshare_dev *on);
     /* trace, with the results written into three images of the renderer's (vkshare.h's textures; reach 0:
      * not wanted) instead of handed back: light's as rt_light.comp's first output's words (a picture of
-     * 10 bits a color), refl's as its second's (8 bits), reach's as floats. The call does not wait for
+     * 10 bits a color), refl's as its second's (8 bits), reach's as two floats a pixel. The call does not wait for
      * the graphics chip: the images hold the results for commands sent to the device's queue after it.
      * *chip_ms: how long the chip worked on the frame traced before this one, by its own clock, which is
      * not in this call's time (0: not known). After start_on only. Returns as trace does */

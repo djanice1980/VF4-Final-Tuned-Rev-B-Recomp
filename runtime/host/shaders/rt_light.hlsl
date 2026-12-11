@@ -46,7 +46,9 @@ StructuredBuffer<float> lf : register(t4);
 StructuredBuffer<uint> tx : register(t5);
 RWStructuredBuffer<uint> lightpix : register(u0);    // the ratio / 4: 10 bits each of red, green, blue
 RWStructuredBuffer<uint> reflpix : register(u1);     // the mirrored color times its share; the share
-RWStructuredBuffer<float> depthpix : register(u2);   // how far the eye's ray went; 0: it met nothing
+RWStructuredBuffer<float2> depthpix : register(u2);  // how far the eye's ray went; 0: it met nothing
+// (section 156) and, where the pixel shows the water's mirror, how far the mirrored point lies before the eye
+// along the same ray (the two rays' lengths; WATER_VFAR when the mirror's ray left the scene); 0: no mirror
 
 static const uint ALL = 3, FIGHTERS = 1;
 // water (a triangle with flag 64: the game gives it its reflection picture; here the rays mirror
@@ -284,6 +286,7 @@ uint base_of(uint g)
 }
 
 struct Hit { bool ok; float t; float2 b; uint tri; };
+#define WATER_VFAR 1e5
 
 RayDesc ray_of(float3 o, float3 d, float tmin, float tmax)
 {
@@ -579,7 +582,7 @@ void main(uint3 id : SV_DispatchThreadID)
     // water: the scene mirrored in its plane, in the place of the game's reflection picture, by
     // the game's own colors for the polygon (mode 3: like the eye's ray, without the water)
     float3 wr = float3(0, 0, 0);
-    float wF = 0.0;
+    float wF = 0.0, wV = 0.0;
     // Section 131 (rt_light.comp says why): what the eye sees through the water's plane, past the game's
     // grid, is water too
     bool wgrid = h.ok && p_mirror.w != 0.0 && (tri[h.tri].flags & 64u) != 0u;
@@ -611,6 +614,7 @@ void main(uint3 id : SV_DispatchThreadID)
         float3 seen = p_mirror_bg.rgb;
         if (q.ok)
             seen = water_fog(radiance(q, Ow, Rw), q.tri, (length(Pw) + q.t) * -d.z);
+        wV = q.ok ? min(length(Pw) + q.t, WATER_VFAR) : WATER_VFAR;
         uint4 wc = uint4(0, 0, 0, 0);
         float3 tint = float3(1, 1, 1), add = float3(0, 0, 0);
         if (wgrid) {
@@ -661,7 +665,7 @@ void main(uint3 id : SV_DispatchThreadID)
             }
         }
     }
-    depthpix[at] = h.ok ? h.t : 0.0;
+    depthpix[at] = float2(h.ok ? h.t : 0.0, wV);
     uint3 l = uint3(clamp(ratio * 0.25, 0.0, 1.0) * 1023.0 + 0.5);
     lightpix[at] = l.x | l.y << 10 | l.z << 20 | 0xc0000000u;
     // the water behind a pane of glass keeps what the glass leaves of it

@@ -642,6 +642,9 @@ static unsigned rt_traced_frame;
 static Uint32 rt_traced_w, rt_traced_h;
 static Uint64 stat_ahead, stat_rt_again;
 static int tween_rays_on = 1;           /* a test's switch (--tween-rays 0: the traced light from each pixel's own place) */
+/* a test's switch (--tween-mirror 0: what the water mirrors from where its surface is, as before section 156) */
+static int tween_mirror_on = 1;
+static Uint64 stat_mirror_cam;          /* pictures between frames drawn with the camera's move known */
 static SDL_GPUBuffer *b_mv;
 static Uint32 b_mv_size;
 static SDL_GPUTexture *t_motion;
@@ -1116,7 +1119,7 @@ int gpu_render_init(SDL_GPUDevice *dev, int scale_)
         smp_texel = SDL_CreateGPUSampler(gpu, &si);
     }
     sh_copy_f = shader(SH(copy_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 1);
-    sh_rt_apply_f = shader(SH(rt_apply_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1, 4);
+    sh_rt_apply_f = shader(SH(rt_apply_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1, 5);
     if (sh_copy_f && sh_rt_apply_f && smp_texel) {
         SDL_zero(p);
         p.vs = sh_rect_v;
@@ -1429,8 +1432,8 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl, int ah)
         t_refl = rt_on_share ? vkshare_texture(gpu, &ti, &t_slot[1]) : SDL_CreateGPUTexture(gpu, &ti);
         ti.format = SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM;
         t_light = rt_on_share ? vkshare_texture(gpu, &ti, &t_slot[0]) : SDL_CreateGPUTexture(gpu, &ti);
-        if (rt > 1) {
-            ti.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+        if (rt > 1 || ah) {     /* section 156: two floats, and for a picture between two frames at every size */
+            ti.format = SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT;
             t_reach = rt_on_share ? vkshare_texture(gpu, &ti, &t_slot[2]) : SDL_CreateGPUTexture(gpu, &ti);
         }
     }
@@ -1442,7 +1445,7 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl, int ah)
     t_ao_made = ao;
     t_rt_made = rt;
     t_mo_made = mo;
-    return t_color && t_ds && (!ao || (t_ao && t_ao_smooth)) && (!rt || (t_color2 && t_light && t_refl)) && (rt <= 1 || t_reach) &&
+    return t_color && t_ds && (!ao || (t_ao && t_ao_smooth)) && (!rt || (t_color2 && t_light && t_refl)) && (!rt || !(rt > 1 || ah) || t_reach) &&
            (!mo || t_motion) && (mo != 1 || t_mdepth) ? 0 : -1;
 }
 
@@ -1664,6 +1667,17 @@ void gpu_render_tween_rays_stats(Uint64 *again, Uint64 *ahead)
 {
     *again = stat_rt_again;
     *ahead = stat_ahead;
+}
+
+/* gpu_render.h (section 156) */
+void gpu_render_tween_mirror_test(int on)
+{
+    tween_mirror_on = on != 0;
+}
+
+Uint64 gpu_render_tween_mirror_stats(void)
+{
+    return stat_mirror_cam;
 }
 
 /* gpu_render.h (section 153) */
@@ -2790,17 +2804,20 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
     if (rdiv > 1 && !(ds_sampled && pl_rt_fill && pl_copy_flat))
         rdiv = 1;
     Uint32 rw = rdiv ? (tw + rdiv - 1) / rdiv : 0, rh = rdiv ? (th + rdiv - 1) / rdiv : 0;
+    const int ah = rdiv && pl_ahead && (tw_pace || tween_t < 1.0f);
+    /* the rays' lengths are wanted: to fill a smaller traced picture in, and (section 156) for the water's
+     * mirror in a picture between two frames */
+    const int reach_want = rdiv > 1 || ah;
     /* The traced pictures' textures the tracer writes itself (section 114): each has its image still.
      * SDL moving one is followed (vkshare.h); one gone is not foreseen, and the targets are made anew */
     if (rdiv && t_shared_made && rdiv == (Uint32)t_rt_made)
-        for (int i = 0; i < (rdiv > 1 ? 3 : 2); i++)
+        for (int i = 0; i < (reach_want ? 3 : 2); i++)
             if (t_slot[i] >= 0 && !vkshare_image(t_slot[i])) {
                 t_remake = 1;
                 if (!stat_share_lost++)
                     SDL_Log("gpu_render: a traced picture's texture lost its image (vertical blank %u): the targets are "
                             "made anew; said once", f->frame);
             }
-    const int ah = rdiv && pl_ahead && (tw_pace || tween_t < 1.0f);
     if (targets(tw, th, ao_want && ao_can, (int)rdiv, mo, dl && up, ah))
         return;
     /* into: this frame's traced pictures go straight into the textures (the tracer is on this device and
@@ -2820,7 +2837,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
         fr = &ft;
     }
     int rt_some = fr->rt_tris ? fr->nrt_tris != 0 : fr->rt_jobs && fr->nrt_strips;   /* something for the rays */
-    for (int i = 0; into && i < (rdiv > 1 ? 3 : 2); i++)
+    for (int i = 0; into && i < (reach_want ? 3 : 2); i++)
         if (!(img[i] = vkshare_image(t_slot[i])))
             into = 0;
     /* ray tracing: the frame's scene traced now. On a device of the tracer's own its pictures are uploaded;
@@ -2845,7 +2862,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
         /* a traced frame's time here: the call, and what the graphics chip then works on it, which the
          * call does not wait for: known a frame late, so the frame before's stands for this one's */
         double chip = 0;
-        int traced = rt_run->trace_into(fr, (int)rw, (int)rh, rq, img[0], img[1], rdiv > 1 ? img[2] : 0, &chip);
+        int traced = rt_run->trace_into(fr, (int)rw, (int)rh, rq, img[0], img[1], reach_want ? img[2] : 0, &chip);
         rt_timed = rt_run;
         if (traced == 0) {
             rt = 1;
@@ -2874,7 +2891,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
         const Uint32 *light = NULL, *refl = NULL;
         const float *reach = NULL;
         Uint64 t0 = rt_t0;
-        Uint32 bytes = rw * rh * 4, parts = rdiv > 1 ? 3 : 2;
+        Uint32 bytes = rw * rh * 4, parts = reach_want ? 4 : 2;     /* the lengths: two floats a pixel */
         if (xfer_rt_size < parts * bytes) {
             if (xfer_rt)
                 SDL_ReleaseGPUTransferBuffer(gpu, xfer_rt);
@@ -2898,14 +2915,14 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
          * a scene comes with vertices that are not numbers, and stopping for that stopped ray
          * tracing for the rest of the run. The frame is drawn as one with no 3D is */
         Uint64 tc0 = SDL_GetTicksNS();
-        int traced = xm ? rt_run->trace(fr, (int)rw, (int)rh, rq, &light, &refl, rdiv > 1 ? &reach : NULL) : 1;
+        int traced = xm ? rt_run->trace(fr, (int)rw, (int)rh, rq, &light, &refl, reach_want ? &reach : NULL) : 1;
         Uint64 tc1 = SDL_GetTicksNS();
         rt_timed = rt_run;
         if (traced == 0) {
             SDL_memcpy(xm, light, bytes);
             SDL_memcpy(xm + bytes, refl, bytes);
             if (reach)
-                SDL_memcpy(xm + 2 * bytes, reach, bytes);
+                SDL_memcpy(xm + 2 * bytes, reach, 2 * bytes);
             rt = 1;
         } else if (traced < 0 && !rt_failed && rt_run->keeps && rt_keep_on()) {
             rt_keep_fell();
@@ -2927,7 +2944,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
             src.offset = bytes;
             dst.texture = t_refl;
             SDL_UploadToGPUTexture(rcp, &src, &dst, true);
-            if (rdiv > 1) {
+            if (reach_want) {
                 src.offset = 2 * bytes;
                 dst.texture = t_reach;
                 SDL_UploadToGPUTexture(rcp, &src, &dst, true);
@@ -3042,6 +3059,19 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
                 SDL_EndGPURenderPass(rp);
                 stat_ahead++;
             }
+            /* Section 156: what the water mirrors, in such a picture: where a point before the frame's eye
+             * is before this picture's, which stands between the frame before (view.h, cam_was) and the
+             * frame as the vertices do: by tw_t of the way */
+            float cam[12] = { 0 };
+            const int cam_ok = ahead && f->cam_was_ok && t_reach && tween_mirror_on;
+            if (cam_ok) {
+                for (int r = 0; r < 3; r++) {
+                    for (int c = 0; c < 3; c++)
+                        cam[4 * r + c] = (1.0f - tw_t) * f->cam_was[3 * c + r] + (r == c ? tw_t : 0.0f);
+                    cam[4 * r + 3] = (1.0f - tw_t) * f->cam_was[9 + r];
+                }
+                stat_mirror_cam++;
+            }
             ct.texture = t_color2;
             ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
             dt.load_op = SDL_GPU_LOADOP_LOAD;
@@ -3059,8 +3089,9 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
                 rp = SDL_BeginGPURenderPass(cmd, &ct, 1, NULL);
                 SDL_BindGPUGraphicsPipeline(rp, pl_rt_fill);
                 SDL_BindGPUFragmentSamplers(rp, 0, five, 6);
-                float fu[12] = { jproj[0], jproj[1], jproj[2], jproj[3], ds, zs, (float)rw / (float)tw,
-                                 (float)rh / (float)th, ahead ? 1.0f : 0.0f, 0, 0, 0 };
+                float fu[24] = { jproj[0], jproj[1], jproj[2], jproj[3], ds, zs, (float)rw / (float)tw,
+                                 (float)rh / (float)th, ahead ? 1.0f : 0.0f, cam_ok ? 1.0f : 0.0f, 0, 0 };
+                SDL_memcpy(fu + 12, cam, sizeof cam);
                 SDL_PushGPUFragmentUniformData(cmd, 0, fu, sizeof fu);
                 rect(cmd, rp, 0, 0, (float)f->w, (float)f->h, f);
                 SDL_EndGPURenderPass(rp);
@@ -3077,9 +3108,11 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
                 rect(cmd, rp, 0, 0, (float)f->w, (float)f->h, f);
                 SDL_BindGPUGraphicsPipeline(rp, pl_rt_apply);
                 SDL_SetGPUStencilReference(rp, 8);
-                SDL_GPUTextureSamplerBinding four[4] = { five[0], five[1], five[2], five[5] };
-                SDL_BindGPUFragmentSamplers(rp, 0, four, 4);
-                float au[4] = { ahead ? ds : 0.0f, 0, 0, 0 };
+                SDL_GPUTextureSamplerBinding four[5] = { five[0], five[1], five[2], five[5],
+                                                         { cam_ok ? t_reach : t_color, smp_texel } };
+                SDL_BindGPUFragmentSamplers(rp, 0, four, 5);
+                float au[20] = { ahead ? ds : 0.0f, cam_ok ? 1.0f : 0.0f, 0, 0, jproj[0], jproj[1], jproj[2], jproj[3] };
+                SDL_memcpy(au + 8, cam, sizeof cam);
                 SDL_PushGPUFragmentUniformData(cmd, 0, au, sizeof au);
                 rect(cmd, rp, 0, 0, (float)f->w, (float)f->h, f);
             }

@@ -14,7 +14,7 @@ cbuffer P : register(b0) {      // rt_light.hlsl's
     int4 p_counts;          // texels; the ratio's neighborhood, in pixels each way (1 to 3)
 };
 StructuredBuffer<uint> light_in : register(t0);     // the ratio / 4, 10 bits a channel
-StructuredBuffer<float> depth : register(t1);       // how far along the eye's ray; 0: nothing
+StructuredBuffer<float2> depth : register(t1);      // x: how far along the eye's ray; 0: nothing
 StructuredBuffer<uint> refl_in : register(t2);      // the mirrored color times its share; the share
 RWStructuredBuffer<uint> light_out : register(u0);
 RWStructuredBuffer<uint> refl_out : register(u1);
@@ -28,7 +28,7 @@ void main(uint3 id : SV_DispatchThreadID)
     if (px.x >= p_size.x || px.y >= p_size.y)
         return;
     int at = px.y * p_size.x + px.x;
-    float zc = depth[at];
+    float zc = depth[at].x;
     if (!(zc > 0.0)) {
         light_out[at] = light_in[at];
         refl_out[at] = refl_in[at];
@@ -42,7 +42,7 @@ void main(uint3 id : SV_DispatchThreadID)
         for (int x = -R; x <= R; x++) {
             int2 q = clamp(px + int2(x, y), int2(0, 0), p_size.xy - 1);
             int qa = q.y * p_size.x + q.x;
-            float z = depth[qa];
+            float z = depth[qa].x;
             if (!(z > 0.0) || abs(z - zc) > 0.04 * zc + 0.01)
                 continue;
             float w = 1.0 / (1.0 + 0.35 * float(x * x + y * y));

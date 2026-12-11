@@ -243,6 +243,16 @@ typedef struct view_gpu_frame {
      * were found in that frame */
     const float *mv;
     u32 nmv;                            /* vertices: nv, or 0 */
+    /* recomp (the water's mirror between two frames, docs/design.md section 156): with view_host_tween on
+     * and rt_mirror not 0, how the stage stood before the eye in the frame before: a point at P of this
+     * frame (in the vertex matrix's space, where a pixel is cx + sx X / Z) was at
+     * (P.x m[0] + P.y m[3] + P.z m[6] + m[9], ..m[1] m[4] m[7] m[10], ..m[2] m[5] m[8] m[11]) then: a strip
+     * record's matrix of then times the inverse of its matrix of now, of the records that stand still in
+     * the stage (the move most vertices' records agree on). This is the camera's move, and what the water
+     * mirrors moves by it too. cam_was_ok 0: not known (no record was in the frame before with the same
+     * projection) */
+    float cam_was[12];
+    int cam_was_ok;
     /* recomp (the picture between two frames, docs/design.md section 144): with view_host_tween on
      * (and mv given), a triangle of v that the board draws only when it turns one way on the screen is
      * here when it turned that way in this frame or in the one before, and face says which way: the

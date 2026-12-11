@@ -4535,6 +4535,70 @@ static void motion_begin(scene *sc)
     tw_live = tween;
 }
 
+/* recomp (the water's mirror between two frames, docs/design.md section 156; view.h, cam_was): how the
+ * stage stood before the eye in the frame before. A strip record that was in that frame with the same
+ * projection gives its matrix of then times the inverse of its matrix of now; every record of something
+ * that stands still in the stage gives the same twelve numbers, the camera's move, and a fighter's limb
+ * gives its own. The move that the records with the most vertices agree on is the stage's. (Not the
+ * water's own record's: the harbor's water does not move as its stage does.) Up to CAM_SORTS different
+ * moves are told apart, which the stage's is among: its records come first. 1, or 0 when none is known */
+#define CAM_SORTS 48
+static int cam_was(const scene *sc, float out[12])
+{
+    float sort[CAM_SORTS][12];
+    u32 votes[CAM_SORTS], n = 0, best = 0;
+    for (u32 i = 0; i < sc->jobs_n; i++) {
+        const sjob *j = &sc->jobs[i];
+        const float *w = mo_use[i].m;
+        if (!w || !j->count)
+            continue;
+        const xform *xf = &sc->xf[j->xf];
+        const float *m = xf->m;
+        if (w[12] != xf->sx || w[13] != xf->cx || w[14] != xf->sy || w[15] != xf->cy)
+            continue;
+        /* the inverse of now's three columns, by rows: inv[r][c] */
+        double a = m[0], b = m[3], c = m[6], d = m[1], e = m[4], g = m[7], h = m[2], k = m[5], l = m[8];
+        double det = a * (e * l - g * k) - b * (d * l - g * h) + c * (d * k - e * h);
+        if (!(det > 1e-12 || det < -1e-12))
+            continue;
+        double inv[3][3] = { { (e * l - g * k) / det, (c * k - b * l) / det, (b * g - c * e) / det },
+                             { (g * h - d * l) / det, (a * l - c * h) / det, (c * d - a * g) / det },
+                             { (d * k - e * h) / det, (b * h - a * k) / det, (a * e - b * d) / det } };
+        float t[12];
+        int bad = 0;
+        for (int col = 0; col < 3; col++)
+            for (int row = 0; row < 3; row++)
+                t[3 * col + row] = (float)(w[row] * inv[0][col] + w[3 + row] * inv[1][col] + w[6 + row] * inv[2][col]);
+        for (int row = 0; row < 3; row++)
+            t[9 + row] = w[9 + row] - (t[row] * m[9] + t[3 + row] * m[10] + t[6 + row] * m[11]);
+        for (int x = 0; x < 12; x++)
+            bad |= t[x] != t[x];
+        if (bad)
+            continue;
+        u32 s = 0;
+        for (; s < n; s++) {
+            int same = 1;
+            for (int x = 0; x < 12 && same; x++)
+                same = fabsf(t[x] - sort[s][x]) <= (x < 9 ? 2e-4f : 5e-3f);
+            if (same)
+                break;
+        }
+        if (s == n) {
+            if (n == CAM_SORTS)
+                continue;
+            memcpy(sort[n], t, sizeof t);
+            votes[n++] = 0;
+        }
+        votes[s] += j->count;
+        if (votes[s] > votes[best])
+            best = s;
+    }
+    if (!n)
+        return 0;
+    memcpy(out, sort[best], 12 * sizeof(float));
+    return 1;
+}
+
 /* after it was handed over: this scene is the frame before from now on */
 static void motion_end(const scene *sc)
 {
@@ -5240,6 +5304,8 @@ static void gpu_export(scene *sc)
         f.mv_from = mo_from;
         f.mv_jobs = sc->jobs_n;
         f.mv_found = mo_found;
+        if (tw_live && f.rt_mirror)     /* recomp (section 156) */
+            f.cam_was_ok = cam_was(sc, f.cam_was);
         if (tw_live) {                  /* section 151 */
             vol_motion(sc);
             f.vol_mv = gpu_vmv;
