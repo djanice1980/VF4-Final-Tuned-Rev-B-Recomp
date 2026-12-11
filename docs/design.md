@@ -14537,3 +14537,63 @@ the steps even; 12.8 ms: 83.0%; 15.5 ms: 69.0%), and the rays for the
 light around are 11.7 ms of High's 17.5 on rays, the shadows' 1.6. So
 tracing the light around at half size (about 12 ms) would not do. The
 README and the Ray tracing quality row's note say what High needs.
+
+## 155. The frame rate display counts the pictures shown (2026-12-11)
+
+**What was reported.** With interpolation on a 120 Hz screen the frame
+rate display "NEVER goes above 60", and the maintainer asked what
+interpolating was for when nothing above 60 is displayed.
+
+**Cause.** The pictures were shown: the log of that run has stretches
+of "600 frames drawn, 0 of them never shown; 1200 presents". The panel
+counted wrong. The window's loop told it of a picture only when the
+game's frame number changed, which was right when section 88 was
+written (one picture a frame) and stayed so when section 148 began
+drawing a frame twice. The setting's own text said "pictures shown a
+second" all along.
+
+**What is done.**
+
+- `main.c`: a picture is told to the panel whenever the renderer drew
+  one for the turn: a new frame's first picture, and a frame's second
+  (`gpu_render_tween_last() == 2`). A new frame is told beside it
+  (`perf_frame`).
+- `perf.c`: the large number and the time beside it are the pictures
+  shown, over the last half second. The second line is the game's own:
+  its frames a second and its time a frame. The third has the ray
+  tracing's time and the slowest of the graph's 120 pictures.
+- The graph's line is the time a picture should take: a frame of the
+  game, or with interpolation one refresh of the screen (or the Frame
+  limiter's step). The graph is two of them high, and a bar more than
+  1.2 of them long is marked (20 ms of 16.7, as before). So a picture
+  between two frames that did not come shows as a marked bar twice the
+  line's height.
+
+**Checked** on a hidden screen at 120 Hz (Radeon 8060S, the panel
+with its graph, a picture of the window at vertical blank 3600):
+
+| | pictures | game | slowest |
+|---|---|---|---|
+| Game clock | 60.0 fps, 16.7 ms | 60.0 fps | 17.1 ms |
+| Interpolation | 120.0 fps, 8.3 ms | 60.1 fps | 9.5 ms |
+| and ray tracing Low | 120.2 fps, 8.3 ms | 60.0 fps | 10.9 ms, two bars marked |
+| and ray tracing High | 64.9 fps, 15.4 ms | 35.5 fps | 26.8 ms, most bars marked |
+| the Windows game under Proton, interpolation | 120.0 fps, 8.3 ms | 60.0 fps | 9.7 ms |
+
+(High on that chip at that place of the attract sequence took 25 ms a
+trace: section 154.) Not checked: Windows itself, a real screen, the
+Frame limiter's rates, the software renderer's panel (it has one picture
+a frame, as before).
+
+**Also reported, not found.** "With the interpolation turned on there
+are graphical glitches when facing this direction with the far off
+water", on the Shrine, the camera low at the ring's edge. Two runs with
+every picture saved (`work/sync-kit/s159.sh`): the fight with the pond at
+the left (Linux, Vulkan, ray tracing Low and off) and the intro's sweep
+over the water (those, and the Windows game through DirectX 12 under
+Proton with ray tracing Low). Each picture between two frames lies
+between them: the pond's mean color goes evenly from picture to picture,
+and the pixels where such a picture is far from both its frames while
+they agree are single pixels of fine texture spread over the whole
+picture, none gathered in the water. The maintainer's own view was not
+matched (a fight by hand, 4x, a trace of 13 ms). Open.

@@ -148,11 +148,11 @@ const option_info options[OPT_COUNT] = {
                      "that have them. The fight itself is the same. Try it before Frame skip. In a two-PC game both "
                      "PCs draw Full.", 0 },
     [OPT_STATS] = { "Frame rate display",
-                    "At the window's bottom left while the game runs: the pictures shown a second and the "
-                    "time from one to the next, then what the game itself and the ray tracing took for "
-                    "a frame and the slowest of the last two seconds. Numbers and graph adds a bar for "
-                    "each of the last 120 pictures: the line across is one frame at 60 a second, and "
-                    "a slow one is marked.", 0 },
+                    "At the window's bottom left while the game runs: the pictures shown a second (more "
+                    "than 60 with interpolation) and the time between them, then the game's own frames "
+                    "a second and time a frame, the ray tracing's, and the slowest of the last 120 "
+                    "pictures. Numbers and graph adds a bar for each: the line is the time a picture "
+                    "should take; a slow one is marked.", 0 },
     /* nine lines in the launcher's panel at most, for the Software renderer's note under it (section 107) */
     [OPT_OCCLUSION] = { "Ambient occlusion",
                         "Off: the picture as the cabinet draws it. SSAO: corners, folds and the places where things "

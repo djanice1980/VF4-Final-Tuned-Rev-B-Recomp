@@ -6195,6 +6195,7 @@ int main(int argc, char **argv)
                 pictures++;
                 perf_new = 1;               /* the frame rate display (section 88) */
                 perf_picture(SDL_GetTicksNS());
+                perf_frame(SDL_GetTicksNS());
             }
             shown_frame = frame;
         }
@@ -6374,7 +6375,8 @@ int main(int argc, char **argv)
                 if (ovl.perf && ovl.perf_up && (perf_new || !ovl.perf_ready)) {
                     float rays = use_gpu && raytracing_wanted() ? (float)gpu_render_rt_last_ms() : -1;
                     perf_new = 0;
-                    perf_draw(graph, pw, ph, (float)SDL_GetAtomicInt(&perf_game_us) / 1000.0f, rays);
+                    perf_draw(graph, pw, ph, (float)SDL_GetAtomicInt(&perf_game_us) / 1000.0f, rays,
+                              smooth_is == SMOOTH_ON && smooth_hz > 0 ? 1000.0f / smooth_hz : (float)((double)frame_ns / 1e6));
                     SDL_FlushRenderer(ovl.ren);
                     unsigned char *pd = SDL_MapGPUTransferBuffer(gpu, ovl.perf_up, true);
                     int plocked = pd && SDL_LockSurface(ovl.surf);
@@ -6529,11 +6531,19 @@ int main(int argc, char **argv)
                         (double)gpu_render_tween_at());
             if (t) {
                 src_tex = t;
+                /* the frame rate display (sections 88 and 155): every picture the renderer drew for this
+                 * turn is one shown, a frame's second picture with interpolation too; the game's frames
+                 * are counted beside them */
+                if (gf != shown_frame || gpu_render_tween_last() == 2) {
+                    Uint64 pns = SDL_GetTicksNS();
+                    perf_new = 1;
+                    perf_picture(pns);
+                    if (gf != shown_frame)
+                        perf_frame(pns);
+                }
                 if (gf != shown_frame) {
                     new_picture = 1;
                     pictures++;
-                    perf_new = 1;           /* the frame rate display (section 88) */
-                    perf_picture(SDL_GetTicksNS());
                 }
                 shown_frame = gf;
                 have_picture = 1;

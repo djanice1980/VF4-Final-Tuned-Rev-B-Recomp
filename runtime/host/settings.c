@@ -929,8 +929,9 @@ int settings_save(const settings *s, const char *path)
         "                       # them. The fight is the same. In a two-PC game both PCs draw full\n",
         settings_detail_name[s->detail]);
     PUT("stats = %s            # off | numbers | graph: the frame rate display at the window's bottom left\n"
-        "                       # (pictures a second, the time between them, the game's and the ray\n"
-        "                       # tracing's time a frame; graph adds a bar for each of the last 120)\n",
+        "                       # (the pictures shown a second, with interpolation more than the game's 60, and\n"
+        "                       # the time between them; the game's frames a second and time a frame, the ray\n"
+        "                       # tracing's; graph adds a bar for each of the last 120 pictures)\n",
         settings_stats_name[s->stats]);
     PUT("occlusion = %s        # off | ssao: ssao darkens corners and the places where things meet a little\n"
         "                       # (ambient occlusion, worked out of the picture's depth by the GPU renderer;\n"
