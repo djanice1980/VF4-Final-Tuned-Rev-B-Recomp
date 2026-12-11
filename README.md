@@ -156,7 +156,7 @@ gamepad's View + Menu held): it pauses the game, changes
 settings, reaches test mode from a gamepad, restarts and quits. Two
 players can play each other on two PCs on one network, and a PC can join
 a game going on with the host's join code. The latest
-release, 0.5.47 (Windows, and the Steam Deck through Proton), is on the
+release, 0.5.48 (Windows, and the Steam Deck through Proton), is on the
 Releases page; from 0.5.31 on it has a package for Linux PCs too, whose
 launcher builds the native game. The plan, with its
 milestones: [docs/design.md](docs/design.md).
@@ -378,7 +378,10 @@ the game's 60 frames a second meet the screen's refresh.
   every refresh, four times a frame at 240 Hz. It needs the GPU
   renderer, and is not used in a two-PC game, with Frame limiter at 60
   or with Frame skip: Game clock is used then, and the
-  game's menu says why. With Frame limiter at 90, 120, 144, 180 or 240 it
+  game's menu says why. It rests on a PC that does not keep up: when
+  under 40 of the game's 60 frames a second reach the screen for two
+  seconds, no pictures are drawn between for 15 seconds, and then it
+  tries again. With Frame limiter at 90, 120, 144, 180 or 240 it
   draws that many pictures a second and no more (below). The fighters'
   shadows and the 2D layer (bars, names, flares) are drawn between the
   two frames as well. With ray tracing the rays are sent once a frame of
