@@ -698,7 +698,11 @@ Ray tracing quality
 says how much work that is: High traces every pixel of the picture, Medium
 (the default) a quarter of them and fills the picture in, which looks
 nearly the same for much less work, and Low does that with fewer rays, for
-a slow chip. Internal resolution counts as much as the quality: ray
+a slow chip. High needs a fast graphics chip: where one frame's rays take
+longer than a refresh of the screen, the pictures come unevenly and frames
+are left out, and Medium is the one to choose (measured in
+[design.md s154](docs/design.md#154-why-the-pictures-come-unevenly-with-ray-tracing-2026-12-10)).
+Internal resolution counts as much as the quality: ray
 tracing's cost follows the size it traces, and with ray tracing on both
 rows' notes say that size. Lighting says which chip works out the lights with the GPU
 renderer: GPU, the default, is the graphics chip, which takes that work off

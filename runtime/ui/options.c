@@ -561,6 +561,8 @@ const char *option_note(const settings *s, int o, char *buf, size_t n)
                      s->display);
     else if (o == OPT_SCALE && tracing(s))
         SDL_snprintf(buf, n, "Ray tracing is on and traces %d x %d of this.", tw, th);
+    else if (o == OPT_RAYQUALITY && tracing(s) && s->rayquality == RAYQUALITY_HIGH)       /* section 154 */
+        SDL_snprintf(buf, n, "Traces %d x %d now. Needs a fast graphics chip: Medium if it stutters.", tw, th);
     else if (o == OPT_RAYQUALITY && tracing(s))
         SDL_snprintf(buf, n, "Traces %d x %d now. A lower Internal resolution traces less.", tw, th);
     else if (o == OPT_PROFILE) {

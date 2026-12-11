@@ -14529,3 +14529,11 @@ for some 40 steps of two refreshes in 4,400, and what is uneven is
 High, where a trace (21 ms) is longer than a frame of the game. Nothing
 that moves the trace helps there: the rays would have to be sent for
 every second frame only, or the trace made cheaper.
+
+Decided (2026-12-11): High stays as it is, a setting for a fast graphics
+chip. Runs with fewer rays showed that a trace must stay near one refresh
+to come evenly, not merely under a frame of the game (8.7 ms: 97.9% of
+the steps even; 12.8 ms: 83.0%; 15.5 ms: 69.0%), and the rays for the
+light around are 11.7 ms of High's 17.5 on rays, the shadows' 1.6. So
+tracing the light around at half size (about 12 ms) would not do. The
+README and the Ray tracing quality row's note say what High needs.
