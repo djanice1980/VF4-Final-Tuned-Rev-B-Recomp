@@ -32,6 +32,8 @@ void main()
         o_mv = vec4(floor(o_depth * 255.0) / 255.0, fract(o_depth * 255.0), 1.0, 1.0);
     else if (fu.p.y != 0.0)
         o_mv =vec4(clamp((128.0 + mv * fu.p.y) / 255.0, 0.0, 1.0), 1.0, 1.0);
+    else if (fu.p.w != 0.0)     // section 152: and how far the point was then over how far it is now
+        o_mv = vec4(mv, v_was.z > 1e-30 ? v_was.z * v_z : 1.0, 1.0);
     else
         o_mv = vec4(mv, 1.0, 1.0);
 }

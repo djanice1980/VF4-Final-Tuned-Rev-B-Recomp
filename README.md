@@ -376,12 +376,16 @@ the game's 60 frames a second meet the screen's refresh.
   8 ms at 120 Hz), since a picture between two frames cannot be drawn
   before the second exists, and it costs drawing: the scene is drawn at
   every refresh, four times a frame at 240 Hz. It needs the GPU
-  renderer, and is not used in a two-PC game, with Frame limiter at 60,
-  with Frame skip or with ray tracing: Game clock is used then, and the
+  renderer, and is not used in a two-PC game, with Frame limiter at 60
+  or with Frame skip: Game clock is used then, and the
   game's menu says why. With Frame limiter at 90, 120, 144, 180 or 240 it
   draws that many pictures a second and no more (below). The fighters'
   shadows and the 2D layer (bars, names, flares) are drawn between the
-  two frames as well.
+  two frames as well. With ray tracing the rays are sent once a frame of
+  the game, and each picture between takes their light where its
+  surfaces are in that frame (a traced shadow on the ground and a
+  reflection still move 60 times a second). The leaves in the air move
+  between two frames too.
 - **Screen refresh** (0.5.12's way): on a screen at 60 Hz or a multiple of
   it (59.94, 120, 240) the game follows the screen, so no frame is passed
   over, and runs up to a quarter of a percent fast or slow with it.

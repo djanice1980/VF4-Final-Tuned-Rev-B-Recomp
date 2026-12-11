@@ -11,14 +11,19 @@ Texture2D<float4> t_light : register(t1, space2);       // traced: a quarter of 
 Texture2D<float4> t_refl : register(t2, space2);        // traced: the mirrored color times the glass's share; the share
 Texture2D<float4> t_reach : register(t3, space2);       // traced: how far the eye's ray went; 0: it met nothing
 Texture2D<float4> t_depth : register(t4, space2);
+// section 152, a picture between two frames: where this pixel's point is in the traced pictures (the
+// frame's own), less where it is here, in the game's pixels; z: how far it is there over how far here
+Texture2D<float4> t_ahead : register(t5, space2);
 SamplerState s_color : register(s0, space2);
 SamplerState s_light : register(s1, space2);
 SamplerState s_refl : register(s2, space2);
 SamplerState s_reach : register(s3, space2);
 SamplerState s_depth : register(s4, space2);
+SamplerState s_ahead : register(s5, space2);
 cbuffer FU : register(b0, space3) {
     float4 fu_proj;         // sx, cx, sy, cy: x = cx + sx X / Z in the game's pixels
     float4 fu_p;            // render scale, zs, traced pixels a picture pixel across and down
+    float4 fu_q;            // x: not 0: t_ahead is to be read
 };
 
 float4 main(float4 pos : SV_Position) : SV_Target0
@@ -30,14 +35,22 @@ float4 main(float4 pos : SV_Position) : SV_Target0
     if (!(zb > 0.0))
         return own;
     // how far along its eye ray this pixel's surface is, as the tracer measures it
-    float2 g = (float2(px) + 0.5) / fu_p.x;
+    float2 at = float2(px) + 0.5;
+    float deep = 1.0;
+    if (fu_q.x != 0.0) {
+        float4 a = t_ahead.Load(int3(px, 0));
+        at += a.xy * fu_p.x;
+        deep = a.z > 0.0 ? a.z : 1.0;
+    }
+    zb /= deep;
+    float2 g = at / fu_p.x;
     float2 e = float2((g.x - fu_proj.y) / fu_proj.x, (g.y - fu_proj.w) / fu_proj.z);
     float away = fu_p.y / zb * sqrt(1.0 + dot(e, e));
     float tol = 0.04 * away + 0.01;     // the filter's measure of "about as far"
     uint sw, sh;
     t_light.GetDimensions(sw, sh);
     int2 size = int2(sw, sh);
-    float2 u = (float2(px) + 0.5) * fu_p.zw - 0.5;
+    float2 u = at * fu_p.zw - 0.5;
     int2 i0 = int2(floor(u));
     float2 fr = u - float2(i0);
     float3 lsum = float3(0, 0, 0);

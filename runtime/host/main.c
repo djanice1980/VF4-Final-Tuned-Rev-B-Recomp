@@ -106,6 +106,7 @@
  *                     shown halfway from the frame before, then as it is one refresh later (section 145)
  *   --tween-shadows 0, --tween-2d 0   for tests: the shadows, the 2D layer are left with the game's
  *                     frames in a picture between two (section 151)
+ *   --tween-rays 0    for tests: such a picture takes the traced light at each pixel's own place (section 152)
  *   --tween-shots F N PREFIX  with it: every picture drawn of the N frames from vertical blank F on,
  *                     as PREFIX-<blank>-<half|full|once>.bmp
  *   --jitter X,Y|seq  for tests: the GPU renderer draws the 3D scene shifted by X, Y pixels of the
@@ -3736,7 +3737,7 @@ static const rt_backend *raytracing_wanted(void);
 /* Section 150: Game clock + interpolation is chosen and nothing but the limiter stands against it (smooth_why) */
 static int smooth_could(float hz)
 {
-    return cfg_.pacing == PACING_SMOOTH && use_gpu && !in_session && cfg_.skip == SKIP_OFF && !raytracing_wanted() &&
+    return cfg_.pacing == PACING_SMOOTH && use_gpu && !in_session && cfg_.skip == SKIP_OFF && (!raytracing_wanted() || gpu_render_tween_rays()) &&
            hz >= SMOOTH_LO;
 }
 
@@ -3849,8 +3850,8 @@ static void limit_note(int vrr, char *buf, size_t n)
  * Under SMOOTH_LO there is next to nothing between two frames to show. And not with
  * the software renderer, in a two-PC game, with the frame limiter at 60 (one picture a frame; section
  * 150: at 90 to 240 it runs, that many pictures a second: limit_decide),
- * with Frame skip (a frame every other blank) or with ray tracing (its rays go by the frame's own
- * places). smooth_why: 0 when it runs, else why not; looked at SMOOTH_LOOK_NS apart */
+ * with Frame skip (a frame every other blank), or with ray tracing on a device that cannot draw the
+ * vectors' pass (section 152: elsewhere a frame is traced once and its pictures share the light). smooth_why: 0 when it runs, else why not; looked at SMOOTH_LOOK_NS apart */
 #define SMOOTH_LOOK_NS 250000000ull
 enum { SMOOTH_ON, SMOOTH_NOT_CHOSEN, SMOOTH_SOFTWARE, SMOOTH_SESSION, SMOOTH_LIMIT, SMOOTH_SKIP, SMOOTH_RAYS, SMOOTH_RATE };
 static float smooth_hz;
@@ -3874,7 +3875,7 @@ static int smooth_why(void)
         why = SMOOTH_LIMIT;
     else if (cfg_.skip != SKIP_OFF)
         why = SMOOTH_SKIP;
-    else if (raytracing_wanted())
+    else if (raytracing_wanted() && !gpu_render_tween_rays())     /* (section 152: where the vectors cannot be drawn) */
         why = SMOOTH_RAYS;
     else {
         /* (section 150: the limiter's pictures a second where it paces them, else the screen's refreshes) */
@@ -3908,7 +3909,7 @@ static void smooth_text(int why, char *buf, size_t n)
         SDL_snprintf(buf, n, "No interpolation with Frame limiter at 60: one picture a frame. Choose 90 to 240, or Off.");
         break;
     case SMOOTH_SKIP: SDL_snprintf(buf, n, "No interpolation with Frame skip: Game clock is used."); break;
-    case SMOOTH_RAYS: SDL_snprintf(buf, n, "No interpolation with ray tracing: Game clock is used."); break;
+    case SMOOTH_RAYS: SDL_snprintf(buf, n, "No interpolation with ray tracing on this graphics device: Game clock is used."); break;
     case SMOOTH_RATE:
         if (smooth_hz > 0)
             SDL_snprintf(buf, n, "No interpolation on this screen (%.0f Hz): it needs 70 Hz or more. Game clock is "
@@ -5041,6 +5042,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--tween-light") && v) tween_light_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween-shadows") && v) tween_vol_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween-2d") && v) tween_flat_test = atoi(argv[++i]);
+        else if (!strcmp(a, "--tween-rays") && v) gpu_render_tween_rays_test(atoi(argv[++i]));
         else if (!strcmp(a, "--tween-shots") && i + 3 < argc) {
             tween_shots_from = (unsigned)strtoul(argv[++i], NULL, 10);
             tween_shots_n = (unsigned)strtoul(argv[++i], NULL, 10);
@@ -6714,6 +6716,11 @@ int main(int argc, char **argv)
                   vn ? 100.0 * (double)vfound / (double)vn : 0.0, (unsigned long long)fp,
                   fp ? (double)fseen / (double)fp : 0.0, fseen ? 100.0 * (double)ffound / (double)fseen : 0.0,
                   fp ? (double)fmoved / (double)fp : 0.0);
+        Uint64 ra, rh;
+        gpu_render_tween_rays_stats(&ra, &rh);
+        if (ra || rh)     /* section 152 */
+            logf_("tween rays: %llu pictures short of their frame took the traced light from where their points are in it; "
+                  "%llu pictures took the light of a frame traced before", (unsigned long long)rh, (unsigned long long)ra);
         unsigned uf;
         Uint64 uo, uu;
         gpu_render_upscale_stats(&uf, &uo, &uu);

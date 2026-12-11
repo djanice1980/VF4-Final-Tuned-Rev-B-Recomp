@@ -601,6 +601,20 @@ static SDL_GPUSampler *smp_texel;
 static int mo_want, mo_can, t_mo_made;
 static SDL_GPUShader *sh_mo_v, *sh_mo_f;
 static SDL_GPUGraphicsPipeline *pl_motion[2];   /* into the numbers' format; into the picture's */
+/* Section 152: ray tracing with a picture between two frames. A frame is traced once, as it is, and each of
+ * its pictures takes the traced light from there: for a picture short of the frame, the vectors' pass is
+ * drawn once more (pl_ahead, into t_ahead) with each vertex's place in the frame itself (b_ahead) where the
+ * place in the frame before goes for an upscaler, so a pixel knows where its point is in the traced
+ * pictures (rt_apply.frag, rt_fill.frag). rt_traced_*: the frame the traced pictures hold, and their size */
+static SDL_GPUGraphicsPipeline *pl_ahead;
+static SDL_GPUTexture *t_ahead;
+static SDL_GPUBuffer *b_ahead;
+static Uint32 b_ahead_size;
+static int t_ahead_made, rt_traced_ok;
+static unsigned rt_traced_frame;
+static Uint32 rt_traced_w, rt_traced_h;
+static Uint64 stat_ahead, stat_rt_again;
+static int tween_rays_on = 1;           /* a test's switch (--tween-rays 0: the traced light from each pixel's own place) */
 static SDL_GPUBuffer *b_mv;
 static Uint32 b_mv_size;
 static SDL_GPUTexture *t_motion;
@@ -875,7 +889,7 @@ static SDL_GPUGraphicsPipeline *pipeline(const pipe_desc *p)
     SDL_GPUColorTargetDescription ct2[2];
     ci.target_info.color_target_descriptions = &ct;
     ci.target_info.num_color_targets = 1;
-    if (p->motion_target) {             /* section 118: the vectors, and the depth beside them */
+    if (p->motion_target == 1) {        /* section 118: the vectors, and the depth beside them (2: the vectors alone) */
         SDL_zeroa(ct2);
         ct2[0] = ct;
         ct2[1].format = MO_DEPTH_FORMAT;
@@ -1075,7 +1089,7 @@ int gpu_render_init(SDL_GPUDevice *dev, int scale_)
         smp_texel = SDL_CreateGPUSampler(gpu, &si);
     }
     sh_copy_f = shader(SH(copy_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 1);
-    sh_rt_apply_f = shader(SH(rt_apply_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 3);
+    sh_rt_apply_f = shader(SH(rt_apply_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1, 4);
     if (sh_copy_f && sh_rt_apply_f && smp_texel) {
         SDL_zero(p);
         p.vs = sh_rect_v;
@@ -1095,7 +1109,7 @@ int gpu_render_init(SDL_GPUDevice *dev, int scale_)
          * stencil's reference 0). */
         p.fs = sh_copy_f;
         pl_copy_flat = pipeline(&p);
-        sh_rt_fill_f = shader(SH(rt_fill_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1, 5);
+        sh_rt_fill_f = shader(SH(rt_fill_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1, 6);
         if (sh_rt_fill_f) {
             SDL_zero(p);
             p.vs = sh_rect_v;
@@ -1122,6 +1136,8 @@ int gpu_render_init(SDL_GPUDevice *dev, int scale_)
             pl_motion[0] = pipeline(&p);
             p.motion_target = 0;
             pl_motion[1] = pipeline(&p);
+            p.motion_target = 2;        /* section 152 */
+            pl_ahead = pipeline(&p);
         }
         if (!pl_motion[0] || !pl_motion[1]) {
             SDL_Log("gpu_render: no motion vectors on this device: %s", SDL_GetError());
@@ -1302,9 +1318,10 @@ void gpu_render_upscale_stats(unsigned *frames, Uint64 *over, Uint64 *under)
     *under = stat_under;
 }
 
-static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl)
+static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl, int ah)
 {
     if (t_color && w == t_w && h == t_h && ao == t_ao_made && rt == t_rt_made && mo == t_mo_made && dl == t_dl_made && !t_remake &&
+        ah == t_ahead_made &&
         (!rt || t_shared_made == rt_on_share))
         return 0;
     t_remake = 0;
@@ -1326,6 +1343,10 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl)
         *more[i] = NULL;
     }
     t_final = NULL;
+    if (t_ahead)
+        SDL_ReleaseGPUTexture(gpu, t_ahead);
+    t_ahead = NULL;
+    rt_traced_ok = 0;           /* (the traced pictures go with their textures) */
     if (t_color)
         SDL_ReleaseGPUTexture(gpu, t_color);
     if (t_ds)
@@ -1346,7 +1367,7 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl)
     ti.num_levels = 1;
     t_color = DL_TEXTURE(DL_COLOR);
     ti.format = ds_format;
-    ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | (ao || rt > 1 || mo ? SDL_GPU_TEXTUREUSAGE_SAMPLER : 0);
+    ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | (ao || rt > 1 || mo || ah ? SDL_GPU_TEXTUREUSAGE_SAMPLER : 0);
     t_ds = SDL_CreateGPUTexture(gpu, &ti);
     if (mo) {           /* section 117: the vectors as numbers, or as a picture for a test */
         ti.format = mo >= 2 ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM : MO_FORMAT;
@@ -1357,6 +1378,12 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl)
             t_mdepth = DL_TEXTURE(DL_DEPTH);
         }
     }
+    if (ah) {           /* section 152 */
+        ti.format = MO_FORMAT;
+        ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        t_ahead = SDL_CreateGPUTexture(gpu, &ti);
+    }
+    t_ahead_made = ah;
     if (ao) {
         ti.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
         ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
@@ -1482,6 +1509,7 @@ static void rt_follow(void)
     rt_run = rt_want;
     rt_whole = 0;
     rt_first = 1;
+    rt_traced_ok = 0;
     SDL_LockMutex(lock);
     up_all = 1;
     SDL_UnlockMutex(lock);
@@ -1592,6 +1620,23 @@ void gpu_render_tween_parts_stats(Uint64 *vol_pics, Uint64 *vols, Uint64 *vols_f
     *seen = stat_tf_seen;
     *found = stat_tf_found;
     *moved = stat_tf_moved;
+}
+
+/* gpu_render.h (section 152) */
+int gpu_render_tween_rays(void)
+{
+    return pl_ahead != NULL;
+}
+
+void gpu_render_tween_rays_test(int on)
+{
+    tween_rays_on = on != 0;
+}
+
+void gpu_render_tween_rays_stats(Uint64 *again, Uint64 *ahead)
+{
+    *again = stat_rt_again;
+    *ahead = stat_ahead;
 }
 
 /* a color between two, byte by byte */
@@ -2450,7 +2495,9 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
     /* motion vectors (section 117): wanted, the device can, and the frame says where its vertices were */
     int mo = mo_can && f->mv && f->nmv == f->nv && f->nv ? mo_want : 0;
     Uint32 mvb = mo ? f->nmv * 3 * (Uint32)sizeof(float) : 0;
-    Uint32 need = (Uint32)up_bytes + vb + sb + volb + litb + lsb + mvb + 256;
+    /* section 152: a picture short of its frame, with ray tracing: each vertex's place in the frame itself */
+    Uint32 ahb = rt_run && pl_ahead && tw_t < 1.0f && f->nv ? f->nv * 3 * (Uint32)sizeof(float) : 0;
+    Uint32 need = (Uint32)up_bytes + vb + sb + volb + litb + lsb + mvb + ahb + 256;
     if (need > xfer_size) {
         if (xfer)
             SDL_ReleaseGPUTransferBuffer(gpu, xfer);
@@ -2471,7 +2518,8 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
         buffer_room(&b_vol, &b_vol_size, volb + 16, SDL_GPU_BUFFERUSAGE_VERTEX) ||
         buffer_room(&b_lit, &b_lit_size, litb + 64, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ) ||
         buffer_room(&b_lights, &b_lights_size, lsb + 64, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ) ||
-        (mvb && buffer_room(&b_mv, &b_mv_size, mvb + 16, SDL_GPU_BUFFERUSAGE_VERTEX))) {
+        (mvb && buffer_room(&b_mv, &b_mv_size, mvb + 16, SDL_GPU_BUFFERUSAGE_VERTEX)) ||
+        (ahb && buffer_room(&b_ahead, &b_ahead_size, ahb + 16, SDL_GPU_BUFFERUSAGE_VERTEX))) {
         if (m)
             SDL_UnmapGPUTransferBuffer(gpu, xfer);
         SDL_UnlockMutex(lock);
@@ -2502,7 +2550,17 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
         pk[pk_wait[i]].up_end = pk[pk_wait[i]].up_end > up_take ? pk[pk_wait[i]].up_end - up_take : 0;
     SDL_UnlockMutex(lock);
     Uint32 o_v = (Uint32)up_bytes, o_s = o_v + vb, o_vol = o_s + sb, o_lit = o_vol + volb, o_ls = o_lit + litb;
-    Uint32 o_mv = o_ls + lsb;
+    Uint32 o_mv = o_ls + lsb, o_ah = o_mv + mvb;
+    if (ahb) {
+        float *a = (float *)(void *)(m + o_ah);
+        for (Uint32 i = 0; i < f->nv; i++) {
+            const view_gpu_vertex *p = &f->v[i];        /* (as the vectors' "was": x w, y w, w) */
+            float w = p->z > 1e-30f ? 1.0f / p->z : 0.0f;
+            a[i * 3] = p->x * w;
+            a[i * 3 + 1] = p->y * w;
+            a[i * 3 + 2] = w;
+        }
+    }
     if (mvb)
         SDL_memcpy(m + o_mv, f->mv, mvb);
     if (mvb && tween_prev != 0.0f) {
@@ -2624,6 +2682,11 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
         SDL_GPUBufferRegion dst = { b_mv, 0, mvb };
         SDL_UploadToGPUBuffer(cp, &src, &dst, true);
     }
+    if (ahb) {
+        SDL_GPUTransferBufferLocation src = { xfer, o_ah };
+        SDL_GPUBufferRegion dst = { b_ahead, 0, ahb };
+        SDL_UploadToGPUBuffer(cp, &src, &dst, true);
+    }
     SDL_EndGPUCopyPass(cp);
 
     /* the passes into textures made for this frame (section 78), before anything of the frame's is drawn */
@@ -2667,7 +2730,8 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
                     SDL_Log("gpu_render: a traced picture's texture lost its image (vertical blank %u): the targets are "
                             "made anew; said once", f->frame);
             }
-    if (targets(tw, th, ao_want && ao_can, (int)rdiv, mo, dl && up))
+    const int ah = rdiv && pl_ahead && (tw_pace || tween_t < 1.0f);
+    if (targets(tw, th, ao_want && ao_can, (int)rdiv, mo, dl && up, ah))
         return;
     /* into: this frame's traced pictures go straight into the textures (the tracer is on this device and
      * each texture has its image) */
@@ -2692,7 +2756,13 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
     /* ray tracing: the frame's scene traced now. On a device of the tracer's own its pictures are uploaded;
      * on this one they are written into the textures */
     int rt = 0;
-    if (into && rt_whole && rt_some && f->proj[0] != 0 && f->proj[2] != 0) {
+    /* section 152: this frame was traced for a picture of it drawn before (one short of it): the traced
+     * pictures are in the textures still */
+    const int again = rt_run && rt_traced_ok && rt_traced_frame == f->frame && rt_traced_w == rw && rt_traced_h == rh;
+    if (again) {
+        rt = 1;
+        stat_rt_again++;
+    } else if (into && rt_whole && rt_some && f->proj[0] != 0 && f->proj[2] != 0) {
         Uint64 t0 = rt_t0;
         if (rt_level != rt_said_level || (int)rw != rt_said_w || (int)rh != rt_said_h) {
             static const char *const names[3] = { "low", "medium", "high" };
@@ -2805,6 +2875,14 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
             }
         }
     }
+    if (rt && !again) {
+        rt_traced_ok = 1;
+        rt_traced_frame = f->frame;
+        rt_traced_w = rw;
+        rt_traced_h = rh;
+    } else if (!rt) {
+        rt_traced_ok = 0;
+    }
     if (rt_failed && rt_run) {
         rt_run->stop();
         rt_run = NULL;
@@ -2868,14 +2946,41 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
              * second color target the picture as it is, then, where bit 3 is set, the picture
              * times the light's ratio with the reflections; the translucent list goes on there. */
             SDL_EndGPURenderPass(rp);
+            /* Section 152: a picture short of its frame. The traced pictures are the frame's own, so the
+             * solid 3D scene is drawn once more as the vectors' pass draws it, with each vertex's place in
+             * the frame itself: a pixel then knows where its point is in the traced pictures */
+            int ahead = ahb && t_ahead && tw_t < 1.0f && tween_rays_on;
+            if (ahead) {
+                SDL_GPUColorTargetInfo at;
+                SDL_zero(at);
+                at.texture = t_ahead;
+                at.load_op = SDL_GPU_LOADOP_CLEAR;
+                at.store_op = SDL_GPU_STOREOP_STORE;
+                at.clear_color = (SDL_FColor){ 0, 0, 1, 1 };
+                rp = SDL_BeginGPURenderPass(cmd, &at, 1, NULL);
+                SDL_BindGPUGraphicsPipeline(rp, pl_ahead);
+                SDL_GPUBufferBinding two[2] = { { b_vert, 0 }, { b_ahead, 0 } };
+                SDL_BindGPUVertexBuffers(rp, 0, two, 2);
+                SDL_GPUTextureSamplerBinding depth = { t_ds, smp_texel };
+                SDL_BindGPUFragmentSamplers(rp, 0, &depth, 1);
+                SDL_PushGPUVertexUniformData(cmd, 0, vu, sizeof vu);
+                float mu[4] = { zs, 0.0f, MO_DEPTH_NEAR, 1.0f };
+                SDL_PushGPUFragmentUniformData(cmd, 0, mu, sizeof mu);
+                for (Uint32 i = 0; i < f->ndraws; i++)
+                    if (f->draws[i].list != 2 && f->draws[i].solid)
+                        SDL_DrawGPUPrimitives(rp, f->draws[i].count, 1, f->draws[i].first, 0);
+                SDL_EndGPURenderPass(rp);
+                stat_ahead++;
+            }
             ct.texture = t_color2;
             ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
             dt.load_op = SDL_GPU_LOADOP_LOAD;
             dt.stencil_load_op = SDL_GPU_LOADOP_LOAD;
             dt.store_op = ds_after;
             dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-            SDL_GPUTextureSamplerBinding five[5] = { { t_color, smp_texel }, { t_light, smp_texel }, { t_refl, smp_texel },
-                                                     { t_reach, smp_texel }, { t_ds, smp_texel } };
+            SDL_GPUTextureSamplerBinding five[6] = { { t_color, smp_texel }, { t_light, smp_texel }, { t_refl, smp_texel },
+                                                     { t_reach, smp_texel }, { t_ds, smp_texel },
+                                                     { ahead ? t_ahead : t_color, smp_texel } };
             if (rdiv > 1) {
                 /* A traced picture smaller than this one (section 76). The depth buffer is read,
                  * so it is no target of the first pass: the traced light filled in over the whole
@@ -2883,9 +2988,9 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
                  * back where bit 3 is not set. */
                 rp = SDL_BeginGPURenderPass(cmd, &ct, 1, NULL);
                 SDL_BindGPUGraphicsPipeline(rp, pl_rt_fill);
-                SDL_BindGPUFragmentSamplers(rp, 0, five, 5);
-                float fu[8] = { jproj[0], jproj[1], jproj[2], jproj[3], ds, zs, (float)rw / (float)tw,
-                                (float)rh / (float)th };
+                SDL_BindGPUFragmentSamplers(rp, 0, five, 6);
+                float fu[12] = { jproj[0], jproj[1], jproj[2], jproj[3], ds, zs, (float)rw / (float)tw,
+                                 (float)rh / (float)th, ahead ? 1.0f : 0.0f, 0, 0, 0 };
                 SDL_PushGPUFragmentUniformData(cmd, 0, fu, sizeof fu);
                 rect(cmd, rp, 0, 0, (float)f->w, (float)f->h, f);
                 SDL_EndGPURenderPass(rp);
@@ -2902,7 +3007,10 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
                 rect(cmd, rp, 0, 0, (float)f->w, (float)f->h, f);
                 SDL_BindGPUGraphicsPipeline(rp, pl_rt_apply);
                 SDL_SetGPUStencilReference(rp, 8);
-                SDL_BindGPUFragmentSamplers(rp, 0, five, 3);
+                SDL_GPUTextureSamplerBinding four[4] = { five[0], five[1], five[2], five[5] };
+                SDL_BindGPUFragmentSamplers(rp, 0, four, 4);
+                float au[4] = { ahead ? ds : 0.0f, 0, 0, 0 };
+                SDL_PushGPUFragmentUniformData(cmd, 0, au, sizeof au);
                 rect(cmd, rp, 0, 0, (float)f->w, (float)f->h, f);
             }
         }
@@ -3298,6 +3406,17 @@ void gpu_render_quit(void)
             SDL_ReleaseGPUGraphicsPipeline(gpu, pl_motion[i]);
         pl_motion[i] = NULL;
     }
+    if (pl_ahead)
+        SDL_ReleaseGPUGraphicsPipeline(gpu, pl_ahead);
+    if (t_ahead)
+        SDL_ReleaseGPUTexture(gpu, t_ahead);
+    if (b_ahead)
+        SDL_ReleaseGPUBuffer(gpu, b_ahead);
+    pl_ahead = NULL;
+    t_ahead = NULL;
+    b_ahead = NULL;
+    b_ahead_size = 0;
+    t_ahead_made = rt_traced_ok = 0;
     if (sh_mo_v)
         SDL_ReleaseGPUShader(gpu, sh_mo_v);
     if (sh_mo_f)

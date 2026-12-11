@@ -4166,10 +4166,167 @@ static void motion_item(int i, void *arg)
     }
 }
 
+/* recomp (docs/design.md section 152): a record of many small pieces, each a strip of its own and all
+ * as long (the leaves in the air of a stage: one triangle a leaf, 86 or 114 leaves a record). The game
+ * does not keep a piece in its place among the record's: the leaf that is third now was another one
+ * in the frame before, so by its place in the record a leaf's place of then was another leaf's, and
+ * a picture between two frames had it there (a leaf of the other kind, from across the screen).
+ * Here each piece of now gets the piece of then that is nearest to it and of its kind (the same
+ * texture coordinates), the nearest pairs first. A piece with none near (farther than four times
+ * what half the pieces moved, and than twice its own size) has no place of then: it is a new one,
+ * and stands still.
+ * now, was: the record's vertices of this frame and of the frame before. The answer is was, or the
+ * pieces of was in the order of now (in mo_fix, which motion_begin made large enough) */
+typedef struct mpiece {
+    float n[3], w[3], d, ext;
+    u32 pick, order;
+    u8 taken;
+} mpiece;
+static u8 *mo_fix;
+static u32 mo_fix_n, mo_fix_cap;
+static mpiece *mo_pc;
+static u32 mo_pc_cap;
+
+static int mpiece_cmp(const void *a, const void *b)
+{
+    float x = mo_pc[*(const u32 *)a].d, y = mo_pc[*(const u32 *)b].d;
+    return x < y ? -1 : x > y ? 1 : *(const u32 *)a < *(const u32 *)b ? -1 : 1;
+}
+
+/* how far piece k of now is from piece w of then, squared */
+static float mpiece_d(u32 k, u32 w)
+{
+    const mpiece *a = &mo_pc[k], *b = &mo_pc[w];
+    float x = a->n[0] - b->w[0], y = a->n[1] - b->w[1], z = a->n[2] - b->w[2];
+    return x * x + y * y + z * z;
+}
+
+/* piece k of now and piece w of then have the same texture coordinates */
+static int mpiece_kind(const u8 *now, const u8 *was, u32 k, u32 w, u32 len, u32 size, u32 uv_at)
+{
+    for (u32 i = 0; i < len; i++)
+        if (memcmp(now + (size_t)(k * len + i) * size + uv_at, was + (size_t)(w * len + i) * size + uv_at, 8))
+            return 0;
+    return 1;
+}
+
+static const u8 *motion_pieces(const sjob *j, const u8 *now, const u8 *was)
+{
+    u32 size = j->size, count = j->count, len = 0;
+    if (size < 16 || count < 6)
+        return was;
+    for (u32 i = 0; i < count && i < 8; i++)
+        if (*(const u32 *)(now + (size_t)i * size) >> 31) {
+            len = i + 1;
+            break;
+        }
+    if (len < 3 || count % len || count / len < 2)
+        return was;
+    u32 g = count / len;
+    for (u32 i = 0; i < count; i++) {
+        u32 end = i % len == len - 1;
+        if (*(const u32 *)(now + (size_t)i * size) >> 31 != end || *(const u32 *)(was + (size_t)i * size) >> 31 != end)
+            return was;
+    }
+    /* pieces that lie apart only. A model's skin can be cut into strips all as long too (a fighter's
+     * hand), and its pieces are not to be dealt out anew: the nearest piece of then is often the
+     * neighbor's there, and the hand came apart. Its strips share their corners, loose pieces do not */
+    if (g > 1024)
+        return was;
+    for (u32 a = 0; a < count; a++)
+        for (u32 b = (a / len + 1) * len; b < count; b++)
+            if (!memcmp(now + (size_t)a * size + 4, now + (size_t)b * size + 4, 12))
+                return was;
+    int has_uv = j->format >> 3 & 1;
+    u32 uv_at = 16 + (j->format & 4 ? 16 : 0);
+    if (has_uv && uv_at + 8 > size)
+        has_uv = 0;
+    GROW(mo_pc, mo_pc_cap, g + 1);
+    u32 *order = (u32 *)(void *)(mo_fix + mo_fix_n);    /* (room that is this record's own, until it is filled) */
+    for (u32 k = 0; k < g; k++) {
+        mpiece *q = &mo_pc[k];
+        memset(q, 0, sizeof *q);
+        for (u32 i = 0; i < len; i++) {
+            const float *a = (const float *)(now + (size_t)(k * len + i) * size + 4);
+            const float *b = (const float *)(was + (size_t)(k * len + i) * size + 4);
+            for (int c = 0; c < 3; c++) {
+                q->n[c] += a[c] / (float)len;
+                q->w[c] += b[c] / (float)len;
+            }
+        }
+        for (u32 i = 0; i < len; i++) {
+            const float *a = (const float *)(now + (size_t)(k * len + i) * size + 4);
+            float dx = a[0] - q->n[0], dy = a[1] - q->n[1], dz = a[2] - q->n[2], e = dx * dx + dy * dy + dz * dz;
+            if (e > q->ext)
+                q->ext = e;
+        }
+    }
+    int moved = 0;
+    for (u32 k = 0; k < g; k++) {
+        mpiece *q = &mo_pc[k];
+        q->d = 1e30f;
+        q->pick = ~0u;
+        for (u32 w = 0; w < g; w++) {
+            float d = mpiece_d(k, w);
+            if (d < q->d && (!has_uv || mpiece_kind(now, was, k, w, len, size, uv_at))) {
+                q->d = d;
+                q->pick = w;
+            }
+        }
+        if (q->pick != k)
+            moved = 1;
+    }
+    if (!moved)
+        return was;                     /* every piece is the nearest to its own place: the order held */
+    if ((size_t)g * sizeof(u32) > (size_t)count * size)
+        return was;
+    for (u32 k = 0; k < g; k++)
+        order[k] = k;
+    qsort(order, g, sizeof *order, mpiece_cmp);
+    float half = mo_pc[order[g / 2]].d;                 /* what half the pieces moved at most (squared) */
+    for (u32 o = 0; o < g; o++)
+        mo_pc[o].order = order[o];
+    for (u32 o = 0; o < g; o++) {
+        u32 k = mo_pc[o].order;
+        mpiece *q = &mo_pc[k];
+        float best = 1e30f;
+        u32 pick = ~0u;
+        for (u32 w = 0; w < g; w++) {
+            if (mo_pc[w].taken)
+                continue;
+            float d = mpiece_d(k, w);
+            if (d < best && (!has_uv || mpiece_kind(now, was, k, w, len, size, uv_at))) {
+                best = d;
+                pick = w;
+            }
+        }
+        if (pick != ~0u && !(best <= 16.0f * half || best <= 4.0f * q->ext))
+            pick = ~0u;
+        q->pick = pick;
+        if (pick != ~0u)
+            mo_pc[pick].taken = 1;
+    }
+    u8 *out = mo_fix + mo_fix_n;
+    for (u32 k = 0; k < g; k++) {
+        u32 pick = mo_pc[k].pick;
+        memcpy(out + (size_t)k * len * size, pick != ~0u ? was + (size_t)pick * len * size : now + (size_t)k * len * size,
+               (size_t)len * size);
+    }
+    mo_fix_n += count * size;
+    return out;
+}
+
 /* before a scene to the screen's strips are worked through: each strip record's place in the frame before */
 static void motion_begin(scene *sc)
 {
     u32 n = sc->jobs_n;
+    {   /* section 152: room for every record's vertices of then, put in order (motion_pieces) */
+        u32 all = 0;
+        for (u32 i = 0; i < n; i++)
+            all += sc->jobs[i].count * (u32)sc->jobs[i].size;
+        GROW(mo_fix, mo_fix_cap, all + 8);
+        mo_fix_n = 0;
+    }
     GROW(mo_name, mo_name_cap, n + 1);
     GROW(mo_key, mo_key_cap, n + 1);
     GROW(mo_at, mo_at_cap, 3 * (n + 1));
@@ -4210,6 +4367,16 @@ static void motion_begin(scene *sc)
          * the same make at under a quarter of that distance is the likelier one */
         if (same && other && dn * 16.0f < ds)
             same = NULL;
+        /* recomp (section 152): a model drawn twice (a fighter's two hands are one model). With the
+         * fists together and moving, the nearest first vertex of then was the other hand's, and a piece
+         * of the hand was drawn between two frames by the other hand's matrix: the hand came apart. The
+         * game sends its records in the same order frame after frame, so the record at this one's own
+         * place in the frame before, when it has the same vertices, is the one */
+        if (have && i < mo_hist_n) {
+            hjob *c = &mo_hist[i];
+            if (c->name == mo_name[i] && c->key == mo_key[i] && c->count == j->count && c->size == j->size && c->format == j->format)
+                same = c;
+        }
         if (same) {
             mo_use[i].m = same->m;
             mo_same[i] = 1;
@@ -4218,6 +4385,8 @@ static void motion_begin(scene *sc)
             other->taken = 1;
             mo_use[i].m = other->m;
             mo_use[i].v = other->voff != ~0u ? mo_bytes + other->voff : NULL;
+            if (mo_use[i].v)            /* section 152 */
+                mo_use[i].v = motion_pieces(j, sc->vcopy + j->voff, mo_use[i].v);
             mo_found++;
         }
         const hjob *was = same ? same : other;

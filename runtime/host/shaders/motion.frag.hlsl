@@ -39,6 +39,8 @@ POut main(PIn i)
         o.o_mv = float4(floor(o.o_depth * 255.0) / 255.0, frac(o.o_depth * 255.0), 1.0, 1.0);
     else if (fu_p.y != 0.0)
         o.o_mv =float4(clamp((128.0 + mv * fu_p.y) / 255.0, 0.0, 1.0), 1.0, 1.0);
+    else if (fu_p.w != 0.0)     // section 152: and how far the point was then over how far it is now
+        o.o_mv = float4(mv, i.v_was.z > 1e-30 ? i.v_was.z * i.v_z : 1.0, 1.0);
     else
         o.o_mv = float4(mv, 1.0, 1.0);
     return o;

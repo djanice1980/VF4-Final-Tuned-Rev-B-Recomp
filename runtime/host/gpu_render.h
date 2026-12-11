@@ -90,6 +90,14 @@ void gpu_render_tween_pace_stats(unsigned *half, unsigned *full, unsigned *whole
 void gpu_render_tween_parts(int shadows, int layer);
 void gpu_render_tween_parts_stats(Uint64 *vol_pics, Uint64 *vols, Uint64 *vols_found, Uint64 *flat_pics, Uint64 *seen,
                                   Uint64 *found, Uint64 *moved);
+/* Section 152: ray tracing with pictures between two frames. A frame is traced once, and a picture short of
+ * it takes the traced light from where each of its points is in the frame. 1: this device can (it draws
+ * the vectors' pass; known once the renderer has started). The pictures that took their frame's traced
+ * light again, and of them those short of the frame */
+int gpu_render_tween_rays(void);
+void gpu_render_tween_rays_stats(Uint64 *again, Uint64 *ahead);
+/* for a test: 0: a picture short of its frame takes the traced light at each pixel's own place, to compare */
+void gpu_render_tween_rays_test(int on);
 /* Section 120. With the vectors on, each frame handed to gpu_render_frame is asked whether it is a cut: a
  * frame the picture before says nothing about (no frame before; another scene: under half of its strip
  * records were in the frame before; another camera: over half of the 3D scene's vertices moved more than an

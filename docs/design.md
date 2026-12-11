@@ -14063,8 +14063,8 @@ the row):
   pacing travels in hold three values, and the new one is the fourth,
   which is also why it is last in the enum and second in the menu;
 - not with the frame limiter or VRR in use (one picture a frame), with
-  Frame skip (a frame every other blank) or with ray tracing (its rays
-  go by the frame's own places).
+  Frame skip (a frame every other blank). (Until section 152 not with ray
+  tracing either.)
 
 Anywhere else Game clock is used as it is.
 
@@ -14340,3 +14340,70 @@ The volumes of the translucent list are not drawn by this renderer at
 all, as before. No real screen by eye, no fight by hand, no menu
 page of the game's own with a moving 2D layer was looked at; Windows
 itself; DLSS.
+
+## 152. Leaves and ray tracing between two frames (2026-12-10)
+
+Two things a player met with interpolation in 0.5.44.
+
+**The leaves.** A stage's leaves in the air are strip records of many
+loose pieces (one triangle a leaf, 86 or 114 leaves a record, their
+vertices worked out anew each frame). Such a record is found in the
+frame before by its make (section 117), and its vertices of then were
+taken one for one. The game does not keep a leaf at its place in the
+record, though: the leaf that is third now was another one before. So a
+picture between two frames drew a leaf at another leaf's place of then,
+often one of the other kind from across the screen (a dark leaf where
+the bright one had been), and the leaves flickered at twice the game's
+rate. `motion_pieces` (view.c) now deals the pieces of then out again
+for a record whose strips are all as long and share no corner: each
+piece of now gets the nearest piece of then with the same texture
+coordinates, the nearest pairs first; a piece with none near (farther
+than four times what half the pieces moved and than twice its own size)
+stands still. Records whose strips share corners (a fighter's hand is
+cut into strips all as long too) are left as they were.
+
+**Ray tracing.** Interpolation was switched off with ray tracing
+(section 148), so a 120 Hz screen showed 60 pictures a second. Now the
+rays are sent once a frame of the game, by the frame's own places, as
+before, and each picture of that frame takes the traced light (and the
+reflection) from there. A picture short of the frame has its surfaces
+elsewhere on the screen, so a pass of its own (`pl_ahead`, into
+`t_ahead`) writes for each of its pixels where that point is in the
+frame (the offset in the game's pixels) and how deep it is there, and
+`rt_apply` and `rt_fill` read the traced textures at that place.
+`gpu_render_tween_rays()` says whether the renderer can; where it
+cannot, Game clock is used as before and the menu says so.
+`--tween-rays 0` leaves the light at the picture's own pixels (for
+comparing).
+
+What stays at the game's rate: a traced shadow lying on a still surface
+and a reflection move with the frame, 60 times a second, since the
+light is carried by the surface that receives it. The tracing costs
+what it cost before (once a frame); the scene is drawn at every
+refresh, as always with interpolation.
+
+Checked: the leaves at vertical blanks 4999, 5000 and 5029 of the
+attract fight drawn at step 0 against the frame before, enlarged crops;
+ray tracing at high and medium, a frame drawn at step 0 with and
+without the pass against the frame before; the pace on a hidden screen
+at 120, 144 and 240 Hz with ray tracing medium, Linux and the Windows
+game under Proton with Vulkan and DirectX 12: interpolation in use, one
+trace a frame (830 traces for 1800 pictures at 144 Hz). Not checked: a
+real screen by eye, a fight by hand, Windows itself, DLSS, and what a
+tracer slower than a frame does to the pace.
+
+**A model drawn twice.** At blank 4999 of the attract fight a
+fighter's hand came apart in the picture at step 0. A fighter's two
+hands are one model, so a hand's record has two records with the same
+vertices in the frame before, and the one whose first vertex was
+nearest was taken. With the fists together (0.09 apart) and moving,
+that was the other hand's for one of the hand's three records, and its
+piece was drawn by the other hand's matrix. The game sends its records
+in the same order frame after frame, so `motion_begin` now takes the
+record at this one's own place in the frame before when it has the same
+vertices, and the nearest only when it has not. Checked at the same
+three blanks: the hand is whole, and what differs from the frame before
+is the water and a few leaves.
+
+The pond's water and the waterfall (a texture that scrolls) do not move
+between two frames.
