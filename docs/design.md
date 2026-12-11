@@ -14684,3 +14684,83 @@ fighter's mirror image moves with its frame, as a fighter's shadow does
 is still read at the pane's place. Where the mirrored point's place in
 the frame is covered (a fighter stands before that water), the mirror's
 color comes from the surface's place as before.
+
+## 157. A camera's cut to a camera nearby (2026-12-11)
+
+Reported: "Lion's hair showed some improper rendering during his
+character intro with the interpolation turned on."
+
+**Cause.** Lion's intro changes its camera partway (a match with Lion as
+player 1 on the Shrine: vertical blank 4458), to one not far from the
+old. Section 120's rule calls a frame a cut when over half of the
+vertices moved more than an eighth of the picture's width; here 38 in 100
+did. So the picture short of that frame was drawn half way between two
+cameras: for one picture his hair lay through his face
+(`work/sync-kit/s159.sh` with `PRESS` choosing Lion, every picture
+saved; the pixels of that picture outside both its frames' colors:
+83,624 in the box around him, against a few thousand in the pictures
+around it).
+
+The camera's own move tells such a cut from motion. Section 156's
+`cam_was` (the move the stage's strip records agree on), in that match:
+
+| frame | the camera's turn in the one frame | a cut by the old rule |
+|---|---|---|
+| 4458 (Lion's intro) | 0.30 radians, 1.1 units | no |
+| 6894 | 0.68, 3.9 units | no (17 in 100 moved far) |
+| 9049 | 1.18, 6.4 units | no (5 in 100) |
+| 4555, 4580 | 0.23, 0.59 | yes |
+| the most where nothing is cut | 0.056; 0.72 units (the stage's fly-over) | |
+
+**The fix.** `cut_why` (gpu_render.c) calls a frame a cut as well when
+the camera turned more than 0.15 radians in the one frame or went
+further than 2.5 units, after a frame in which it moved under a third of
+those ("the camera jumped"). `cam_was` is made whenever the vectors are
+(before: with traced water only).
+
+Two things the first tries got wrong, on the attract sequence, where the
+fighters are shown alone before a backdrop and a whole model turns fast
+before a still camera: the move most vertices agree on was then a body's,
+0.2 to 0.6 radians a frame for a dozen frames, each called a cut. So a
+move counts as the camera's only when 8 strip records or more share it
+(`CAM_RECORDS`; a stage is hundreds, a limb one or two), and, since a
+whole model is more than 8, a jump counts only out of calm: the frame
+before must have moved little. A turning model moves frame after frame.
+
+**Checked** (Linux, Vulkan, the game's own pace, 120 Hz, hidden screen).
+The match with Lion to vertical blank 9300: the three frames of the
+table are cuts now and nothing else is new (11 cuts of 6,458 frames);
+the picture at 4458 is drawn once, as the frame is. The attract sequence
+to vertical blank 7000: 27 cuts, every one by the old rules, none by the
+new. Not checked: other characters' intros, the other stages, replays
+beyond that match's.
+
+## 158. Interpolation rests while the PC does not keep up (2026-12-11)
+
+Asked for: no interpolation under 35 frames a second, with the makers'
+numbers for their frame generation in mind (AMD: 30, Intel: 40), the
+choice left to me. 40.
+
+The game makes 60 frames a second. Where fewer reach the screen the PC
+is behind already; a picture between two frames then stands longer with
+whatever is wrong in it, the frame it waits for comes later still (the
+delay interpolation adds is one frame's time: 25 ms at 40), and drawing
+it took time the frames needed. A rest costs the smoothness and nothing
+else, so the higher of the two numbers.
+
+`main.c`, `floor_frame`: the game's frames shown are counted over each
+second while interpolation is in use (a gap of half a second is a stop,
+not a rate: a menu, a held window). Under 40 in two seconds running (one
+slow second is a hitch, a scene loading), interpolation rests for 15
+seconds (`SMOOTH_SLOW`: the Frame pacing note and the log say
+"Interpolation rests: under 40 of the game's frames a second were shown
+(N). It tries again in a while.") and then tries again. A plain limit
+would switch back and forth, since without the pictures between the
+frames come on time again. Should it fall again within 10 seconds of
+coming back, the rest is twice as long, up to two minutes.
+
+`--smooth-floor N` sets another limit, for tests. Checked with 70 (the
+game's 60 are always under it): interpolation in use, rests after two
+seconds, back after 15, rests again. With the limit as it is, the match
+and the attract sequence of section 157 never rest. Not checked: a PC
+that is really too slow.

@@ -107,6 +107,8 @@
  *   --tween-shadows 0, --tween-2d 0   for tests: the shadows, the 2D layer are left with the game's
  *                     frames in a picture between two (section 151)
  *   --tween-rays 0    for tests: such a picture takes the traced light at each pixel's own place (section 152)
+ *   --smooth-floor N  for tests: interpolation rests under N of the game's frames a second shown, not 40
+ *                     (section 158)
  *   --tween-mirror 0  for tests: such a picture takes what the water mirrors where the water's surface is in
  *                     the frame, not where the mirrored points are (section 156)
  *   --tween-fade 0    for tests: a texture changed for another is not mixed with the one before it (section 153)
@@ -3857,10 +3859,59 @@ static void limit_note(int vrr, char *buf, size_t n)
  * with Frame skip (a frame every other blank), or with ray tracing on a device that cannot draw the
  * vectors' pass (section 152: elsewhere a frame is traced once and its pictures share the light). smooth_why: 0 when it runs, else why not; looked at SMOOTH_LOOK_NS apart */
 #define SMOOTH_LOOK_NS 250000000ull
-enum { SMOOTH_ON, SMOOTH_NOT_CHOSEN, SMOOTH_SOFTWARE, SMOOTH_SESSION, SMOOTH_LIMIT, SMOOTH_SKIP, SMOOTH_RAYS, SMOOTH_RATE };
+enum { SMOOTH_ON, SMOOTH_NOT_CHOSEN, SMOOTH_SOFTWARE, SMOOTH_SESSION, SMOOTH_LIMIT, SMOOTH_SKIP, SMOOTH_RAYS, SMOOTH_RATE,
+       SMOOTH_SLOW };
 static float smooth_hz;
 static int smooth_is = SMOOTH_NOT_CHOSEN, smooth_said = -1;
 static Uint64 smooth_looked;
+
+/* Section 158: no interpolation while the PC does not keep up. The game makes 60 frames a second; where
+ * fewer of them reach the screen, a picture between two of them stands longer with whatever is wrong in
+ * it, the frame it waits for comes later still, and drawing it took time the frames needed. The game's
+ * frames shown are counted over each second of play (floor_frame; a gap of FLOOR_GAP_NS is a stop, not a
+ * rate: a menu, the window held), and under FLOOR_FPS of them two seconds running interpolation rests for FLOOR_REST_NS and
+ * then tries again. A plain limit would switch back and forth: without the pictures between, the frames
+ * come on time again. Should it fall again within FLOOR_AGAIN_NS of coming back, the rest is twice as
+ * long, up to FLOOR_REST_MAX_NS.
+ * 40: the makers of frame generation name 30 (AMD) and 40 (Intel) as the least to turn theirs on at; this
+ * game is played at 60 and a rest costs only the smoothness, so the higher one. */
+#define FLOOR_FPS 40.0
+#define FLOOR_GAP_NS 500000000ull
+#define FLOOR_REST_NS 15000000000ull
+#define FLOOR_REST_MAX_NS 120000000000ull
+#define FLOOR_AGAIN_NS 10000000000ull
+static double floor_fps = FLOOR_FPS;    /* (--smooth-floor: another limit, for tests) */
+static Uint64 floor_t0, floor_last, floor_until, floor_back, floor_rest = FLOOR_REST_NS;
+static unsigned floor_n, floor_low;      /* frames in this second; seconds under the limit in a row */
+static double floor_was;                /* the rate that began the rest */
+
+/* window thread: a new frame of the game's is on the screen (ns: now) */
+static void floor_frame(Uint64 ns)
+{
+    if (smooth_is != SMOOTH_ON || !floor_last || ns - floor_last > FLOOR_GAP_NS) {
+        floor_t0 = floor_last = ns;
+        floor_n = floor_low = 0;
+        return;
+    }
+    floor_last = ns;
+    floor_n++;
+    if (ns - floor_t0 < 1000000000ull)
+        return;
+    double fps = (double)floor_n * 1e9 / (double)(ns - floor_t0);
+    floor_t0 = ns;
+    floor_n = 0;
+    if (fps >= floor_fps) {
+        floor_low = 0;
+        return;
+    }
+    if (++floor_low < 2)        /* one slow second is a hitch (a scene loads): two in a row are the PC's pace */
+        return;
+    floor_low = 0;
+    floor_rest = floor_back && ns - floor_back < FLOOR_AGAIN_NS ? SDL_min(floor_rest * 2, FLOOR_REST_MAX_NS) : FLOOR_REST_NS;
+    floor_until = ns + floor_rest;
+    floor_was = fps;
+    smooth_looked = 0;      /* looked at now */
+}
 
 static int smooth_why(void)
 {
@@ -3886,7 +3937,14 @@ static int smooth_why(void)
         smooth_hz = limit_in_use() ? (float)limit_rate_is : screen_rate(NULL, NULL, NULL, NULL);
         if (!(smooth_hz >= SMOOTH_LO))
             why = SMOOTH_RATE;
+        else if (floor_until && now < floor_until)
+            why = SMOOTH_SLOW;      /* section 158 */
         else {
+            if (floor_until) {      /* the rest is over: it tries again */
+                floor_until = 0;
+                floor_back = now;
+                floor_last = 0;
+            }
             double step = 1e9 / (double)frame_ns / (double)smooth_hz, n = SDL_round(1.0 / step);
             if (n >= 1 && SDL_fabs(step * n - 1.0) < 0.01)
                 step = 1.0 / n;
@@ -3920,6 +3978,10 @@ static void smooth_text(int why, char *buf, size_t n)
                          "used.", (double)smooth_hz);
         else
             SDL_snprintf(buf, n, "No interpolation yet: the screen's rate is not known. It needs 70 Hz or more.");
+        break;
+    case SMOOTH_SLOW:
+        SDL_snprintf(buf, n, "Interpolation rests: under %.0f of the game's frames a second were shown (%.0f). It tries "
+                     "again in a while.", floor_fps, floor_was);
         break;
     default: buf[0] = 0; break;
     }
@@ -5049,6 +5111,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--tween-fade") && v) tween_fade_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween-rays") && v) gpu_render_tween_rays_test(atoi(argv[++i]));
         else if (!strcmp(a, "--tween-mirror") && v) gpu_render_tween_mirror_test(atoi(argv[++i]));
+        else if (!strcmp(a, "--smooth-floor") && v) floor_fps = atof(argv[++i]);
         else if (!strcmp(a, "--tween-shots") && i + 3 < argc) {
             tween_shots_from = (unsigned)strtoul(argv[++i], NULL, 10);
             tween_shots_n = (unsigned)strtoul(argv[++i], NULL, 10);
@@ -6541,8 +6604,10 @@ int main(int argc, char **argv)
                     Uint64 pns = SDL_GetTicksNS();
                     perf_new = 1;
                     perf_picture(pns);
-                    if (gf != shown_frame)
+                    if (gf != shown_frame) {
                         perf_frame(pns);
+                        floor_frame(pns);
+                    }
                 }
                 if (gf != shown_frame) {
                     new_picture = 1;

@@ -4541,12 +4541,16 @@ static void motion_begin(scene *sc)
  * that stands still in the stage gives the same twelve numbers, the camera's move, and a fighter's limb
  * gives its own. The move that the records with the most vertices agree on is the stage's. (Not the
  * water's own record's: the harbor's water does not move as its stage does.) Up to CAM_SORTS different
- * moves are told apart, which the stage's is among: its records come first. 1, or 0 when none is known */
+ * moves are told apart, which the stage's is among: its records come first. A stage is many records (the
+ * Shrine: 360), a limb one or two: a move that under CAM_RECORDS records share is not taken for the
+ * camera's (section 157: with fighters alone before a backdrop, a turning body was). 1, or 0 when none is
+ * known */
 #define CAM_SORTS 48
+#define CAM_RECORDS 8
 static int cam_was(const scene *sc, float out[12])
 {
     float sort[CAM_SORTS][12];
-    u32 votes[CAM_SORTS], n = 0, best = 0;
+    u32 votes[CAM_SORTS], recs[CAM_SORTS], n = 0, best = 0;
     for (u32 i = 0; i < sc->jobs_n; i++) {
         const sjob *j = &sc->jobs[i];
         const float *w = mo_use[i].m;
@@ -4587,13 +4591,15 @@ static int cam_was(const scene *sc, float out[12])
             if (n == CAM_SORTS)
                 continue;
             memcpy(sort[n], t, sizeof t);
+            recs[n] = 0;
             votes[n++] = 0;
         }
         votes[s] += j->count;
+        recs[s]++;
         if (votes[s] > votes[best])
             best = s;
     }
-    if (!n)
+    if (!n || recs[best] < CAM_RECORDS)
         return 0;
     memcpy(out, sort[best], 12 * sizeof(float));
     return 1;
@@ -5304,7 +5310,7 @@ static void gpu_export(scene *sc)
         f.mv_from = mo_from;
         f.mv_jobs = sc->jobs_n;
         f.mv_found = mo_found;
-        if (tw_live && f.rt_mirror)     /* recomp (section 156) */
+        if (mo_live)                    /* recomp (sections 156 and 157) */
             f.cam_was_ok = cam_was(sc, f.cam_was);
         if (tw_live) {                  /* section 151 */
             vol_motion(sc);

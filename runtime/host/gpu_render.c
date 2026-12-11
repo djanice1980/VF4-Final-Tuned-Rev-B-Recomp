@@ -131,6 +131,10 @@ typedef struct packet {
  *     "this stood still");
  *   - over half of the 3D scene's vertices moved more than an eighth of the picture's width since the frame
  *     before: the same models from another camera.
+ *   - (section 157) the camera itself turned more than CUT_TURN in the one frame, or went further than
+ *     CUT_TRAVEL (view.h, cam_was: the move the stage's strip records agree on). A cut to a camera near the
+ *     old one moves under half of the vertices far (Lion's intro: 38 in 100, and a picture was drawn half
+ *     way between the two cameras), but no camera of the game's turns a sixth of that in a frame.
  * Measured on the attract sequence (docs/design.md section 120): in 99 frames of 100 under a twentieth of
  * the vertices move that far, a kick or a throw moves up to three tenths, a camera's cut eight tenths and
  * more. The mean of the vectors is no measure: a few vertices near the eye's own plane were at places
@@ -139,7 +143,19 @@ typedef struct packet {
 #define CUT_FOUND 0.5f          /* under this share of the strip records found: a cut */
 #define CUT_FAR 0.125f          /* a vertex moved far: more than this of the picture's width */
 #define CUT_FAR_SHARE 0.5f      /* over this share of the 3D vertices moved far: a cut */
+#define CUT_TURN 0.15f          /* the camera turned more than this in a frame (radians): a cut */
+#define CUT_TRAVEL 2.5f         /* or went further than this (the scene's units; a fighter is about 1.7 tall) */
 #define CUT_SAID 48             /* the log names the first so many cuts */
+/* and only after a frame in which it moved under CUT_CALM of those: a jump out of calm. A model that turns
+ * fast before a still camera, alone in its scene (the attract sequence shows the fighters so), is the move its
+ * records agree on, frame after frame, and no cut */
+#define CUT_CALM 0.34f
+#define CUT_MOVES 8
+typedef struct cut_move {
+    unsigned frame;     /* the vertical blank (0: none); written last, read first and again after */
+    float turn, went;
+} cut_move;
+static cut_move cut_moves[CUT_MOVES];   /* the last frames' camera moves, by their vertical blank */
 static unsigned stat_cut, stat_cut_gap, cut_said;   /* cuts among the frames drawn; those of them for a frame not drawn; said */
 static int cut_last;
 static unsigned cut_drawn_frame;        /* the vertical blank of the frame with vectors drawn last */
@@ -175,6 +191,26 @@ static const char *cut_why(const view_gpu_frame *f, Uint32 *n_out, Uint32 *far_o
         }
         if (n && (float)far_n > CUT_FAR_SHARE * (float)n)
             why = "another camera";
+        else if (f->cam_was_ok) {       /* section 157 */
+            const float *m = f->cam_was;
+            /* a turn's matrix has 1 + 2 cos(angle) on its diagonal */
+            float c = (m[0] + m[4] + m[8] - 1.0f) * 0.5f;
+            float went = SDL_sqrtf(m[9] * m[9] + m[10] * m[10] + m[11] * m[11]);
+            float turn = SDL_acosf(SDL_clamp(c, -1.0f, 1.0f));
+            /* the frame before's own move, when this frame's vectors point back to it and it is known */
+            const cut_move *was = &cut_moves[f->mv_from % CUT_MOVES];
+            unsigned was_frame = was->frame;
+            float was_turn = was->turn, was_went = was->went;
+            int calm = was_frame == f->mv_from && was->frame == was_frame && was_turn < CUT_CALM * CUT_TURN &&
+                       was_went < CUT_CALM * CUT_TRAVEL;
+            cut_move *now = &cut_moves[f->frame % CUT_MOVES];
+            now->frame = 0;
+            now->turn = turn;
+            now->went = went;
+            now->frame = f->frame;
+            if (calm && (turn > CUT_TURN || went > CUT_TRAVEL))
+                why = "the camera jumped";
+        }
     }
     *n_out = n;
     *far_out = far_n;

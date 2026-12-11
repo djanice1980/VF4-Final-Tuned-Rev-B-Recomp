@@ -121,7 +121,8 @@ const option_info options[OPT_COUNT] = {
     [OPT_PACING] = { "Frame pacing",
                      "How the game's 60 frames a second meet the screen's refresh. Game clock: the game keeps "
                      "its own time. + interpolation: on a faster screen (90, 120, 144, 240 Hz) pictures are "
-                     "drawn between the frames, for smoother motion and some more delay. Screen refresh: the game follows "
+                     "drawn between the frames, for smoother motion and some more delay; it rests while under 40 of the "
+                     "game's frames a second are shown. Screen refresh: the game follows "
                      "a screen at 60 Hz or a multiple of it. Off: as before 0.5.12. A two-PC game uses the "
                      "host's choice.", 0 },
     [OPT_LIMITER] = { "Frame limiter",
