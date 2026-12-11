@@ -31,7 +31,8 @@ SamplerState s_pass1 : register(s1, space2);
 SamplerState s_pass2 : register(s2, space2);
 SamplerState s_pass3 : register(s3, space2);
 // a state, 16 words: pcw, isp, tsp, tcw; tex_at, tex_w, tex_h, tex_levels; the clip (4); pad (x: 1
-// + the target picture the texture is (0: the arena's); y: its columns beyond each side)
+// + the target picture the texture is (0: the arena's); y: its columns beyond each side);
+// z, w (section 153): w not 0: mixed with the texture at z in the arena, w / 65535 of this one
 ByteAddressBuffer st_buf : register(t4, space2);
 ByteAddressBuffer tx_buf : register(t5, space2);
 
@@ -178,7 +179,16 @@ float4 main(PIn v) : SV_Target0
         for (int l = 0; l < lv; l++)
             at += uint((tw0 >> l) * (th0 >> l));
         int tw = tw0 >> lv, th = th0 >> lv;
-        float4 t;
+        // Section 153: a texture changed for another (a pond's ripples) is mixed with the one the
+        // polygons had before: the texel of that one too, from its place in the arena.
+        float4 t = float4(0.0, 0.0, 0.0, 0.0), t_now = t;
+        uint at_now = at;
+        int fades = s_pad.w != 0u ? 2 : 1;
+        for (int fi = 0; fi < fades; fi++) {
+        if (fi == 1) {
+            t_now = t;
+            at = s_pad.z + (at_now - s_tex.x);
+        }
         if ((tsp >> 13 & 3u) != 0u && !bump) {
             // A sprite on a picture larger than the game's: the four texels are its own (docs/design.md
             // section 104). At the game's own size a sprite's pixels lie on its texels' middles, and
@@ -203,6 +213,10 @@ float4 main(PIn v) : SV_Target0
             int ix = int(v.v_uv.x * float(tw) + 16384.0) - 16384, iy = int(v.v_uv.y * float(th) + 16384.0) - 16384;
             t = texel(at, tw, tex_at_u(ix, tw, clamp_u, flip_u), tex_at(iy, th, clamp_v, flip_v));
         }
+        }
+        if (fades == 2)
+            t = lerp(t, t_now, float(s_pad.w) / 65535.0);
+        at = at_now;
         t *= share;     // a tri-linear pass's share (1: any other polygon)
         if (bump) {
             // the texel is two angles, the offset color the light: K1 + K2 sin S + K3 cos S cos (R - Q)

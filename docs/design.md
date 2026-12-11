@@ -14405,5 +14405,64 @@ vertices, and the nearest only when it has not. Checked at the same
 three blanks: the hand is whole, and what differs from the frame before
 is the water and a few leaves.
 
-The pond's water and the waterfall (a texture that scrolls) do not move
-between two frames.
+The pond's water and the waterfall: section 153.
+
+## 153. Water between two frames: a texture that scrolls, a texture changed for another (2026-12-10)
+
+Section 152 left the water as it was: in the garden stage the waterfall
+and the pond changed with the game's frames, 60 and 30 times a second,
+under a scene drawn between two frames. They are two different things.
+
+**The waterfall** is one record of 100 vertices that stand still. The
+game writes every vertex's texture coordinates anew each frame, each by
+the same amount (1/30 of the texture down), and starts a whole texture
+back now and then. `motion_scroll` (view.c) knows such a record by
+that: the same places as in the frame before, every texture coordinate
+moved by one amount. Where the texture repeats the amount is taken the
+short way round, and an amount over a tenth of the texture is left
+alone (a sheet of several pictures in one texture, changed for the
+next, is not to slide across). The amount goes to the host for each of
+the record's triangles (`view_gpu_frame.scroll`, two floats a triangle,
+halved in u with a wide picture's texture coordinates), and
+`tween_apply` takes the part still to come off each vertex.
+
+**The pond** does not scroll. Its surface is one record of 6 vertices
+whose texture is the next of four (32 by 32, at four addresses one after
+another) every second frame. Two things follow.
+
+Its make changes with the texture, so on those frames it was not found
+in the frame before at all, and the picture between had the surface at
+this frame's place under banks at their place between. `motion_begin`
+now takes the record at the same position in the frame before with the
+same vertices whatever its make was.
+
+And the four pictures are mixed (`motion_fade`). A record at the same
+position with the same vertices and a texture of the same kind at
+another address had the picture before. From then the new picture comes
+in evenly over as many frames as the old one was shown, which is the
+game's own step: with two frames a picture and two pictures drawn a
+frame the new one's share is a quarter, a half, three quarters, all,
+and then the next picture begins. So the pond is one frame behind the
+game at most, and a picture at the frame itself is a mix as well. A
+picture shown longer than 8 frames is not taken for one of a sequence.
+The state says where the old texture is in the arena and the new one's
+share at the frame (`view_gpu_state.tex_was`, `fade`, the two words
+that were spare), the frame the share at the frame before
+(`view_gpu_frame.fade_from`); the host writes each picture's share into
+its copy of the states, and `scene.frag` takes the texel of both
+textures and mixes them. Only with interpolation in use: without it
+nothing is mixed.
+
+**Checked** on a hidden screen (Linux, Vulkan, the attract fight in the
+garden, blanks 4999, 5000 and 5029): a picture at step 0 against the
+frame before. Pixels of 1,228,800 that differ by more than 2: 1,707,
+1,827 and 327, a few leaves (before this section 29,305 at the first,
+with the waterfall alone 19,601). 3,717 triangles were scrolled and
+5,841 states mixed in the run. `--tween-fade 0` for a test: the new
+texture as it is.
+
+Not checked: a real screen by eye; Windows itself; a wide picture; any
+other stage's water (a stage whose water moves another way is as it
+was). The ray tracer's own copy of the scene has this frame's texture
+coordinates and the new texture alone. A shadow volume's cut and the
+software renderer know nothing of either.

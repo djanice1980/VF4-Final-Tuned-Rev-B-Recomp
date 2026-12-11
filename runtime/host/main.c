@@ -107,6 +107,7 @@
  *   --tween-shadows 0, --tween-2d 0   for tests: the shadows, the 2D layer are left with the game's
  *                     frames in a picture between two (section 151)
  *   --tween-rays 0    for tests: such a picture takes the traced light at each pixel's own place (section 152)
+ *   --tween-fade 0    for tests: a texture changed for another is not mixed with the one before it (section 153)
  *   --tween-shots F N PREFIX  with it: every picture drawn of the N frames from vertical blank F on,
  *                     as PREFIX-<blank>-<half|full|once>.bmp
  *   --jitter X,Y|seq  for tests: the GPU renderer draws the 3D scene shifted by X, Y pixels of the
@@ -2762,6 +2763,7 @@ static float tween_test = 1.0f;         /* --tween: the 3D scene drawn between t
 static int tween_pace_test;             /* --tween-pace (section 145) */
 static int tween_light_test = 1;        /* --tween-light 0|1 (section 146) */
 static int tween_vol_test = 1, tween_flat_test = 1;     /* --tween-shadows 0|1, --tween-2d 0|1 (section 151) */
+static int tween_fade_test = 1;         /* --tween-fade 0|1 (section 153) */
 static unsigned tween_shots_from, tween_shots_n;        /* --tween-shots */
 static const char *tween_shots_prefix;
 static int motion_test;                 /* --motion: motion vectors made (1), made and shown (2) (section 117) */
@@ -5042,6 +5044,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--tween-light") && v) tween_light_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween-shadows") && v) tween_vol_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween-2d") && v) tween_flat_test = atoi(argv[++i]);
+        else if (!strcmp(a, "--tween-fade") && v) tween_fade_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween-rays") && v) gpu_render_tween_rays_test(atoi(argv[++i]));
         else if (!strcmp(a, "--tween-shots") && i + 3 < argc) {
             tween_shots_from = (unsigned)strtoul(argv[++i], NULL, 10);
@@ -5411,6 +5414,7 @@ int main(int argc, char **argv)
     gpu_render_tween_pace(tween_pace_test);
     gpu_render_tween_light(tween_light_test);
     gpu_render_tween_parts(tween_vol_test, tween_flat_test);
+    gpu_render_tween_fade_test(tween_fade_test);
     gpu_render_jitter(jitter_test, jitter_xy[0], jitter_xy[1]);     /* section 118: likewise */
     gpu_render_upscale(upscale_test > 0, upscale_test);             /* section 119: likewise */
     upscaler_apply();                                               /* sections 121 and 122 */
@@ -6721,6 +6725,12 @@ int main(int argc, char **argv)
         if (ra || rh)     /* section 152 */
             logf_("tween rays: %llu pictures short of their frame took the traced light from where their points are in it; "
                   "%llu pictures took the light of a frame traced before", (unsigned long long)rh, (unsigned long long)ra);
+        if (gpu_render_tween_scroll_stats())    /* section 153 */
+            logf_("tween scroll: %llu triangles' scrolling texture was put between its two frames'",
+                  (unsigned long long)gpu_render_tween_scroll_stats());
+        if (gpu_render_tween_fade_stats())
+            logf_("tween fade: %llu times a texture changed for another was mixed with the one before it in a picture",
+                  (unsigned long long)gpu_render_tween_fade_stats());
         unsigned uf;
         Uint64 uo, uu;
         gpu_render_upscale_stats(&uf, &uo, &uu);

@@ -384,8 +384,9 @@ the game's 60 frames a second meet the screen's refresh.
   two frames as well. With ray tracing the rays are sent once a frame of
   the game, and each picture between takes their light where its
   surfaces are in that frame (a traced shadow on the ground and a
-  reflection still move 60 times a second). The leaves in the air move
-  between two frames too.
+  reflection still move 60 times a second). The leaves in the air and a
+  waterfall's scrolling texture move between two frames too, and a pond's
+  ripples (a few pictures shown in turn) are mixed from one to the next.
 - **Screen refresh** (0.5.12's way): on a screen at 60 Hz or a multiple of
   it (59.94, 120, 240) the game follows the screen, so no frame is passed
   over, and runs up to a quarter of a percent fast or slow with it.

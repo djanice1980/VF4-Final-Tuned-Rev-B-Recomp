@@ -70,6 +70,7 @@
 #include "dlss.h"
 #include "fsr.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #define ARENA_BYTES (VIEW_GPU_ARENA * 4u)
@@ -104,6 +105,10 @@ typedef struct packet {
     size_t mv_cap;
     signed char *face;  /* section 144: view_gpu_frame.face */
     size_t face_cap;
+    float *scroll;      /* section 153: view_gpu_frame.scroll */
+    size_t scroll_cap;
+    float *fade;        /* section 153: view_gpu_frame.fade_from */
+    size_t fade_cap;
     float *mn, *lit_was, *lights_was;   /* section 146: view_gpu_frame's */
     size_t mn_cap, lit_was_cap, lights_was_cap;
     float *vol_mv;      /* section 151: view_gpu_frame's */
@@ -283,6 +288,10 @@ static int hold(held *h, const view_gpu_frame *f)
     h->f.nmv = 0;
     h->f.face = NULL;
     h->f.nface = 0;
+    h->f.scroll = NULL;
+    h->f.nscroll = 0;
+    h->f.fade_from = NULL;
+    h->f.nfade_from = 0;
     h->f.mn = h->f.lit_was = h->f.lights_was = NULL;
     h->f.vol_mv = NULL;         /* section 151 */
     h->f.flat = NULL;
@@ -346,6 +355,8 @@ void gpu_render_submit_at(const view_gpu_frame *f, Uint64 pts)
         GROW(p->lit, p->lit_cap, (size_t)f->nlit + 1) || GROW(p->lights, p->lights_cap, (size_t)f->nlights + 1) ||
         GROW(p->rt_s, p->rt_s_cap, (size_t)f->nrt_strips + 1) || GROW(p->rt_t, p->rt_t_cap, (size_t)f->nrt_tris + 1) ||
         GROW(p->mv, p->mv_cap, (size_t)f->nmv * 3 + 1) || GROW(p->face, p->face_cap, (size_t)f->nface + 1) ||
+        GROW(p->scroll, p->scroll_cap, (size_t)f->nscroll * 2 + 1) ||
+        GROW(p->fade, p->fade_cap, (size_t)f->nfade_from + 1) ||
         GROW(p->mn, p->mn_cap, (size_t)f->nmn * 3 + 1) || GROW(p->lit_was, p->lit_was_cap, (size_t)f->nlit_was + 1) ||
         GROW(p->lights_was, p->lights_was_cap, (size_t)f->nlights_was + 1) ||
         GROW(p->vol_mv, p->vol_mv_cap, (size_t)f->nvol_mv * 3 + 1) || GROW(p->flat, p->flat_cap, (size_t)f->nflat + 1) ||
@@ -388,6 +399,13 @@ void gpu_render_submit_at(const view_gpu_frame *f, Uint64 pts)
         p->f.nrt_tris = p->f.nrt_strips = p->f.nrt_verts = p->f.nrt_xf = 0;
     }
     p->f.rt_strips = p->rt_s;
+    if (f->fade_from && f->nfade_from == f->nst) {      /* section 153 */
+        SDL_memcpy(p->fade, f->fade_from, (size_t)f->nfade_from * sizeof(float));
+        p->f.fade_from = p->fade;
+    } else {
+        p->f.fade_from = NULL;
+        p->f.nfade_from = 0;
+    }
     if (f->mv && f->nmv == f->nv) {     /* section 117 */
         SDL_memcpy(p->mv, f->mv, (size_t)f->nmv * 3 * sizeof(float));
         p->f.mv = p->mv;
@@ -399,11 +417,20 @@ void gpu_render_submit_at(const view_gpu_frame *f, Uint64 pts)
             p->f.face = NULL;
             p->f.nface = 0;
         }
+        if (f->scroll && f->nscroll * 3 == f->nv) {     /* section 153 */
+            SDL_memcpy(p->scroll, f->scroll, (size_t)f->nscroll * 2 * sizeof(float));
+            p->f.scroll = p->scroll;
+        } else {
+            p->f.scroll = NULL;
+            p->f.nscroll = 0;
+        }
     } else {
         p->f.mv = NULL;
         p->f.nmv = 0;
         p->f.face = NULL;
         p->f.nface = 0;
+        p->f.scroll = NULL;
+        p->f.nscroll = 0;
         p->cut = 0;
     }
     /* section 146: what lit the frame before */
@@ -1569,7 +1596,7 @@ float gpu_render_tween_at(void)
 }
 static unsigned stat_tw_half, stat_tw_full, stat_tw_whole;
 static unsigned stat_tw_frames, stat_tw_cut;
-static Uint64 stat_tw_moved, stat_tw_verts;
+static Uint64 stat_tw_moved, stat_tw_verts, stat_tw_scroll, stat_tw_fade;    /* (the last two: section 153) */
 
 void gpu_render_tween(float t)
 {
@@ -1601,7 +1628,7 @@ void gpu_render_tween_pace_stats(unsigned *half, unsigned *full, unsigned *whole
 
 /* Section 151: the shadows and the 2D layer between two frames as well. tween_vol_on, tween_flat_on: a
  * test's switches (--tween-shadows 0, --tween-2d 0: as before, they move with the game's frames) */
-static int tween_vol_on = 1, tween_flat_on = 1;
+static int tween_vol_on = 1, tween_flat_on = 1, tween_fade_on = 1;   /* (the last: section 153, --tween-fade 0) */
 static Uint64 stat_tv_pics, stat_tv_vols, stat_tv_found, stat_tf_pics, stat_tf_seen, stat_tf_found, stat_tf_moved;
 
 void gpu_render_tween_parts(int shadows, int layer)
@@ -1637,6 +1664,22 @@ void gpu_render_tween_rays_stats(Uint64 *again, Uint64 *ahead)
 {
     *again = stat_rt_again;
     *ahead = stat_ahead;
+}
+
+/* gpu_render.h (section 153) */
+Uint64 gpu_render_tween_scroll_stats(void)
+{
+    return stat_tw_scroll;
+}
+
+Uint64 gpu_render_tween_fade_stats(void)
+{
+    return stat_tw_fade;
+}
+
+void gpu_render_tween_fade_test(int on)
+{
+    tween_fade_on = on != 0;
 }
 
 /* a color between two, byte by byte */
@@ -1896,6 +1939,19 @@ static void tween_apply(const view_gpu_frame *f, view_gpu_vertex *v, float t)
     int faces = f->face && f->nface * 3 == f->nv;
     if (t >= 1.0f && !faces)
         return;
+    /* section 153: a texture the game scrolls (a waterfall) is between its two frames' too: what the
+     * game added to a triangle's texture coordinates since the frame before, less the part still to come */
+    if (t < 1.0f && f->scroll && f->nscroll * 3 == f->nv)
+        for (Uint32 k = 0; k < f->nscroll; k++) {
+            const float *s = &f->scroll[k * 2];
+            if (s[0] == 0 && s[1] == 0)
+                continue;
+            for (Uint32 i = k * 3; i < k * 3 + 3; i++) {
+                v[i].u -= (1.0f - t) * s[0];
+                v[i].v -= (1.0f - t) * s[1];
+            }
+            stat_tw_scroll++;
+        }
     for (Uint32 d = 0; d < f->ndraws; d++) {
         if (!f->draws[d].strip)
             continue;
@@ -2610,6 +2666,20 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
         SDL_memcpy(m + o_v, f->v, vb);
     }
     SDL_memcpy(m + o_s, f->st, sb);
+    /* Section 153: a texture changed for another (a pond's ripples) is mixed with the one before it. The
+     * frame's states have the new one's share at the frame; a picture short of it has the share that far
+     * from the frame before's */
+    if (f->fade_from && f->nfade_from == f->nst)
+        for (Uint32 i = 0; i < f->nst; i++) {
+            Uint32 w = f->st[i].fade;
+            if (!w)
+                continue;
+            float a1 = (float)w / 65535.0f, a0 = f->fade_from[i], a = tween_fade_on ? a0 + (a1 - a0) * tw_t : 1.0f;
+            Uint32 q = (Uint32)(a * 65535.0f + 0.5f);
+            q = q < 1 ? 1 : q > 65535 ? 65535 : q;
+            SDL_memcpy(m + o_s + (size_t)i * sizeof(view_gpu_state) + offsetof(view_gpu_state, fade), &q, sizeof q);
+            stat_tw_fade++;
+        }
     /* the target pictures this frame's passes into textures are drawn into below (section 78): made
      * here, where the frame's states that name one are checked against them */
     unsigned pass_bits = 0;

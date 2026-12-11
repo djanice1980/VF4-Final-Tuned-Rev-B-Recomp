@@ -98,7 +98,11 @@ typedef struct view_gpu_state {
      * (tex_w x tex_h its size, one level); texel (x, y) is the picture's pixel (x + target_ox, y), and
      * where u is clamped it may run target_ox texels past each side (the wide screen) */
     u32 target, target_ox;
-    u32 pad[2];
+    /* recomp (a texture changed for another, between two frames: docs/design.md section 153): fade not
+     * 0: the texel is a mix of the texture's and of the texture the polygons had before, which is at
+     * tex_was in the arena (the same size and levels): fade / 65535 of this one's. As the frame has
+     * it, fade is the share at this frame; view_gpu_frame.fade_from has the share at the frame before */
+    u32 tex_was, fade;
 } view_gpu_state;
 typedef struct view_gpu_draw {
     u32 first, count;                   /* vertices: count / 3 triangles */
@@ -247,6 +251,18 @@ typedef struct view_gpu_frame {
      * 0: drawn whichever way it turns. One for every three vertices */
     const signed char *face;
     u32 nface;                          /* nv / 3, or 0 */
+    /* recomp (a texture that scrolls, between two frames: docs/design.md section 153): with
+     * view_host_tween on (and mv given), what the game has added to the texture coordinates of each of
+     * v's triangles since the frame before: two floats (u, v) for every three vertices, in v's own
+     * coordinates. A picture a part t of the way from that frame to this one takes (1 - t) of it off
+     * each of the triangle's vertices. NULL when nothing of the scene has scrolled */
+    const float *scroll;
+    u32 nscroll;                        /* nv / 3, or 0 */
+    /* recomp (section 153): for each state, the share of its texture at the frame before, where its
+     * fade is not 0 (0..1; view_gpu_state.fade has the share at this frame). A picture a part t of the
+     * way from that frame to this one has the share that far between. NULL when no state has a fade */
+    const float *fade_from;
+    u32 nfade_from;                     /* nst, or 0 */
     /* recomp (the picture between two frames, lit: docs/design.md section 146): with view_host_tween on
      * and the lights the host's (view_host_gpu_lighting), what lit the frame before, so that the host can
      * light a picture between the two as the scene stood then.

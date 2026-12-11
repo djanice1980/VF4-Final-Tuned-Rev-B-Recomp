@@ -96,6 +96,12 @@ void gpu_render_tween_parts_stats(Uint64 *vol_pics, Uint64 *vols, Uint64 *vols_f
  * light again, and of them those short of the frame */
 int gpu_render_tween_rays(void);
 void gpu_render_tween_rays_stats(Uint64 *again, Uint64 *ahead);
+/* section 153: the triangles whose scrolling texture was put between its two frames' */
+Uint64 gpu_render_tween_scroll_stats(void);
+/* section 153: the states of pictures drawn whose texture was mixed with the one before it; and for a
+ * test: 0: not mixed (the new texture as it is) */
+Uint64 gpu_render_tween_fade_stats(void);
+void gpu_render_tween_fade_test(int on);
 /* for a test: 0: a picture short of its frame takes the traced light at each pixel's own place, to compare */
 void gpu_render_tween_rays_test(int on);
 /* Section 120. With the vectors on, each frame handed to gpu_render_frame is asked whether it is a cut: a

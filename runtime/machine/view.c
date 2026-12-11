@@ -298,6 +298,7 @@ typedef struct dtri {
     int face;                           /* recomp (section 144): view.h's view_gpu_frame.face */
     u32 mdl;                            /* recomp (section 118): 1: of a model's strip (the 3D scene), 0: sent
                                          * to the chips already transformed (the 2D layer) */
+    float su, sv;                       /* recomp (section 153): view.h's view_gpu_frame.scroll */
 } dtri;
 
 typedef struct run {                    /* a stretch of a list's triangles */
@@ -1508,6 +1509,7 @@ static inline int tri_fill(dtri *d, const rv *a, const rv *b, const rv *c, u32 s
     d->gl = gl;
     d->spr = 0;
     d->face = face;
+    d->su = d->sv = 0;                  /* recomp (section 153): strip_job says otherwise */
     d->mdl = 1;                         /* recomp (section 118): emit says otherwise */
     d->key = (a->z + b->z + c->z) * (1.0f / 3);
     d->ylo = (s16)(loy < 0 ? 0 : (int)loy);
@@ -1653,7 +1655,19 @@ typedef struct mjob {
     const float *nm;
     float env_u, env_v;
     u32 ls;
+    float su, sv;           /* recomp (section 153): what its texture has scrolled by since then (motion_scroll) */
+    /* recomp (section 153): a texture changed for another (motion_fade): the texture word it had before the
+     * one it has, 0: none known; the frames it has had this one before this frame, and had that one */
+    u32 ptcw;
+    u8 since, held;
 } mjob;
+static int mo_scrolled;     /* a record of this scene has scrolled */
+/* recomp (section 153): the scene's states whose texture is to be mixed with the one before it: that
+ * texture, and the share of the new one at the frame before and at this frame (two floats a state) */
+static const struct tex **mo_st_was;
+static float *mo_st_fade;
+static u32 mo_st_was_cap, mo_st_fade_cap, mo_st_n;
+static int mo_fading;
 
 /* recomp (section 146): a normal of length 1 in two floats (an octahedron's faces laid flat) and back.
  * A vertex the GPU lights has two colour floats it does not use (a and oa), and its normal of the frame
@@ -2056,6 +2070,15 @@ again:;
             was[6] = j->env ? 1.0f : 0.0f;
             was[7] = u->env_u;
             was[8] = u->env_v;
+        }
+    }
+    if (mo_live && (mo_use[j - sc->jobs].su != 0 || mo_use[j - sc->jobs].sv != 0)) {
+        /* recomp (section 153): its texture has scrolled since the frame before */
+        const mjob *u = &mo_use[j - sc->jobs];
+        dtri *t = sc->tris[j->k] + j->first;
+        for (u32 i = 0; i < c.n; i++) {
+            t[i].su = u->su;
+            t[i].sv = u->sv;
         }
     }
     sc->runs[j->k][j->run].n = c.n;
@@ -3958,6 +3981,11 @@ static float *gpu_mv;                   /* recomp (section 117): where each of g
 static u32 gpu_mv_cap;
 static signed char *gpu_face;            /* recomp (section 144): each of gpu_v's triangles' (view.h) */
 static u32 gpu_face_cap;
+static float *gpu_scroll;               /* recomp (section 153): each of gpu_v's triangles' (view.h) */
+static u32 gpu_scroll_cap;
+static float *gpu_fade;                 /* recomp (section 153): each of gpu_st's states' (view.h, fade_from) */
+static u32 gpu_fade_cap;
+static int gpu_fade_any;
 static float *gpu_mn;                   /* recomp (section 146): each of gpu_v's vertices' normal then (view.h) */
 static u32 gpu_mn_cap;
 
@@ -3995,6 +4023,11 @@ static void gpu_tri(const scene *sc, const dtri *d, u32 list, float *zmax, u32 s
         GROW(gpu_mv, gpu_mv_cap, (gpu_v_n + 3) * 3);
         GROW(gpu_face, gpu_face_cap, gpu_v_n / 3 + 1);
         gpu_face[gpu_v_n / 3] = (signed char)d->face;
+        if (mo_scrolled) {              /* recomp (section 153) */
+            GROW(gpu_scroll, gpu_scroll_cap, (gpu_v_n / 3 + 1) * 2);
+            gpu_scroll[gpu_v_n / 3 * 2] = d->su;
+            gpu_scroll[gpu_v_n / 3 * 2 + 1] = d->sv;
+        }
         if (tw_live)
             GROW(gpu_mn, gpu_mn_cap, (gpu_v_n + 3) * 3);
     }
@@ -4109,6 +4142,8 @@ typedef struct hjob {                   /* a strip record of the frame before */
     float m[16], at[3];                 /* the vertex matrix and sx, cx, sy, cy; its first vertex before the eye */
     float n[9], env[2];                 /* recomp (section 146): its normal matrix, its environment offsets */
     u32 ls;                             /* and its light set, of mo_sets */
+    u32 tsp, tcw, ptcw;                 /* recomp (section 153): its texture's words, and mjob's */
+    u8 since, held;
 } hjob;
 /* recomp (section 146): the frame before's light sets, as view_gpu_frame.lights has them */
 static float *mo_sets;
@@ -4317,9 +4352,102 @@ static const u8 *motion_pieces(const sjob *j, const u8 *now, const u8 *was)
 }
 
 /* before a scene to the screen's strips are worked through: each strip record's place in the frame before */
+/* recomp (docs/design.md section 153): a texture that scrolls (a waterfall). The game moves it by
+ * writing every vertex's texture coordinates anew, each by the same amount (1/30 of the texture a
+ * frame), while the vertices stand where they stood. Between two frames the texture is to be between
+ * too. now, was: the record's vertices of this frame and of the frame before; tsp: its texture's
+ * word. 1 and *su, *sv (what was added since the frame before): every vertex's coordinates moved by
+ * the same amount. Where the texture repeats, the amount is the short way round (the game starts
+ * again a whole texture back now and then). Not over 0.1 of the texture: a larger step is a picture
+ * of several in one texture being changed for the next, which is not to slide across */
+#define SCROLL_MOST 0.1f
+static int motion_scroll(const sjob *j, u32 tsp, const u8 *now, const u8 *was, float *su, float *sv)
+{
+    u32 size = j->size, uv_at = 16 + (j->format & 4 ? 16 : 0);
+    if (!(j->format >> 3 & 1) || uv_at + 8 > size || !j->count || j->env)
+        return 0;
+    float d[2] = { 0, 0 };
+    for (u32 i = 0; i < j->count; i++) {
+        const u8 *a = now + (size_t)i * size, *b = was + (size_t)i * size;
+        if (memcmp(a + 4, b + 4, 12))
+            return 0;
+        for (int k = 0; k < 2; k++) {
+            float e = *(const float *)(a + uv_at + 4 * k) - *(const float *)(b + uv_at + 4 * k);
+            if (!(fabsf(e) < 64.0f))
+                return 0;
+            if (!i)
+                d[k] = e;
+            else if (fabsf(e - d[k]) > 1e-4f)
+                return 0;
+        }
+    }
+    for (int k = 0; k < 2; k++) {
+        int clamp = tsp >> (16 - k) & 1, flip = tsp >> (18 - k) & 1;
+        float period = flip ? 2.0f : 1.0f;
+        if (!clamp)
+            d[k] -= period * roundf(d[k] / period);
+        if (fabsf(d[k]) > SCROLL_MOST)
+            return 0;
+    }
+    if (fabsf(d[0]) < 1e-6f && fabsf(d[1]) < 1e-6f)
+        return 0;
+    *su = d[0];
+    *sv = d[1];
+    return 1;
+}
+
+/* recomp (docs/design.md section 153): a texture changed for another (a pond's surface: four pictures
+ * of ripples, the next one every second frame, so the water moved 30 times a second under a scene
+ * drawn between two frames). The record at this one's place in the frame before, with the same
+ * vertices and a texture of the same kind elsewhere in texture memory, had the picture before. From
+ * then the new picture comes in evenly over as many frames as the old one was shown (the game's own
+ * step, which is how long the new one will be shown too), so each picture drawn has a little more of
+ * it: with two frames a picture and two pictures drawn a frame, a quarter, a half, three quarters,
+ * all. FADE_MOST: a picture shown longer than that is not one of a running sequence.
+ * was: the record of the frame before at this one's place, or NULL. tween: the host draws pictures
+ * between two frames */
+#define FADE_MOST 8
+static void motion_fade(scene *sc, u32 i, const hjob *was, int tween)
+{
+    const sjob *j = &sc->jobs[i];
+    const rstate *st = &sc->st[j->st];
+    mjob *u = &mo_use[i];
+    u->ptcw = 0;
+    u->since = u->held = 0;
+    if (!was || was->name != mo_name[i] || was->count != j->count || was->size != j->size || was->format != j->format ||
+        was->tsp != st->tsp || !st->textured)
+        return;
+    if (was->tcw == st->tcw) {
+        u->ptcw = was->ptcw;
+        u->held = was->held;
+        u->since = was->since < 255 ? (u8)(was->since + 1) : 255;
+    } else if (!((was->tcw ^ st->tcw) & ~0x1fffffu)) {  /* (the same kind of texture at another address) */
+        u->ptcw = was->tcw;
+        u->held = was->since < 255 ? (u8)(was->since + 1) : 255;
+        u->since = 0;
+    }
+    if (!tween || !u->ptcw || u->held > FADE_MOST || u->since >= u->held || !st->t || st->target || st->wide_u ||
+        j->st >= mo_st_n)
+        return;
+    const tex *w = tex_get(st->tsp, u->ptcw);
+    if (!w || w->w != st->t->w || w->h != st->t->h || w->levels != st->t->levels)
+        return;
+    mo_st_was[j->st] = w;
+    mo_st_fade[2 * j->st] = (float)u->since / (float)u->held;
+    mo_st_fade[2 * j->st + 1] = (float)(u->since + 1) / (float)u->held;
+    mo_fading = 1;
+}
+
 static void motion_begin(scene *sc)
 {
     u32 n = sc->jobs_n;
+    mo_scrolled = 0;
+    mo_fading = 0;
+    GROW(mo_st_was, mo_st_was_cap, sc->st_n + 1);
+    GROW(mo_st_fade, mo_st_fade_cap, 2 * (sc->st_n + 1));
+    mo_st_n = sc->st_n;
+    memset(mo_st_was, 0, (size_t)mo_st_n * sizeof *mo_st_was);
+    int tween = __atomic_load_n(&tw_on, __ATOMIC_RELAXED);
     {   /* section 152: room for every record's vertices of then, put in order (motion_pieces) */
         u32 all = 0;
         for (u32 i = 0; i < n; i++)
@@ -4345,6 +4473,7 @@ static void motion_begin(scene *sc)
         float ds = 0, dn = 0;
         mo_use[i].m = NULL;
         mo_use[i].v = NULL;
+        mo_use[i].su = mo_use[i].sv = 0;
         mo_same[i] = 0;
         for (u32 h = have ? mo_head[mo_key[i] % MO_BUCKETS] : 0; h; h = mo_hist[h - 1].next) {
             hjob *c = &mo_hist[h - 1];
@@ -4371,10 +4500,13 @@ static void motion_begin(scene *sc)
          * fists together and moving, the nearest first vertex of then was the other hand's, and a piece
          * of the hand was drawn between two frames by the other hand's matrix: the hand came apart. The
          * game sends its records in the same order frame after frame, so the record at this one's own
-         * place in the frame before, when it has the same vertices, is the one */
+         * place in the frame before, when it has the same vertices, is the one.
+         * Section 153: and whatever its make was then. A pond's surface is a record whose texture is the
+         * next of four every second frame, so by its make it was not in the frame before at all, and a
+         * picture between two frames had it at this frame's place under banks at their place between */
         if (have && i < mo_hist_n) {
             hjob *c = &mo_hist[i];
-            if (c->name == mo_name[i] && c->key == mo_key[i] && c->count == j->count && c->size == j->size && c->format == j->format)
+            if (c->name == mo_name[i] && c->count == j->count && c->size == j->size && c->format == j->format)
                 same = c;
         }
         if (same) {
@@ -4385,10 +4517,14 @@ static void motion_begin(scene *sc)
             other->taken = 1;
             mo_use[i].m = other->m;
             mo_use[i].v = other->voff != ~0u ? mo_bytes + other->voff : NULL;
-            if (mo_use[i].v)            /* section 152 */
+            if (mo_use[i].v && motion_scroll(j, sc->st[j->st].tsp, sc->vcopy + j->voff, mo_use[i].v, &mo_use[i].su,
+                                             &mo_use[i].sv))
+                mo_scrolled = 1;        /* section 153 */
+            else if (mo_use[i].v)       /* section 152 */
                 mo_use[i].v = motion_pieces(j, sc->vcopy + j->voff, mo_use[i].v);
             mo_found++;
         }
+        motion_fade(sc, i, have && i < mo_hist_n ? &mo_hist[i] : NULL, tween);  /* section 153 */
         const hjob *was = same ? same : other;
         mo_use[i].nm = was ? was->n : NULL;     /* recomp (section 146) */
         mo_use[i].env_u = was ? was->env[0] : 0;
@@ -4396,7 +4532,7 @@ static void motion_begin(scene *sc)
         mo_use[i].ls = was ? was->ls : 0;
     }
     mo_live = 1;
-    tw_live = __atomic_load_n(&tw_on, __ATOMIC_RELAXED);
+    tw_live = tween;
 }
 
 /* after it was handed over: this scene is the frame before from now on */
@@ -4427,6 +4563,11 @@ static void motion_end(const scene *sc)
         h->env[0] = xf->env_u;
         h->env[1] = xf->env_v;
         h->ls = j->ls;
+        h->tsp = sc->st[j->st].tsp;             /* recomp (section 153) */
+        h->tcw = sc->st[j->st].tcw;
+        h->ptcw = mo_use[i].ptcw;
+        h->since = mo_use[i].since;
+        h->held = mo_use[i].held;
         memcpy(h->at, mo_at + 3 * (size_t)i, sizeof h->at);
         h->voff = ~0u;
         if (!mo_same[i]) {              /* vertices that were not the frame before's: the next frame may ask for them */
@@ -4918,6 +5059,7 @@ static void gpu_export(scene *sc)
     GROW(gpu_st, gpu_st_cap, sc->st_n + 1);
     for (int pass = 0; pass < 2; pass++) {
         int full = 0;
+        gpu_fade_any = 0;
         if (gpu_reset) {
             for (u32 i = 0; i < TEX_SLOTS; i++)
                 gpu_slots[i].valid = 0;
@@ -4951,6 +5093,20 @@ static void gpu_export(scene *sc)
                     o->tex_w = (u32)r->t->w;
                     o->tex_h = (u32)r->t->h;
                     o->tex_levels = (u32)r->t->levels;
+                    if (mo_live && tw_live && mo_fading && i < mo_st_n && mo_st_was[i]) {
+                        /* recomp (section 153): mixed with the texture it had before (motion_fade) */
+                        u32 was = gpu_tex(mo_st_was[i], &full);
+                        if (was != 0xffffffffu) {
+                            u32 q = (u32)(mo_st_fade[2 * i + 1] * 65535.0f + 0.5f);
+                            GROW(gpu_fade, gpu_fade_cap, sc->st_n + 1);
+                            if (!gpu_fade_any)
+                                memset(gpu_fade, 0, (size_t)sc->st_n * sizeof *gpu_fade);
+                            gpu_fade_any = 1;
+                            gpu_fade[i] = mo_st_fade[2 * i];
+                            o->tex_was = was;
+                            o->fade = q < 1 ? 1 : q > 65535 ? 65535 : q;
+                        }
+                    }
                 }
             }
         }
@@ -5067,6 +5223,10 @@ static void gpu_export(scene *sc)
         f.nmv = gpu_v_n;
         f.face = tw_live ? gpu_face : NULL;     /* section 144 */
         f.nface = tw_live ? gpu_v_n / 3 : 0;
+        f.scroll = tw_live && mo_scrolled ? gpu_scroll : NULL;  /* section 153 */
+        f.nscroll = tw_live && mo_scrolled ? gpu_v_n / 3 : 0;
+        f.fade_from = gpu_fade_any ? gpu_fade : NULL;
+        f.nfade_from = gpu_fade_any ? sc->st_n : 0;
         if (tw_live && sc->gl_on && gpu_v_n) {  /* section 146 */
             for (u32 i = 0; i < sc->jobs_n; i++)
                 sc->tw_rec[(size_t)i * VIEW_GPU_WAS_FLOATS + 2] += (float)draw_ox;
@@ -5504,9 +5664,11 @@ static void scene_draw(scene *sc, int to_texture)
             for (u32 r = 0; r < sc->runs_n[k]; r++) {
                 dtri *d = sc->tris[k] + sc->runs[k][r].first;
                 for (u32 i = 0; i < sc->runs[k][r].n; i++, d++)
-                    if (sc->st[d->st].wide_u)
+                    if (sc->st[d->st].wide_u) {
                         for (int j = 0; j < 3; j++)
                             d->v[j].u = d->v[j].u * 0.5f + 0.25f;
+                        d->su *= 0.5f;  /* section 153 */
+                    }
             }
     if (draw_ox)
         scene_shift(sc, draw_ox, own_w);
