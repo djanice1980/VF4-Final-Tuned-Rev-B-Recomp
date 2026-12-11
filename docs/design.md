@@ -14473,4 +14473,59 @@ section 151. With ray tracing at Medium (7.4 to 8.0 ms a trace, once a
 frame) a new picture came at 99.5% of the refreshes, but less evenly:
 about 81% of them one refresh after the one before at 120 Hz, about 60%
 at 144 Hz, and 10 to 80 of 2,230 frames were not drawn. The picture
-that waits for the rays comes late. Not looked into.
+that waits for the rays comes late: section 154.
+
+## 154. Why the pictures come unevenly with ray tracing (2026-12-10)
+
+Section 153's last paragraph left it open. Looked into, nothing changed
+yet.
+
+**The cause.** The rays of a frame are sent in the turn that draws that
+frame's first picture, and the graphics chip does them before that
+picture. So of a frame's pictures the first costs the whole trace and
+the others next to nothing. The first picture has one refresh to be
+ready in (8.33 ms at 120 Hz); when the trace takes about that long it
+misses its refresh, the next picture comes right behind it, and once
+the lateness adds up to a frame of the game, a frame is passed over.
+
+**The evidence** (`work/sync-kit/s154.sh`, `s154a.py`: release 0.5.45's
+Linux game, hidden screen at 120 Hz, Radeon 8060S, the attract
+sequence's 3D part, 2,230 frames):
+
+| Ray tracing quality | a trace | the turn after the tracing picture waits for the chip (median, 95%) | pictures one refresh after the one before | frames not drawn |
+|---|---|---|---|---|
+| none | | 1.1 ms, 1.9 | 99.6% | 0 |
+| Low | 5.1 ms | 4.7 ms, 8.3 | 97.2% | 0 |
+| Medium | 8.2 ms | 8.4 ms, 12.3 | 81.6% | 11 |
+| High | 21.1 ms | 20.9 ms, 38.3 | 28.4% | 908 |
+
+The wait is the trace's length each time, and the evenness falls as
+the trace nears a refresh. At Medium it also follows the stage: 98% of
+the steps even on the first stretch of the sequence, 53% on the
+heaviest. (The times are when the game handed each picture over, not
+when the screen showed it: a late picture is shown a refresh late.)
+
+**Tried, no gain, taken out again** (the same day): the rays of the next frame sent
+right after a frame's last picture was handed over, when that frame
+already waits. I expected two refreshes of room for the trace. That was
+wrong: the next frame's first picture is due one refresh after the
+frame's last, so the trace has the one refresh it had, and the turn
+that draws the first picture waits for it instead of the turn after.
+
+Measuring it showed the table's fourth column to be the wrong measure
+too. It counts the times the game handed pictures over, and a picture
+handed over 3 ms late is still shown at its refresh. `s155a.py` works
+out the refresh each picture was shown at (ready when the chip is done
+with it, shown at the next refresh, one after another):
+
+| Ray tracing quality | steps of one refresh on the screen, before | with the rays sent ahead | frames not shown, before | with |
+|---|---|---|---|---|
+| Low | 99.5% | 99.6% | 0 | 0 |
+| Medium | 99.1% | 99.0% | 11 | 15 |
+| High | 59.7% | 65.5% | 909 | 846 |
+
+So at Low and Medium the screen has the pictures evenly already, but
+for some 40 steps of two refreshes in 4,400, and what is uneven is
+High, where a trace (21 ms) is longer than a frame of the game. Nothing
+that moves the trace helps there: the rays would have to be sent for
+every second frame only, or the trace made cheaper.
