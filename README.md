@@ -646,12 +646,18 @@ first start's notice buttons can be clicked. The keys or buttons for each are sh
 at its foot, as the keyboard or the gamepad last used names them, and the
 panel on the right says what the chosen row does. The Picture tab begins
 with Profile, which sets several of its settings in one step: Default
-(the game as installed), Original Arcade (the cabinet's 640 x 480, 4:3),
+(the game as installed: three times the cabinet's size, no ray tracing;
+twice the size to 0.5.49), Original Arcade (the cabinet's 640 x 480, 4:3),
 Potato Mode (for a slow PC: that size, 4:3, Background detail Low, no
 upscaler, every frame drawn), Super Spud (Potato Mode with every other
 frame drawn), RT Performance, RT
 Quality and RT Ultra (ray tracing: Medium at twice the cabinet's size,
-Medium at three times, High at three times) and Steam Deck (16:10). It
+Medium at three times, High at three times) and Steam Deck (16:10, twice
+the size). The row's note says what graphics chip a profile suits:
+Default is light work for integrated graphics, RT Performance suits
+fast integrated graphics, RT Quality a discrete graphics card and RT
+Ultra a fast one (measured on a Radeon 8060S and a GeForce RTX 5070 Ti
+at 60 frames a second). It
 says Custom once one of those settings is changed by hand, and no profile
 chooses DirectX. What a profile does not set stays as you had it: the
 picture's shape (but under Original Arcade, the two potato ones and

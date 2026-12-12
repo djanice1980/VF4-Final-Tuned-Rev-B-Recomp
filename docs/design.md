@@ -14865,3 +14865,75 @@ two flashes over close-ups (3978 to 3984, 5470 to 5476). Through a
 match with Lion to 9300: nothing. Not checked: the other outline
 screens of the opening (it shows one fighter a round; they should be
 the same picture), the ending, the Windows game (built, not run).
+
+## 161. The profiles against two graphics cards: Default at three times the size (2026-12-12)
+
+**What was asked.** The maintainer, with an integrated and a discrete
+graphics chip in one PC: play some games back at different settings,
+recommend settings for each chip by the profiles, then adjust the
+profiles by the results, with a guess for the Steam Deck.
+
+**The measurement.** The Linux dev game on Vulkan, a fight nobody plays
+on three stages (the harbor, the Shrine, stage 17), from the stage's
+loading for about 30 s at the game's own pace; 16:9, a window 1708 x 960
+on a hidden screen at 120 Hz composed on the integrated chip. Counted
+from 3 s in: the new pictures handed to the screen a second, and how
+busy the chip was (the driver's own figure, twice a second). The
+ranges are over the three stages.
+
+| Setting | Radeon 8060S (integrated) | GeForce RTX 5070 Ti (Thunderbolt) |
+|---|---|---|
+| No ray tracing, x2 | 60; 8 to 10 % busy | 60; 34 to 38 % (41 to 50 W) |
+| No ray tracing, x3 | 60; 10 % | not run |
+| No ray tracing, x4 | 60; 12 to 13 % | 60; 36 to 40 % (48 to 56 W) |
+| RT Low at x2 | 60; 22 to 26 % | not run |
+| RT Performance (Medium, x2) | 60; 33 to 40 % | 60; 45 to 51 % |
+| RT Quality (Medium, x3) | 57.6 to 60; 60 to 76 % | 60; 51 to 56 % |
+| RT Ultra (High, x3) | 22 to 28; 92 to 95 % | 60; 78 to 86 % |
+| High at x4 | 13 to 17 | 54.6 to 59.2; 97 to 99 % |
+| High at x4, DLSS Quality | cannot run | 59.7 to 60; 51 to 87 % |
+
+With interpolation at 120 Hz the integrated chip kept 120 pictures a
+second without ray tracing (x4: 23 to 25 % busy), with RT Low and with
+RT Performance (39 to 47 %), and not with RT Quality (90 to 118). The
+discrete card kept 120 without ray tracing and not with RT Ultra (92
+to 119) or High at x4 (76 to 83; with DLSS Quality 96 to 105 on two
+stages). The integrated chip's figures include the desktop's own share,
+about 6 %. The discrete card's low figures are of a card that clocks
+itself down under light work: its watts are the better measure there.
+
+**What was changed.** The values held: RT Performance is what a fast
+integrated chip traces with room to spare, RT Quality is at such a
+chip's limit and easy for the discrete card, RT Ultra is what the
+discrete card keeps at 60 with little room left. The maintainer chose
+two changes:
+
+- Default draws at three times the cabinet's size, not twice: without
+  ray tracing the size cost next to nothing on either chip. It is the
+  size a new installation starts with (`settings_defaults`). A player's
+  file from before, at twice the size, is not changed: its Profile row
+  says Custom until Default is chosen.
+- The Profile row's note says what a profile suits, after what it sets
+  (`profile_suits`, options.c): Default "Light work for integrated
+  graphics.", RT Performance "Suits fast integrated graphics.", RT
+  Quality "Suits a discrete graphics card.", RT Ultra "Suits a fast
+  discrete graphics card.", Steam Deck "The Steam Deck's screen shape."
+
+**The Steam Deck, estimated.** No Deck was at hand. Its graphics chip is
+taken as a quarter to a fifth of the Radeon 8060S. Without ray tracing
+the game's own share of that chip was 2 to 7 % from x2 to x4, which
+makes x2 about 10 to 20 % of a Deck's: light work. The lightest ray
+tracing (RT Low at x2) took 3.9 to 4.6 ms a frame on the 8060S, so 16
+to 23 ms on a Deck, more than a frame's time: no ray tracing. Twice the
+size is 960 lines, already more than the Deck's 800. So the Steam Deck
+profile stays as it was: x2, 16:10, no ray tracing.
+
+**Not explained, not checked.** Two of the discrete card's runs on the
+harbor left far more of the game's frames unshown than the same
+settings elsewhere (RT Performance 177, High at x4 with DLSS Quality
+879). The last run of the 75 (High at x4, DLSS Quality, interpolation,
+stage 17) ended 1.4 s in when the card's Thunderbolt link went down;
+the compositor was not on the card; the cause is not known. Not run:
+the discrete card with RT Quality and interpolation, Windows, DirectX
+12, FSR, other picture shapes, a played game, a slow integrated chip, a
+Steam Deck.

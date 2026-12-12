@@ -49,11 +49,12 @@ const char *const settings_profile_text[PROFILES] = { "Default", "Original Arcad
  * not owned), frame skip, the picture's shape (-1: not owned). Default is the game as installed.
  * Potato Mode is everything that is less work with every frame drawn, Super Spud that with every other
  * frame drawn (section 133; what Low spec was, with more: section 71). upscaler: -1 not owned. RT Quality is Medium at
- * three times the size, RT Ultra High at that: the maintainer's choices. */
+ * three times the size, RT Ultra High at that: the maintainer's choices. Default is three times the size since
+ * 0.5.50 (twice before): section 161's measurements. */
 static const struct profile {
     int scale, occlusion, rt, quality, skip, picture, detail, upscaler;    /* (detail: section 132) */
 } profiles[PROFILE_CUSTOM] = {
-    [PROFILE_DEFAULT] = { 2, OCCLUSION_OFF, 0, -1, SKIP_OFF, -1, DETAIL_FULL, -1 },
+    [PROFILE_DEFAULT] = { 3, OCCLUSION_OFF, 0, -1, SKIP_OFF, -1, DETAIL_FULL, -1 },
     [PROFILE_ARCADE] = { 1, OCCLUSION_OFF, 0, -1, SKIP_OFF, PICTURE_4_3, DETAIL_FULL, -1 },
     [PROFILE_POTATO] = { 1, OCCLUSION_OFF, 0, -1, SKIP_OFF, PICTURE_4_3, DETAIL_LOW, UPSCALER_OFF },
     [PROFILE_SPUD] = { 1, OCCLUSION_OFF, 0, -1, SKIP_HALF, PICTURE_4_3, DETAIL_LOW, UPSCALER_OFF },
@@ -333,7 +334,7 @@ void settings_defaults(settings *s)
     s->picture = PICTURE_4_3;
     s->filter = FILTER_SMOOTH;
     s->renderer = RENDERER_GPU;
-    s->scale = 2;
+    s->scale = 3;                   /* Default's (docs/design.md section 161) */
     s->sound = 1;
     s->volume = 100;
     s->music_volume = 40;

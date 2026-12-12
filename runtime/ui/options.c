@@ -545,6 +545,20 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
 
 /* ray tracing as the game will take it: on with the GPU renderer, and not DirectX 12's where that
  * is not offered */
+/* What graphics chip a profile suits, after its note (docs/design.md section 161: measured on a fast integrated
+ * chip and on a fast discrete card; the Steam Deck is an estimate from the first) */
+static const char *const profile_suits[PROFILES] = {
+    [PROFILE_DEFAULT] = " Light work for integrated graphics.",
+    [PROFILE_ARCADE] = "",
+    [PROFILE_POTATO] = "",
+    [PROFILE_SPUD] = "",
+    [PROFILE_RT_PERFORMANCE] = " Suits fast integrated graphics.",
+    [PROFILE_RT_QUALITY] = " Suits a discrete graphics card.",
+    [PROFILE_RT_ULTRA] = " Suits a fast discrete graphics card.",
+    [PROFILE_DECK] = " The Steam Deck's screen shape.",
+    [PROFILE_CUSTOM] = "",
+};
+
 static int tracing(const settings *s)
 {
     return s->renderer == RENDERER_GPU && s->raytracing != RAYTRACING_OFF;
@@ -570,13 +584,13 @@ const char *option_note(const settings *s, int o, char *buf, size_t n)
         if (profile_of(s) == PROFILE_CUSTOM)
             SDL_strlcpy(buf, "Your own settings: no profile's.", n);
         else if (tracing(s))
-            SDL_snprintf(buf, n, "%d x %d, ray tracing %s%s.", settings_picture_width(s->picture) * s->scale, 480 * s->scale,
+            SDL_snprintf(buf, n, "%d x %d, ray tracing %s%s.%s", settings_picture_width(s->picture) * s->scale, 480 * s->scale,
                          s->rayquality == RAYQUALITY_HIGH ? "High" : s->rayquality == RAYQUALITY_MEDIUM ? "Medium" : "Low",
-                         s->skip == SKIP_HALF ? ", every other frame" : "");
+                         s->skip == SKIP_HALF ? ", every other frame" : "", profile_suits[profile_of(s)]);
         else
-            SDL_snprintf(buf, n, "%d x %d, %s%s.", settings_picture_width(s->picture) * s->scale, 480 * s->scale,
+            SDL_snprintf(buf, n, "%d x %d, %s%s.%s", settings_picture_width(s->picture) * s->scale, 480 * s->scale,
                          s->detail == DETAIL_LOW ? "low detail" : "no ray tracing",
-                         s->skip == SKIP_HALF ? ", every other frame" : "");
+                         s->skip == SKIP_HALF ? ", every other frame" : "", profile_suits[profile_of(s)]);
     } else
         return NULL;
     return buf;
