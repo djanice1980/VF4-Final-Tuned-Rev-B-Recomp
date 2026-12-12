@@ -5,6 +5,11 @@
 #include <math.h>
 #include <string.h>
 
+/* section 159: the water's own plane is taken when it lies within these of its mesh's mean plane: the cosine
+ * of the angle between them (about 3 degrees), and the levels' difference in units */
+#define MIRROR_OWN_COS 0.9986f
+#define MIRROR_OWN_LEVEL 0.25f
+
 /* rt.h: what a triangle of a strip record is to the rays, by the record and its state alone */
 int rt_scene_class(const view_gpu_frame *f, Uint32 strip, int cols, Uint32 *flags)
 {
@@ -301,5 +306,35 @@ void rt_scene_fill(const view_gpu_frame *f, rt_scene *s, rt_tri *tris, float *po
         if (mirror_a > 0)
             u->mirror_bg[3] = (float)((u->mirror[0] * mirror_c[0] + u->mirror[1] * mirror_c[1] + u->mirror[2] * mirror_c[2]) /
                                       mirror_a);
+        /* Section 159: the plane so made follows the waves: the mesh's triangles tilt and rise frame by
+         * frame, their mean with them (the Shrine: the normal by up to a thousandth of a radian a frame,
+         * the level by some thousandths of a unit), and what the water mirrors far off went up and down
+         * by pixels. The water's own matrix gives the plane the waves move about, the same every frame:
+         * taken where the two agree roughly (else this mesh is not laid out so, and the mean stands) */
+        if (f->rt_mirror_plane_ok && mirror_a > 0) {
+            float n[3] = { -f->rt_mirror_plane[0], f->rt_mirror_plane[1], -f->rt_mirror_plane[2] }, d = f->rt_mirror_plane[3];
+            if (d > 0) {        /* towards the eye, as the mean is */
+                d = -d;
+                for (int x = 0; x < 3; x++)
+                    n[x] = -n[x];
+            }
+            float same = n[0] * u->mirror[0] + n[1] * u->mirror[1] + n[2] * u->mirror[2];
+            static int said_own, said_not;
+            /* (how far the mesh's middle lies off the matrix's plane: the mean plane's own level is no measure, a small
+             * tilt of it times a far middle being units) */
+            const float off = (float)((n[0] * mirror_c[0] + n[1] * mirror_c[1] + n[2] * mirror_c[2]) / mirror_a) - d;
+            const int own = same > MIRROR_OWN_COS && SDL_fabsf(off) < MIRROR_OWN_LEVEL;
+            if (!(own ? said_own : said_not)) {
+                *(own ? &said_own : &said_not) = 1;
+                SDL_Log("ray tracing: the water's plane at vertical blank %u: its own matrix's (%.4f %.4f %.4f, level %.4f) %s; "
+                        "its mesh's mean (%.4f %.4f %.4f, level %.4f), its middle %.3f off that plane", f->frame, n[0], n[1], n[2], d,
+                        own ? "is used" : "is too far off and not used", u->mirror[0], u->mirror[1], u->mirror[2], u->mirror_bg[3], off);
+            }
+            if (own) {
+                for (int x = 0; x < 3; x++)
+                    u->mirror[x] = n[x];
+                u->mirror_bg[3] = d;
+            }
+        }
     }
 }

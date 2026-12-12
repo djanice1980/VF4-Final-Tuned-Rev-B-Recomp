@@ -228,6 +228,10 @@ typedef struct view_gpu_frame {
      * that leaves the scene */
     int rt_mirror;
     float rt_mirror_bg[3];
+    /* the water's plane by its strips' own matrix (section 159), in the vertices' space: the way up (a
+     * unit vector) and, [3], up . a point of it; rt_mirror_plane_ok 0: none known */
+    float rt_mirror_plane[4];
+    int rt_mirror_plane_ok;
     /* not 0: where in lights (a float's index) that pass's fog begins: the 129 steps of its table
      * (0..255), its color (r, g, b: 0..255), its density, and 1 when the fog is on */
     u32 rt_fog_at;

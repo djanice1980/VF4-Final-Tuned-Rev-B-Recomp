@@ -379,9 +379,9 @@ the game's 60 frames a second meet the screen's refresh.
   renderer, and is not used in a two-PC game, with Frame limiter at 60
   or with Frame skip: Game clock is used then, and the
   game's menu says why. It rests on a PC that does not keep up: when
-  under 40 of the game's 60 frames a second reach the screen for two
-  seconds, no pictures are drawn between for 15 seconds, and then it
-  tries again. With Frame limiter at 90, 120, 144, 180 or 240 it
+  the game's frames reach the screen at a rate under 30 a second (over
+  the last 120 of them), no pictures are drawn between, until the rate
+  without them shows that 30 would be kept with them. With Frame limiter at 90, 120, 144, 180 or 240 it
   draws that many pictures a second and no more (below). The fighters'
   shadows and the 2D layer (bars, names, flares) are drawn between the
   two frames as well. With ray tracing the rays are sent once a frame of

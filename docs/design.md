@@ -14764,3 +14764,104 @@ game's 60 are always under it): interpolation in use, rests after two
 seconds, back after 15, rests again. With the limit as it is, the match
 and the attract sequence of section 157 never rest. Not checked: a PC
 that is really too slow.
+
+**Changed after 0.5.48 (2026-12-11).** On the reporter's PC (4x, ray
+tracing at Medium, 33 frames a second in a fight) 0.5.48 rested nearly
+all the time and tried again blind every 15 seconds, for two seconds
+each. Asked for: the limit at 30, looked at over 120 frames, and then "a
+frame rate history or frame latency history of some sort". Now:
+
+- The limit is 30 (`FLOOR_FPS`).
+- A history: the times of the last 120 of the game's frames shown, and
+  the rate over them, looked at with every frame. It starts anew after a
+  gap of half a second and when interpolation goes on or off.
+- Under 30 with interpolation on, it rests. The first whole history of
+  the rest, against the rate it fell at, is what the pictures between
+  cost this PC (`floor_cost`, taken for 1.5 at most, since a fall may
+  have been a hitch). It comes back after 5 seconds at least and when
+  the rate without the pictures, divided by that cost, is 30 or more:
+  when it would fit, not to find out. After two minutes of rest the
+  learned cost is let go. The doubling of the least rest stays.
+- The log says both rates at each rest.
+
+The idea of judging from what was measured whether the pictures between
+would fit is the other VF4 recompilation's (mr-finster/vf4-recomp: its
+"governor" measures the drawing's time); read there, written here anew.
+
+Checked (Linux, hidden screen, 120 Hz): limit 70, it rests after two
+seconds and stays resting (60 without the pictures is under 70); 4x with
+ray tracing at High and the limit at 45, it rests in the fight (23 with
+the pictures, 15 without) and stays; 2x with ray tracing at Low and the
+limit as it is, it never rests. Not checked: a rest that ends (no test
+scene gets lighter while it rests).
+
+## 159. The water's plane from its own matrix (2026-12-11)
+
+Reported on 0.5.48 (the Shrine, 4x, ray tracing at Medium, about 33
+frames a second): "the water 'bounces' up and down", with Frame pacing
+on Game clock as well, so not interpolation's.
+
+**Cause.** The rays mirror the scene in one plane (section 81), and
+`rt_scene.c` made that plane each frame from the water's triangles in
+the frame: the mean of their normals and of their middles, by area. The
+water is a mesh the game moves in waves, so that mean tilts and rises
+with the waves, and changes when a block of the mesh comes into the
+picture. Measured through a fight on the Shrine (a temporary log,
+removed): the normal changes by 0.0002 radians a frame at the median
+and 0.0013 at one frame in ten, where the camera's own move is some
+0.000005; the level by thousandths of a unit, and by 0.01 when a block
+joins. In the stage intros the mean was further out: tilted by 0.02
+radians, its level 2 units from the water's on the Shrine and 0.3 on
+the harbor and stage 20. A mirror tilted by an angle shows what it
+mirrors turned by twice that: at 4x some pixels up and down with every
+frame, more for what lies far off.
+
+**The fix.** The water's strips are drawn with a matrix of their own,
+and the plane the waves move about is that matrix's: its second column
+the way up, its fourth a point of it (the Shrine: up exactly, the level
+the same in every frame). `view.c` hands it over with the frame
+(`rt_mirror_plane`, from the first strip that takes the reflection's
+picture) and `rt_scene.c` uses it in the mean's place, where the two
+agree roughly: within about 3 degrees, and the mesh's middle within a
+quarter of a unit of the plane. The log says once which is used.
+
+**Checked** (Linux, Vulkan, unpaced, a fight nobody plays on each of
+the 13 stages the dates 1 to 15 give): three have traced water (the
+Shrine, the harbor, stage 20) and on each the matrix's plane is used
+from the first traced frame on, the mesh's middle 0.000 units off it;
+no frame refused it. The harbor's frame 8001 differs from 0.5.48's in
+6,623 pixels by more than 8. Not checked: the bounce by eye at the
+reporter's settings; the Windows game (built, not run); stages the
+dates do not give.
+
+## 160. A burst of light over the whole screen goes to the sides (2026-12-11)
+
+Reported on 0.5.48: "the intro 'flash' effects are 4:3 only", with a
+picture of the opening's screen of a fighter's outline before a colored
+background.
+
+**Cause.** The opening lays a burst of light over the picture: one
+translucent, textured picture a little larger than the game's screen
+(648 x 490 behind the outlines, 656 x 496 in the flashes over a
+fighter's close-up). On a wide picture the 3D and the background fill
+the sides, and the burst, being 2D, stayed in the middle 4:3 with a
+straight edge at each side: section 104 takes a 2D triangle to the
+sides only when it looks the same stretched sideways (no texture, or
+one that does not change along x).
+
+**The fix.** `edge_mark` (view.c) takes on to the sides as well a
+translucent, textured 2D triangle that lies over the whole screen and
+past it on all four sides. Its picture is stretched sideways by the
+wide picture's share (a third at 16:9); it is light, of a few dozen
+texels across, so nothing in it has a shape to spoil. A page's own
+pictures are not touched: they end at the screen's edges or inside
+them, and the four tiles of a full-screen picture cover a quarter each.
+
+**Checked** (Linux, 16:9, a temporary count of what the rule takes,
+removed): through the attract sequence to vertical blank 9000 it takes
+three things, all bursts of light, each seen in a picture afterwards
+and reaching the picture's sides now: the outline screen's (3059) and
+two flashes over close-ups (3978 to 3984, 5470 to 5476). Through a
+match with Lion to 9300: nothing. Not checked: the other outline
+screens of the opening (it shows one fighter a round; they should be
+the same picture), the ending, the Windows game (built, not run).

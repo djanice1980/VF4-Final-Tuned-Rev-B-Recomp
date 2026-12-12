@@ -5325,6 +5325,25 @@ static void gpu_export(scene *sc)
         }
     }
     memcpy(f.rt_mirror_bg, rt_mirror_bg, sizeof f.rt_mirror_bg);    /* recomp (traced water) */
+    /* recomp (traced water, docs/design.md section 159): the water's own plane. Its strips are a mesh the
+     * game moves in waves, drawn with a matrix of its own, and the plane the waves move about is that
+     * matrix's: its second column the way up, its fourth a point of it (the Shrine: up exactly, 2 under
+     * the ring). The first strip of the frame that takes the reflection's picture gives it */
+    f.rt_mirror_plane_ok = 0;
+    for (u32 i = 0; f.rt_mirror && i < sc->jobs_n; i++) {
+        const sjob *j = &sc->jobs[i];
+        if (!sc->st[j->st].target || !j->count)
+            continue;
+        const float *m = sc->xf[j->xf].m;
+        float l = sqrtf(m[3] * m[3] + m[4] * m[4] + m[5] * m[5]);
+        if (!(l > 1e-6f))
+            continue;
+        for (int x = 0; x < 3; x++)
+            f.rt_mirror_plane[x] = m[3 + x] / l;
+        f.rt_mirror_plane[3] = (m[3] * m[9] + m[4] * m[10] + m[5] * m[11]) / l;
+        f.rt_mirror_plane_ok = 1;
+        break;
+    }
     f.arena = gpu_arena;
     f.arena_texels = gpu_arena_top;
     f.dirty = gpu_dirty;
@@ -5401,6 +5420,11 @@ static void edge_mark(scene *sc)
         float lx, hx, ly, hy;
         tri_box(d, &lx, &hx, &ly, &hy);
         sc->edge_go[i] = (ly <= 0 || hy >= VH) && tex_flat_across(sc->st[d->st].t, d);
+        /* section 160: a translucent, textured picture laid over the whole screen and past it on every side (the
+         * opening's burst of light behind a fighter's outline: 648 x 490) is light over the picture, not a
+         * page's content: with the picture to the target's sides */
+        if (!sc->edge_go[i] && sc->edge[i] >> 30 == 2 && sc->st[d->st].t && lx < 0 && hx > VW && ly < 0 && hy > VH)
+            sc->edge_go[i] = 1;
     }
     for (u32 i = 0; i < sc->edge_n; i++) {
         const dtri *d = &sc->tris[sc->edge[i] >> 30][sc->edge[i] & 0x3fffffffu];

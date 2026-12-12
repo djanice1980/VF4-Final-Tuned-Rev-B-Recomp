@@ -107,7 +107,7 @@
  *   --tween-shadows 0, --tween-2d 0   for tests: the shadows, the 2D layer are left with the game's
  *                     frames in a picture between two (section 151)
  *   --tween-rays 0    for tests: such a picture takes the traced light at each pixel's own place (section 152)
- *   --smooth-floor N  for tests: interpolation rests under N of the game's frames a second shown, not 40
+ *   --smooth-floor N  for tests: interpolation rests under N of the game's frames a second shown, not 30
  *                     (section 158)
  *   --tween-mirror 0  for tests: such a picture takes what the water mirrors where the water's surface is in
  *                     the frame, not where the mirrored points are (section 156)
@@ -3867,49 +3867,68 @@ static Uint64 smooth_looked;
 
 /* Section 158: no interpolation while the PC does not keep up. The game makes 60 frames a second; where
  * fewer of them reach the screen, a picture between two of them stands longer with whatever is wrong in
- * it, the frame it waits for comes later still, and drawing it took time the frames needed. The game's
- * frames shown are counted over each second of play (floor_frame; a gap of FLOOR_GAP_NS is a stop, not a
- * rate: a menu, the window held), and under FLOOR_FPS of them two seconds running interpolation rests for FLOOR_REST_NS and
- * then tries again. A plain limit would switch back and forth: without the pictures between, the frames
- * come on time again. Should it fall again within FLOOR_AGAIN_NS of coming back, the rest is twice as
- * long, up to FLOOR_REST_MAX_NS.
- * 40: the makers of frame generation name 30 (AMD) and 40 (Intel) as the least to turn theirs on at; this
- * game is played at 60 and a rest costs only the smoothness, so the higher one. */
-#define FLOOR_FPS 40.0
+ * it, the frame it waits for comes later still, and drawing it took time the frames needed.
+ * A history is kept: the times of the last FLOOR_FRAMES frames of the game's shown (floor_frame), and from
+ * them the rate over those frames, looked at with every frame. It starts anew after a gap of FLOOR_GAP_NS
+ * (a stop, not a rate: a menu, the window held) and when interpolation goes on or off, so a rate is of
+ * FLOOR_FRAMES frames all shown the one way. Under FLOOR_FPS with interpolation on, it rests. What the
+ * pictures between cost this PC is then learned: the first whole history of the rest against the rate it
+ * fell at (floor_cost: 1.25 where 28 became 35). It comes back when the rest has lasted FLOOR_REST_NS and
+ * the history, of frames shown without it, divided by that cost, is at FLOOR_FPS or over: when it would
+ * fit, not to find out whether it does. Should it fall again within FLOOR_AGAIN_NS of coming back all the
+ * same (the scene changed), the least rest is twice as long, up to FLOOR_REST_MAX_NS.
+ * 30 and 120 frames: the player's choice after 0.5.48, which had 40 (the makers of frame generation name 30,
+ * AMD, and 40, Intel, as the least to turn theirs on at) and tried again blind after the rest: his PC shows
+ * 33 with the rays at 4x and he would rather have the pictures between. */
+#define FLOOR_FPS 30.0
+#define FLOOR_FRAMES 120
 #define FLOOR_GAP_NS 500000000ull
-#define FLOOR_REST_NS 15000000000ull
+#define FLOOR_REST_NS 5000000000ull
 #define FLOOR_REST_MAX_NS 120000000000ull
 #define FLOOR_AGAIN_NS 10000000000ull
+/* the most the cost is taken for (a fall may have been a hitch, not the pictures between); and after a rest of
+ * FLOOR_REST_MAX_NS the learned cost is let go: it was of another scene */
+#define FLOOR_COST_MAX 1.5
 static double floor_fps = FLOOR_FPS;    /* (--smooth-floor: another limit, for tests) */
-static Uint64 floor_t0, floor_last, floor_until, floor_back, floor_rest = FLOOR_REST_NS;
-static unsigned floor_n, floor_low;      /* frames in this second; seconds under the limit in a row */
+static Uint64 floor_t[FLOOR_FRAMES];    /* the history: a ring, floor_at the next to write */
+static unsigned floor_n, floor_at;
+static int floor_of = -1;               /* what smooth_is was for the history's frames */
+static double floor_rate;               /* frames a second over the history; 0: not FLOOR_FRAMES yet */
+static Uint64 floor_last, floor_until, floor_back, floor_rest = FLOOR_REST_NS;
 static double floor_was;                /* the rate that began the rest */
+static double floor_cost = 1.0;         /* the rate without the pictures between, over the rate with them */
+static Uint64 floor_began;              /* when the rest began */
+static int floor_learn;                 /* the rest's first whole history is still to come */
 
 /* window thread: a new frame of the game's is on the screen (ns: now) */
 static void floor_frame(Uint64 ns)
 {
-    if (smooth_is != SMOOTH_ON || !floor_last || ns - floor_last > FLOOR_GAP_NS) {
-        floor_t0 = floor_last = ns;
-        floor_n = floor_low = 0;
-        return;
+    if (floor_of != smooth_is || !floor_last || ns - floor_last > FLOOR_GAP_NS) {
+        floor_of = smooth_is;
+        floor_n = 0;
+        floor_rate = 0;
     }
     floor_last = ns;
-    floor_n++;
-    if (ns - floor_t0 < 1000000000ull)
+    floor_t[floor_at] = ns;
+    floor_at = (floor_at + 1) % FLOOR_FRAMES;
+    if (floor_n < FLOOR_FRAMES && ++floor_n < FLOOR_FRAMES)
         return;
-    double fps = (double)floor_n * 1e9 / (double)(ns - floor_t0);
-    floor_t0 = ns;
-    floor_n = 0;
-    if (fps >= floor_fps) {
-        floor_low = 0;
-        return;
+    /* (floor_at is the oldest now) */
+    floor_rate = (double)(FLOOR_FRAMES - 1) * 1e9 / (double)(ns - floor_t[floor_at]);
+    if (smooth_is == SMOOTH_SLOW && floor_learn) {
+        floor_learn = 0;
+        floor_cost = SDL_clamp(floor_rate / floor_was, 1.0, FLOOR_COST_MAX);
+        SDL_Log("frame pacing: without the pictures between, %.1f of the game's frames a second are shown (with them: %.1f)",
+                floor_rate, floor_was);
     }
-    if (++floor_low < 2)        /* one slow second is a hitch (a scene loads): two in a row are the PC's pace */
+    if (smooth_is != SMOOTH_ON || floor_rate >= floor_fps)
         return;
-    floor_low = 0;
+    double fps = floor_rate;
     floor_rest = floor_back && ns - floor_back < FLOOR_AGAIN_NS ? SDL_min(floor_rest * 2, FLOOR_REST_MAX_NS) : FLOOR_REST_NS;
     floor_until = ns + floor_rest;
     floor_was = fps;
+    floor_learn = 1;
+    floor_began = ns;
     smooth_looked = 0;      /* looked at now */
 }
 
@@ -3937,13 +3956,14 @@ static int smooth_why(void)
         smooth_hz = limit_in_use() ? (float)limit_rate_is : screen_rate(NULL, NULL, NULL, NULL);
         if (!(smooth_hz >= SMOOTH_LO))
             why = SMOOTH_RATE;
-        else if (floor_until && now < floor_until)
+        else if (floor_until && (now < floor_until || floor_learn ||
+                                 !(floor_of == SMOOTH_SLOW &&
+                                   floor_rate / (now - floor_began > FLOOR_REST_MAX_NS ? 1.0 : floor_cost) >= floor_fps)))
             why = SMOOTH_SLOW;      /* section 158 */
         else {
-            if (floor_until) {      /* the rest is over: it tries again */
+            if (floor_until) {      /* rested, and the frames come fast enough without: it is back */
                 floor_until = 0;
                 floor_back = now;
-                floor_last = 0;
             }
             double step = 1e9 / (double)frame_ns / (double)smooth_hz, n = SDL_round(1.0 / step);
             if (n >= 1 && SDL_fabs(step * n - 1.0) < 0.01)
@@ -3980,8 +4000,8 @@ static void smooth_text(int why, char *buf, size_t n)
             SDL_snprintf(buf, n, "No interpolation yet: the screen's rate is not known. It needs 70 Hz or more.");
         break;
     case SMOOTH_SLOW:
-        SDL_snprintf(buf, n, "Interpolation rests: under %.0f of the game's frames a second were shown (%.0f). It tries "
-                     "again in a while.", floor_fps, floor_was);
+        SDL_snprintf(buf, n, "Interpolation rests: under %.0f of the game's frames a second were shown (%.0f). It "
+                     "comes back when the PC keeps up with it.", floor_fps, floor_was);
         break;
     default: buf[0] = 0; break;
     }
