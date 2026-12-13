@@ -159,6 +159,10 @@ static cut_move cut_moves[CUT_MOVES];   /* the last frames' camera moves, by the
 static unsigned stat_cut, stat_cut_gap, cut_said;   /* cuts among the frames drawn; those of them for a frame not drawn; said */
 static int cut_last;
 static unsigned cut_drawn_frame;        /* the vertical blank of the frame with vectors drawn last */
+#define UP_SPAN_MAX 4                   /* section 165: frames dropped before these that vectors are stretched over */
+static int up_reset, up_span_on = 1;    /* the upscaler drops what it gathered this picture; --dlss-span 0 for tests */
+static float up_span = 1.0f;            /* the vectors times this for the upscaler */
+static unsigned stat_up_span;           /* pictures whose vectors were stretched */
 
 static const char *cut_why(const view_gpu_frame *f, Uint32 *n_out, Uint32 *far_out)
 {
@@ -1339,6 +1343,16 @@ const char *gpu_render_upscaler_name(void)
     else
         SDL_snprintf(name, sizeof name, "NVIDIA's DLSS Super Resolution");
     return name;
+}
+
+void gpu_render_dlss_span(int on)
+{
+    up_span_on = on;
+}
+
+unsigned gpu_render_dlss_spans(void)
+{
+    return stat_up_span;
 }
 
 void gpu_render_dlss_mv(float times)
@@ -3230,6 +3244,21 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
         cut_last = pkt->cut || gap;
         if (tween_prev > 0.0f && cut_drawn_frame == f->frame)   /* section 147: this frame's second picture */
             cut_last = gap = 0;
+        /* Section 165: a few frames dropped are no cut to an upscaler. Its pictures are of the frame
+         * drawn last, some frames further back than these vectors speak of, so they are stretched by
+         * that many frames (a straight line through the dropped ones) and what it gathered is kept.
+         * Dropping it at every such frame, on a PC that does not keep up, showed a raw picture many
+         * times a second between the gathered ones */
+        up_reset = cut_last;
+        up_span = 1.0f;
+        if (gap && !pkt->cut && up_span_on && cut_drawn_frame && f->frame > f->mv_from) {
+            unsigned own = f->frame - f->mv_from, back = f->frame - cut_drawn_frame;
+            if (back > own && back <= UP_SPAN_MAX * own) {
+                up_span = (float)back / (float)own;
+                up_reset = 0;
+                stat_up_span++;
+            }
+        }
         cut_drawn_frame = f->frame;
         stat_cut += (unsigned)cut_last;
         stat_cut_gap += (unsigned)(gap && !pkt->cut);
@@ -3262,7 +3291,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
             dl_own = NULL;
             cmd = late;
             char why[160] = "";
-            if (dl && (us_kind ? fsr_frame : dlss_frame)(ic, id, im, io, tw, th, ow, oh, dl_level, f->jitter[0] * ds, f->jitter[1] * ds, ds * dl_mv_test, ds * dl_mv_test, cut_last, why,
+            if (dl && (us_kind ? fsr_frame : dlss_frame)(ic, id, im, io, tw, th, ow, oh, dl_level, f->jitter[0] * ds, f->jitter[1] * ds, ds * dl_mv_test * up_span, ds * dl_mv_test * up_span, up_reset, why,
                                  sizeof why)) {
                 shown = t_dlss;
                 stat_dl_frames++;

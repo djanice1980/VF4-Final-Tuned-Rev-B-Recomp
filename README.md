@@ -435,8 +435,10 @@ VRR), and for a PC whose pictures reach the screen slowly.
 - **Frame limiter**: how many pictures a second the game hands to the
   screen. Off: one at every refresh, the same one again where the game has
   no new frame (each frame twice at 120 Hz). 60: one for each frame of the
-  game, at that frame's own time. Auto (the default): Off, and 60 while
-  VRR is in use. Where the PC keeps up with a screen at a fixed rate, Off
+  game, at that frame's own time. Auto (the default): Off; 60 while
+  VRR is in use, and 60 where the graphics card that draws the game is
+  not the one the screen is plugged into (the Graphics tab, below; on
+  Linux and under Proton). Where the PC keeps up with a screen at a fixed rate, Off
   is the evenest. 60 is less work for the graphics chip, and the evener
   way where the PC does not keep up (an external graphics card with the
   screen on another chip: at 3840 x 2160 every frame was up for the same
@@ -463,6 +465,29 @@ with VRR, so the game's 60 need a screen of 63 Hz or more. On a screen
 under that (a 60 Hz one) neither is used: the screen paces the pictures
 itself, and Frame pacing: Screen refresh follows it exactly
 ([design.md s112](docs/design.md#112-the-frame-limiter-and-vrr-as-a-setting-2026-11-28)).
+
+**The Graphics tab** (Settings; the game's menu) is for a PC with more
+than one graphics card. Its first three rows are to read: the card that
+draws the game, the card the screen is plugged into, and what suits the
+two with the settings as they are. Where the two are not one card (an
+external card with the screen on the PC's own, a laptop's two chips),
+every picture crosses from one to the other on its way to the screen,
+and on a large, fast screen that takes much of the drawing card's time.
+Under them are the rows that choose: GPU, Frame limiter (the same
+row as the Picture tab's) and Picture handed over. That last one is the
+Linux game's on Wayland: a borderless fullscreen can hand over a
+picture near the internal resolution and leave the scaling to the card
+that drives the screen, which is far less to send across (RT Ultra on a
+3840 x 2160 screen went from 45 to 57 frames a second so); Auto does it
+where the cards differ
+([design.md s163](docs/design.md#163-a-smaller-picture-handed-over-where-the-cards-differ-2026-12-13)). On Linux and under Proton, Frame limiter on
+Auto hands each frame over once where the cards differ, so a picture is
+not sent across a second time; on Windows itself the tab says what it
+found and recommends, and changes nothing. Which card a screen is on
+comes from Linux's own list of screens (read under Proton too) or from
+Windows; where screens are on both cards and this one cannot be told
+apart, the rows say Not known and nothing changes
+([design.md s162](docs/design.md#162-the-graphics-tab-which-card-draws-and-which-shows-2026-12-13)).
 
 On the Deck's controls the game's defaults are the PlayStation 2 versions'
 layout: X guard, Y and A punch, B kick, L1 throw (P+G), R1 P+K, L2 P+K+G,
@@ -974,7 +999,7 @@ a two-PC game each PC plays its own.
 
 **The GPU renderer** (`renderer = gpu`, the default) needs Vulkan: it is
 used natively, and under Proton through Proton's own Vulkan. It draws on
-the GPU chosen in the Picture tab's GPU row. A chosen GPU that is not
+the GPU chosen in the Graphics tab's GPU row. A chosen GPU that is not
 there (an external one unplugged) or cannot draw is passed over for the
 first in the row's list that works, and Auto (the default) takes the
 first that works; the list is in Vulkan's order, which usually puts the
@@ -995,7 +1020,8 @@ choice turns DirectX 12 on.
 
 Options: `--fullscreen`, `--gpu direct3d12|vulkan`, `--frames N` (quit
 after N vertical blanks), `--unpaced` (no waiting, for measuring),
-`--real-boot` (the start-up at its real pace too), `--image FILE`,
+`--real-boot` (the start-up at its real pace too, and shown: the screen
+is black through it otherwise), `--image FILE`,
 `--dimm FILE` (a decrypted image, or the disc's `VF41_S.BIN` with
 `dimm.key` beside it), `--log FILE`, `--silent` (no sound chip: VF4debug's
 mailbox model, as in M3), `--user DIR`, `--host [PORT]` and

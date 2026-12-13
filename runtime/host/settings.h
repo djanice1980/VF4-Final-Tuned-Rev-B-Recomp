@@ -77,6 +77,11 @@ enum { PACING_GAME, PACING_SCREEN, PACING_OFF, PACING_SMOOTH, PACINGS };
  * 144, 180 and 240 are 60 too, and with Game clock + interpolation that many pictures
  * a second (settings_limiter_rate) */
 enum { LIMITER_AUTO, LIMITER_OFF, LIMITER_ON, LIMITER_90, LIMITER_120, LIMITER_144, LIMITER_180, LIMITER_240, LIMITERS };
+/* The picture handed to the screen in a borderless fullscreen (docs/design.md section 163): the
+ * screen's size, or the screen mode nearest over the internal resolution, which the system brings
+ * up to the screen (on the GPU that shows). Auto: the smaller one where the picture crosses from
+ * one GPU to another, the Linux game on Wayland; else the screen's */
+enum { HANDOVER_AUTO, HANDOVER_SCREEN, HANDOVER_INTERNAL, HANDOVERS };
 /* how far under a screen's rate the limit stays: the game's 60 frames need a
  * screen of 63 Hz or more for the limiter or VRR to be used */
 #define SETTINGS_LIMIT_UNDER 3.0f
@@ -178,6 +183,7 @@ typedef struct settings {
     int latency;            /* LATENCY_*: Auto by default; this PC's own choice in a two-PC game */
     int pacing;             /* PACING_*: Game clock by default */
     int limiter;            /* LIMITER_*: Auto by default */
+    int handover;           /* HANDOVER_*: Auto by default */
     int vrr;                /* 1: the screen's variable refresh is on in the system (the game cannot ask): off by default */
     int lighting;           /* LIGHTING_*: the GPU's by default */
     int skip;               /* SKIP_*: off by default */
@@ -325,6 +331,7 @@ void settings_profile_apply(settings *s, int p);
 void settings_profile_settle(settings *s);
 extern const char *const settings_pacing_name[PACINGS];       /* "game", "screen", "off", "interpolate" (settings.txt's) */
 extern const char *const settings_limiter_name[LIMITERS];     /* "auto", "off", "60", "90", "120", "144", "180", "240" (settings.txt's) */
+extern const char *const settings_handover_name[HANDOVERS];   /* "auto", "screen", "internal" */
 int settings_limiter_rate(int limiter);         /* the pictures a second a choice names (60 and up), 0 for Auto and Off */
 
 /* The frame limiter and VRR as the game goes by them (docs/design.md section
@@ -334,8 +341,10 @@ int settings_limiter_rate(int limiter);         /* the pictures a second a choic
  * hz: the rate the system reports for the screen, which is its top rate
  * where it is a VRR screen (0: not known). A screen whose rate less
  * SETTINGS_LIMIT_UNDER is under the game's 60 has no room under its top
- * rate: it paces the pictures itself, as with both off (0) */
-int settings_limit(int limiter, int vrr, int fullscreen, float hz);
+ * rate: it paces the pictures itself, as with both off (0). across: the
+ * picture is drawn on one GPU and shown by another (section 162): Auto is
+ * one picture for each frame then, as a picture shown again crosses again */
+int settings_limit(int limiter, int vrr, int fullscreen, float hz, int across);
 
 /* the Picture setting's name in settings.txt ("4:3", "16:10", "16:9",
  * "21:9", "stretch"), and the width the game's screen is drawn at for it,

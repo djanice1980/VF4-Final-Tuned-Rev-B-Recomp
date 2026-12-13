@@ -401,3 +401,262 @@ int screen_mode_find(SDL_DisplayID d, const char *text, SDL_DisplayMode *mode)
     *mode = *desk;
     return 1;
 }
+
+/* ---- which GPU a display hangs off (docs/design.md section 162) ----
+ * Linux says it in its files: /sys/class/drm has a folder for each card (its PCI ids, and whether
+ * it sits behind a link that can be unplugged: Thunderbolt, USB4) and one for each of a card's
+ * plugs (connected or not, on or not, the screen's own description, its modes). The Windows game
+ * under Wine reads the same files through Wine's Z: drive, which is the Linux PC's root (Wine's
+ * own answers to Windows' calls name one card for every screen). Windows itself says which
+ * adapter a screen is on (EnumDisplayDevices), not what the adapter is plugged into. */
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
+#define DRM_PLUGS 48
+typedef struct drm_card {
+    int index;                  /* cardN's N */
+    Uint32 vendor, device;
+    int external;
+} drm_card;
+typedef struct drm_plug {
+    int card;                   /* cardN's N */
+    int on;                     /* connected, and the system uses it */
+    int w, h;                   /* its first mode: the screen's own */
+    char name[16];              /* the screen's name by its description (EDID), "" when it has none */
+    char modes[1024];
+} drm_plug;
+typedef struct drm_all {
+    const char *root;
+    drm_card card[GPUS_MAX];
+    int ncards;
+    drm_plug plug[DRM_PLUGS];
+    int nplugs;
+} drm_all;
+
+/* a file of the system's, as far as it fits (they are short, and say no true size): its bytes */
+static size_t drm_read(const char *root, const char *folder, const char *file, void *buf, size_t n)
+{
+    char path[512];
+#ifdef _WIN32
+    SDL_snprintf(path, sizeof path, "%s\\%s\\%s", root, folder, file);
+    for (char *p = path; *p; p++)
+        if (*p == '/')
+            *p = '\\';
+#else
+    SDL_snprintf(path, sizeof path, "%s/%s/%s", root, folder, file);
+#endif
+    SDL_IOStream *io = SDL_IOFromFile(path, "rb");
+    size_t got = 0, r;
+    if (!io)
+        return 0;
+    while (got < n && (r = SDL_ReadIO(io, (char *)buf + got, n - got)) > 0)
+        got += r;
+    SDL_CloseIO(io);
+    return got;
+}
+
+static int drm_text(const char *root, const char *folder, const char *file, char *buf, size_t n)
+{
+    size_t got = drm_read(root, folder, file, buf, n - 1);
+    buf[got] = 0;
+    while (got && (buf[got - 1] == '\n' || buf[got - 1] == '\r' || buf[got - 1] == ' '))
+        buf[--got] = 0;
+    return got > 0;
+}
+
+/* the screen's name in its description: the descriptor of kind 0xFC, one of four of 18 bytes from 54 */
+static void edid_name(const Uint8 *e, size_t n, char *out, size_t size)
+{
+    out[0] = 0;
+    for (int d = 54; d + 18 <= 126 && (size_t)d + 18 <= n; d += 18) {
+        if (e[d] || e[d + 1] || e[d + 2] || e[d + 3] != 0xFC)
+            continue;
+        size_t k = 0;
+        for (int i = 5; i < 18 && e[d + i] != 0x0A && k + 1 < size; i++)
+            out[k++] = e[d + i] >= 0x20 && e[d + i] < 0x7F ? (char)e[d + i] : ' ';
+        while (k && out[k - 1] == ' ')
+            k--;
+        out[k] = 0;
+        return;
+    }
+}
+
+static SDL_EnumerationResult SDLCALL drm_entry(void *userdata, const char *dirname, const char *fname)
+{
+    drm_all *a = userdata;
+    char t[64];
+    (void)dirname;
+    if (SDL_strncmp(fname, "card", 4) || fname[4] < '0' || fname[4] > '9')
+        return SDL_ENUM_CONTINUE;
+    const char *dash = SDL_strchr(fname, '-');
+    int index = SDL_atoi(fname + 4);
+    if (!dash) {
+        if (a->ncards >= GPUS_MAX)
+            return SDL_ENUM_CONTINUE;
+        drm_card *c = &a->card[a->ncards];
+        char dev[80];
+        SDL_snprintf(dev, sizeof dev, "%s/device", fname);
+        if (!drm_text(a->root, dev, "vendor", t, sizeof t))
+            return SDL_ENUM_CONTINUE;
+        c->vendor = (Uint32)SDL_strtoul(t, NULL, 16);
+        if (!drm_text(a->root, dev, "device", t, sizeof t))
+            return SDL_ENUM_CONTINUE;
+        c->device = (Uint32)SDL_strtoul(t, NULL, 16);
+        c->index = index;
+        /* "removable" behind such a link, "fixed" on the board; kernels before 5.13 have no such file */
+        c->external = !drm_text(a->root, dev, "removable", t, sizeof t) || !SDL_strcmp(t, "unknown") ? -1
+                      : !SDL_strcmp(t, "removable");
+        a->ncards++;
+    } else if (a->nplugs < DRM_PLUGS) {
+        drm_plug *p = &a->plug[a->nplugs];
+        Uint8 edid[256];
+        SDL_zerop(p);
+        p->card = index;
+        if (!drm_text(a->root, fname, "status", t, sizeof t) || SDL_strcmp(t, "connected"))
+            return SDL_ENUM_CONTINUE;
+        p->on = drm_text(a->root, fname, "enabled", t, sizeof t) && !SDL_strcmp(t, "enabled");
+        if (!p->on)
+            return SDL_ENUM_CONTINUE;
+        drm_text(a->root, fname, "modes", p->modes, sizeof p->modes);
+        SDL_sscanf(p->modes, "%dx%d", &p->w, &p->h);
+        edid_name(edid, drm_read(a->root, fname, "edid", edid, sizeof edid), p->name, sizeof p->name);
+        a->nplugs++;
+    }
+    return SDL_ENUM_CONTINUE;
+}
+
+/* a mode of that size is among a plug's ("WxH" a line; an interlaced one ends in "i") */
+static int plug_has_mode(const drm_plug *p, int w, int h)
+{
+    char want[32];
+    size_t len = (size_t)SDL_snprintf(want, sizeof want, "%dx%d", w, h);
+    for (const char *m = p->modes; m && *m; m = SDL_strchr(m, '\n'), m = m ? m + 1 : NULL)
+        if (!SDL_strncmp(m, want, len) && (m[len] == '\n' || m[len] == '\r' || !m[len]))
+            return 1;
+    return 0;
+}
+
+static int drm_place(const gpu_info *list, int n, SDL_DisplayID d, gpu_place *out, const char *root)
+{
+    drm_all *a = SDL_calloc(1, sizeof *a);
+    int of_card[GPUS_MAX];          /* the list's GPU a card is, or -1 */
+    if (!a)
+        return 0;
+    a->root = root;
+    if (!SDL_EnumerateDirectory(root, drm_entry, a) || !a->ncards) {
+        SDL_free(a);
+        return 0;
+    }
+    /* a card is the list's GPU of its PCI ids; two cards of the same ids are not told apart */
+    for (int c = 0; c < a->ncards; c++) {
+        int twin = 0;
+        of_card[c] = -1;
+        for (int k = 0; k < a->ncards; k++)
+            twin += k != c && a->card[k].vendor == a->card[c].vendor && a->card[k].device == a->card[c].device;
+        for (int g = 0; g < n && !twin; g++)
+            if (list[g].vendor == a->card[c].vendor && list[g].device == a->card[c].device) {
+                of_card[c] = g;
+                out->external[g] = a->card[c].external;
+                out->screens[g] = 0;
+            }
+    }
+    /* the screens on each, and the one d is: every screen on one card, that card; else the plug
+     * whose screen has d's name in it, else the only card with a screen of d's size */
+    const SDL_DisplayMode *desk = d ? SDL_GetDesktopDisplayMode(d) : NULL;
+    const char *dname = d ? SDL_GetDisplayName(d) : NULL;
+    int only = -2, by_name = -2, by_size = -2;      /* a card's place in a->card; -1: more than one */
+    int dw = desk ? (int)SDL_lroundf((float)desk->w * desk->pixel_density) : 0;
+    int dh = desk ? (int)SDL_lroundf((float)desk->h * desk->pixel_density) : 0;
+    for (int i = 0; i < a->nplugs; i++) {
+        const drm_plug *p = &a->plug[i];
+        int c = 0;
+        while (c < a->ncards && a->card[c].index != p->card)
+            c++;
+        if (c == a->ncards)
+            continue;
+        if (of_card[c] >= 0)
+            out->screens[of_card[c]]++;
+        only = only == -2 || only == c ? c : -1;
+        if (dname && p->name[0] && SDL_strcasestr(dname, p->name))
+            by_name = by_name == -2 || by_name == c ? c : -1;
+        if (dw && dh && plug_has_mode(p, dw, dh) && p->w == dw && p->h == dh)
+            by_size = by_size == -2 || by_size == c ? c : -1;
+    }
+    int c = only >= 0 ? only : by_name >= 0 ? by_name : by_size >= 0 ? by_size : -1;
+    out->shows = c >= 0 ? of_card[c] : -1;
+    out->known = 1;
+    SDL_free(a);
+    return 1;
+}
+
+#ifdef _WIN32
+static Uint32 id_after(const WCHAR *id, const WCHAR *key)
+{
+    const WCHAR *p = wcsstr(id, key);
+    return p ? (Uint32)wcstoul(p + wcslen(key), NULL, 16) : 0;
+}
+
+/* Windows' own: each display device is an adapter's output, named with the adapter's PCI ids */
+static int win_place(const gpu_info *list, int n, SDL_DisplayID d, gpu_place *out)
+{
+    WCHAR on[32] = L"";
+    SDL_Rect r;
+    if (d && SDL_GetDisplayBounds(d, &r)) {
+        POINT mid = { r.x + r.w / 2, r.y + r.h / 2 };
+        MONITORINFOEXW mi;
+        SDL_zero(mi);
+        mi.cbSize = sizeof mi;
+        HMONITOR m = MonitorFromPoint(mid, MONITOR_DEFAULTTONULL);
+        if (m && GetMonitorInfoW(m, (MONITORINFO *)&mi))
+            wcsncpy(on, mi.szDevice, 31);
+    }
+    int any = 0;
+    for (int g = 0; g < n; g++)
+        out->screens[g] = 0;
+    for (DWORD i = 0; i < 64; i++) {
+        DISPLAY_DEVICEW dd;
+        SDL_zero(dd);
+        dd.cb = sizeof dd;
+        if (!EnumDisplayDevicesW(NULL, i, &dd, 0))
+            break;
+        if (!(dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP))
+            continue;
+        Uint32 vendor = id_after(dd.DeviceID, L"VEN_"), device = id_after(dd.DeviceID, L"DEV_");
+        for (int g = 0; g < n; g++)
+            if (vendor && list[g].vendor == vendor && list[g].device == device) {
+                out->screens[g]++;
+                any = 1;
+                if (on[0] && !wcscmp(on, dd.DeviceName))
+                    out->shows = g;
+            }
+    }
+    if (!any)
+        for (int g = 0; g < n; g++)
+            out->screens[g] = -1;
+    out->known = any;
+    return any;
+}
+#endif
+
+void gpus_place(const gpu_info *list, int n, SDL_DisplayID d, gpu_place *out)
+{
+    SDL_zerop(out);
+    out->shows = -1;
+    for (int g = 0; g < GPUS_MAX; g++)
+        out->external[g] = out->screens[g] = -1;
+    if (n > GPUS_MAX)
+        n = GPUS_MAX;
+    if (!d)
+        d = SDL_GetPrimaryDisplay();
+#ifdef _WIN32
+    if (settings_wine())
+        drm_place(list, n, d, out, "Z:\\sys\\class\\drm");
+    else
+        win_place(list, n, d, out);
+#else
+    drm_place(list, n, d, out, "/sys/class/drm");
+#endif
+}

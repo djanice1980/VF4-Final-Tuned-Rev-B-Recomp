@@ -29,6 +29,7 @@ const char *const settings_region_text[REGIONS] = { "Japan", "USA", "Export", "K
 const char *const settings_latency_name[LATENCIES] = { "auto", "on", "off" };
 const char *const settings_pacing_name[PACINGS] = { "game", "screen", "off", "interpolate" };
 const char *const settings_limiter_name[LIMITERS] = { "auto", "off", "60", "90", "120", "144", "180", "240" };
+const char *const settings_handover_name[HANDOVERS] = { "auto", "screen", "internal" };
 const char *const settings_lighting_name[LIGHTINGS] = { "cpu", "gpu" };
 const char *const settings_skip_name[SKIPS] = { "off", "half" };
 const char *const settings_detail_name[DETAILS] = { "full", "low" };
@@ -266,10 +267,10 @@ int settings_limiter_rate(int limiter)
     return limiter >= 0 && limiter < LIMITERS ? rate[limiter] : 0;
 }
 
-int settings_limit(int limiter, int vrr, int fullscreen, float hz)
+int settings_limit(int limiter, int vrr, int fullscreen, float hz, int across)
 {
     int follows = vrr && fullscreen;
-    if (limiter == LIMITER_OFF || (limiter == LIMITER_AUTO && !follows))
+    if (limiter == LIMITER_OFF || (limiter == LIMITER_AUTO && !follows && !across))
         return 0;
     if (hz > 0 && hz - SETTINGS_LIMIT_UNDER < 60.0f)
         return 0;
@@ -348,6 +349,7 @@ void settings_defaults(settings *s)
     s->latency = LATENCY_AUTO;
     s->pacing = PACING_GAME;
     s->limiter = LIMITER_AUTO;
+    s->handover = HANDOVER_AUTO;
     s->vrr = 0;
     s->lighting = LIGHTING_GPU;
     s->skip = SKIP_OFF;
@@ -765,6 +767,9 @@ int settings_load(settings *s, const char *path, void (*say)(const char *msg))
             } else if (!strcmp(name, "limiter")) {
                 if ((ok = choice(v, settings_limiter_name, LIMITERS, &x)))
                     s->limiter = x;
+            } else if (!strcmp(name, "handover")) {
+                if ((ok = choice(v, settings_handover_name, HANDOVERS, &x)))
+                    s->handover = x;
             } else if (!strcmp(name, "vrr")) {
                 if ((ok = choice(v, onoff_names, 2, &x)))
                     s->vrr = x;
@@ -912,6 +917,11 @@ int settings_save(const settings *s, const char *path)
         "                       # pictures a second, on a screen faster than that (else as 60); with it, 60\n"
         "                       # means no interpolation and auto means off. Not used on a screen under 63 Hz\n",
         settings_limiter_name[s->limiter]);
+    PUT("handover = %s         # auto | screen | internal: the picture a borderless fullscreen hands to the screen:\n"
+        "                       # the screen's size, or the screen mode nearest over the internal resolution, which\n"
+        "                       # the system brings up to the screen. auto: internal where one graphics card draws\n"
+        "                       # and another drives the screen (the Linux game on Wayland), else screen\n",
+        settings_handover_name[s->handover]);
     PUT("vrr = %s               # off | on: on when the screen's variable refresh (G-Sync, FreeSync, HDMI VRR)\n"
         "                       # is turned on in the system for fullscreen windows; the game cannot ask. Each\n"
         "                       # frame is then handed over once, at the game's own 60 a second, and the\n"

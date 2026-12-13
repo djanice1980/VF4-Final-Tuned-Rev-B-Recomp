@@ -33,6 +33,21 @@ int gpus_list(gpu_info *out, int max, char *why, size_t n);
 /* the GPU of that name in list (n of them), or NULL */
 const gpu_info *gpus_find(const gpu_info *list, int n, const char *name);
 
+/* Which GPU a display hangs off, and what each GPU is plugged into (docs/design.md section 162):
+ * what the system says, where it says it (Linux's files, read through Wine's Z: drive by the
+ * Windows game under Wine; Windows' own list of display devices). Each array goes with the list
+ * gpus_place was given. A picture drawn on one GPU and shown by another crosses between them */
+typedef struct gpu_place {
+    int known;                  /* the system was read: 0, nothing here says anything */
+    int shows;                  /* the list's GPU that drives the display; -1: not known */
+    int external[GPUS_MAX];     /* 1: behind a link that can be unplugged (Thunderbolt, USB4); 0: on
+                                 * the board; -1: not known */
+    int screens[GPUS_MAX];      /* the screens it drives now; -1: not known */
+} gpu_place;
+
+/* d: the display asked about (0: the primary one). SDL's video must be on */
+void gpus_place(const gpu_info *list, int n, SDL_DisplayID d, gpu_place *out);
+
 /* SDL's Vulkan renderer on a GPU of our choosing (the launcher: docs/design.md
  * section 53). SDL picks the first GPU that can show the window and takes
  * no name, but it takes an instance, a surface and a GPU made elsewhere:

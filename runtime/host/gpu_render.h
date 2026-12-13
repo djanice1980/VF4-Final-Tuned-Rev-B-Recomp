@@ -162,6 +162,10 @@ void gpu_render_dlss_stats(unsigned *frames, unsigned *plain, unsigned *made);
 void gpu_render_dlss_chip(double *mean, double *most, unsigned *frames);
 /* for a test: the vectors handed to the upscaler times this (1: as they are; -1, 0: to see what wrong ones do) */
 void gpu_render_dlss_mv(float times);
+/* Section 165: 0 for tests: the upscaler drops what it gathered at every dropped frame, as before; and how
+ * many pictures had their vectors stretched over dropped frames */
+void gpu_render_dlss_span(int on);
+unsigned gpu_render_dlss_spans(void);
 
 /* on the window's thread, at any time (before gpu_render_init too; it stays over a start again):
  * ray traced light (docs/design.md section 74) by this backend (rt.h), or NULL for none, the

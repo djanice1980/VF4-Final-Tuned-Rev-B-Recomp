@@ -100,6 +100,8 @@
  *                     them in the picture's place (2: red and green are 128 and 8 steps a pixel
  *                     since the frame before, blue is full where one was written) (section 117)
  *                     (3: the depth made beside them, as the picture: section 118)
+ *   --dlss-span 0     for tests: the upscaler drops what it gathered at every dropped frame, as before
+ *                     section 165 (1, the default: the vectors are stretched over up to 4 dropped frames)
  *   --tween T         for tests, with --motion 1: every picture's 3D scene drawn where it stood between
  *                     the frame before (0) and this frame (1) (section 144)
  *   --tween-pace      for tests, with --motion 1 on a screen at twice the game's rate: every frame is
@@ -3409,17 +3411,91 @@ static void fullscreen_to(SDL_Window *w, bool on)
  * the borderless window, which leaves the display as it is. A mode SDL does not take: the
  * borderless window, and the log says why. The game's window only: the launcher never asks for a
  * mode, so that one that leaves the screen dark can be set back there */
+/* ---- the picture a borderless fullscreen hands over (docs/design.md section 163) ----
+ * On Wayland a fullscreen window with a display mode of its own changes no mode: SDL hands the
+ * system a picture of the mode's size and the system brings it up to the screen, on the GPU that
+ * shows. Where the game draws on another GPU, that is a smaller picture to cross between them.
+ * The mode is the display's smallest of the desktop's shape that holds the internal resolution.
+ * Only there: X11 would change the screen's mode, and Wine brings the picture up before it
+ * crosses (measured: no gain) */
+static int place_across(void);
+static char handover_is[SCREENMODE_MAX];        /* the mode the borderless window has now ("": the screen's own) */
+
+static int handover_can(void)
+{
+#ifdef _WIN32
+    return 0;
+#else
+    const char *drv = SDL_GetCurrentVideoDriver();
+    return drv && !SDL_strcmp(drv, "wayland");
+#endif
+}
+
+static int handover_small(void)
+{
+    if (!handover_can() || !use_gpu)
+        return 0;
+    return cfg_.handover == HANDOVER_INTERNAL || (cfg_.handover == HANDOVER_AUTO && place_across());
+}
+
+/* that mode for display d into *out and its text; 0: none smaller than the desktop's */
+static int handover_mode(SDL_DisplayID d, SDL_DisplayMode *out, char *text, size_t n)
+{
+    const SDL_DisplayMode *desk = d ? SDL_GetDesktopDisplayMode(d) : NULL;
+    int count = 0, found = 0, iw = settings_picture_width(cfg_.picture) * cfg_.scale, ih = PIC_H * cfg_.scale;
+    SDL_DisplayMode **modes = desk ? SDL_GetFullscreenDisplayModes(d, &count) : NULL;
+    text[0] = 0;
+    for (int i = 0; modes && i < count; i++) {
+        const SDL_DisplayMode *m = modes[i];
+        Sint64 shape = (Sint64)m->w * desk->h - (Sint64)m->h * desk->w;
+        /* a hundredth under counts as holding it: three times 854 is 2562, and the mode is 2560 wide */
+        if (m->w < iw * 99 / 100 || m->h < ih * 99 / 100 || (Sint64)m->w * m->h >= (Sint64)desk->w * desk->h)
+            continue;
+        if (SDL_abs((int)shape) * 100 > m->h * desk->w)         /* the desktop's shape, to a hundredth */
+            continue;
+        if (found && ((Sint64)m->w * m->h > (Sint64)out->w * out->h ||
+                      ((Sint64)m->w * m->h == (Sint64)out->w * out->h &&
+                       SDL_fabsf(m->refresh_rate - desk->refresh_rate) >= SDL_fabsf(out->refresh_rate - desk->refresh_rate))))
+            continue;
+        *out = *m;
+        found = 1;
+    }
+    SDL_free(modes);
+    if (found)
+        SDL_snprintf(text, n, "%dx%d", out->w, out->h);
+    return found;
+}
+
 static void fullscreen_kind(SDL_Window *w)
 {
     SDL_DisplayMode mode;
     SDL_DisplayID d = display_wanted();
     SDL_strlcpy(live_screenmode, cfg_.screenmode, sizeof live_screenmode);
-    if (cfg_.fullscreen != FULLSCREEN_EXCLUSIVE) {
-        SDL_SetWindowFullscreenMode(w, NULL);
-        return;
-    }
     if (!d)
         d = SDL_GetDisplayForWindow(w);
+    if (cfg_.fullscreen != FULLSCREEN_EXCLUSIVE) {
+        char text[SCREENMODE_MAX] = "";
+        if (handover_small() && handover_mode(d, &mode, text, sizeof text) && SDL_SetWindowFullscreenMode(w, &mode)) {
+            /* a window that only hands over less is not one to put away when another is clicked */
+            SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
+        } else {
+            text[0] = 0;
+            SDL_SetWindowFullscreenMode(w, NULL);
+            SDL_ResetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS);
+        }
+        if (SDL_strcmp(text, handover_is)) {
+            if (text[0])
+                logf_("fullscreen: borderless, handing over %d x %d for the system to bring up to the screen (%s)",
+                      mode.w, mode.h, cfg_.handover == HANDOVER_AUTO ? "Auto: the picture crosses from one GPU to another"
+                                                                      : "Picture handed over: the internal size");
+            else
+                logf_("fullscreen: borderless, handing over the screen's own size again");
+            SDL_strlcpy(handover_is, text, sizeof handover_is);
+        }
+        return;
+    }
+    handover_is[0] = 0;
+    SDL_ResetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS);
     const char *dn = d ? SDL_GetDisplayName(d) : NULL;
     const char *asked = cfg_.screenmode[0] ? cfg_.screenmode : "Auto, the desktop's own";
     if (!screen_mode_find(d, cfg_.screenmode, &mode)) {
@@ -3738,6 +3814,85 @@ static void limit_look(void)
     limit_looked = 0;
 }
 
+/* ---- the GPU that draws and the GPU that shows (docs/design.md section 162) ----
+ * Where the two are not one, every picture handed to the screen crosses from the one to the other,
+ * and at 3840 x 2160 through an enclosure's link that is most of the drawing GPU's time. What the
+ * system says of it (devices.h gpus_place) is read when the renderer's GPU or the window's display
+ * changes; the log says it once each time, the Graphics tab shows it, and Frame limiter on Auto
+ * goes by it (a picture shown again would cross again) */
+static gpu_place place_is;
+static int place_draws = -1;            /* the list's GPU the renderer draws on; -1: none, or not in the list */
+static char place_gpu[GPU_NAME_MAX];
+static SDL_DisplayID place_display;
+static int place_have;
+
+static void place_look(void)
+{
+    SDL_DisplayID d = main_win ? SDL_GetDisplayForWindow(main_win) : 0;
+    if (place_have && d == place_display && !SDL_strcmp(place_gpu, gpu_now))
+        return;
+    place_have = 1;
+    place_display = d;
+    SDL_strlcpy(place_gpu, gpu_now, sizeof place_gpu);
+    gpus_need();
+    gpus_place(gpus, gpus_n, d, &place_is);
+    place_draws = -1;
+    for (int i = 0; i < gpus_n; i++)
+        if (gpu_now[0] && !SDL_strcasecmp(gpus[i].name, gpu_now))
+            place_draws = i;
+    {
+        /* the menu's Graphics tab reads the same (options.h) */
+        static options_gfx g;
+        const SDL_DisplayMode *m = d ? SDL_GetDesktopDisplayMode(d) : NULL;
+        SDL_zero(g);
+        g.draws = place_gpu;
+        g.shows = place_is.shows >= 0 ? gpus[place_is.shows].name : NULL;
+        g.known = place_is.known;
+        g.external = place_draws >= 0 ? place_is.external[place_draws] : -1;
+#ifdef _WIN32
+        g.auto_limit = settings_wine();
+#else
+        g.auto_limit = 1;
+#endif
+        g.w = m ? (int)SDL_lroundf((float)m->w * m->pixel_density) : 0;
+        g.h = m ? (int)SDL_lroundf((float)m->h * m->pixel_density) : 0;
+        g.hz = m ? m->refresh_rate : 0.0f;
+        g.handover_can = handover_can();
+        g.handover_now = handover_is;
+        options_gfx_set(&g);
+    }
+    if (!place_is.known)
+        logf_("screen: which GPU it hangs off: the system does not say");
+    else if (place_is.shows < 0)
+        logf_("screen: which GPU it hangs off: not told apart (screens on more than one, none that is this one "
+              "by its name or size alone)");
+    else if (place_draws >= 0 && place_draws != place_is.shows)
+        logf_("screen: it hangs off %s and the game draws on %s%s: every picture handed to the screen crosses "
+              "from the one to the other", gpus[place_is.shows].name, gpus[place_draws].name,
+              place_is.external[place_draws] == 1 ? " (behind a link that can be unplugged)" : "");
+    else
+        logf_("screen: it hangs off %s%s", gpus[place_is.shows].name,
+              place_draws == place_is.shows ? ", which draws the game too" : "");
+}
+
+/* the picture crosses from one GPU to another, as far as the system says */
+static int place_across(void)
+{
+    place_look();
+    return place_is.known && place_draws >= 0 && place_is.shows >= 0 && place_draws != place_is.shows;
+}
+
+/* Frame limiter's Auto goes by it: where it was measured (Linux, and Wine on it: section 162).
+ * Windows itself is told and advised, not changed */
+static int across_auto(void)
+{
+#ifdef _WIN32
+    if (!settings_wine())
+        return 0;
+#endif
+    return place_across();
+}
+
 static const rt_backend *raytracing_wanted(void);
 #define SMOOTH_LO 70.0f
 /* Section 150: Game clock + interpolation is chosen and nothing but the limiter stands against it (smooth_why) */
@@ -3753,7 +3908,7 @@ static int smooth_could(float hz)
  * picture at every refresh is no more than that many). *rate: the pictures a second, 0 for one a frame */
 static int limit_decide(int full, float hz, int *rate)
 {
-    int limit = settings_limit(cfg_.limiter, cfg_.vrr, full, hz), r = settings_limiter_rate(cfg_.limiter);
+    int limit = settings_limit(cfg_.limiter, cfg_.vrr, full, hz, across_auto()), r = settings_limiter_rate(cfg_.limiter);
     *rate = 0;
     if (limit && smooth_could(hz)) {
         if (cfg_.limiter == LIMITER_AUTO)
@@ -3772,6 +3927,16 @@ static int limit_in_use(void)
     if (limit_looked && now - limit_looked < LIMIT_LOOK_NS)
         return limit_is;
     limit_looked = now;
+    /* section 163: the borderless window's picture follows the setting, the two GPUs and the
+     * internal resolution as they change */
+    if (main_win && (SDL_GetWindowFlags(main_win) & SDL_WINDOW_FULLSCREEN) && cfg_.fullscreen != FULLSCREEN_EXCLUSIVE) {
+        SDL_DisplayMode hm;
+        char text[SCREENMODE_MAX] = "";
+        if (handover_small())
+            handover_mode(SDL_GetDisplayForWindow(main_win), &hm, text, sizeof text);
+        if (SDL_strcmp(text, handover_is))
+            fullscreen_kind(main_win);
+    }
     int full = window_full();
     float hz = system_refresh(main_win);
     limit_is = limit_decide(full, hz, &limit_rate_is);
@@ -3788,8 +3953,9 @@ static int limit_in_use(void)
             logf_("screen: VRR: each frame is handed to the screen once, at the game's own 60 a second, and the "
                   "screen is taken to follow (its top rate: %.2f Hz)", (double)hz);
         else if (limit_is == 1)
-            logf_("screen: the frame limiter: one picture for each frame of the game (the screen: %.2f Hz)",
-                  (double)hz);
+            logf_("screen: the frame limiter: one picture for each frame of the game (the screen: %.2f Hz)%s",
+                  (double)hz, cfg_.limiter == LIMITER_AUTO ? ": Auto's, as the picture crosses from one GPU to "
+                  "another" : "");
         else if (cfg_.vrr && cfg_.limiter == LIMITER_OFF)
             logf_("screen: VRR is on and Frame limiter is Off: a picture at every refresh, as without VRR");
         else if (cfg_.vrr && !full)
@@ -3831,8 +3997,11 @@ static void limit_note(int vrr, char *buf, size_t n)
         else
             SDL_snprintf(buf, n, "In use: each frame goes out once, and the screen is taken to follow.");
     } else if (cfg_.limiter == LIMITER_AUTO) {
-        SDL_snprintf(buf, n, in_use ? "Auto: 60 a second now (VRR is in use)."
-                     : could && cfg_.vrr ? "Auto: Off now (interpolation: a picture at every refresh)." : "Auto: Off now.");
+        int across = across_auto();
+        SDL_snprintf(buf, n, in_use == 2 ? "Auto: 60 a second now (VRR is in use)."
+                     : in_use ? "Auto: 60 a second now (the picture crosses from one graphics card to another)."
+                     : could && (cfg_.vrr || across) ? "Auto: Off now (interpolation: a picture at every refresh)."
+                     : "Auto: Off now.");
     } else if (named >= 60 && tight) {
         SDL_snprintf(buf, n, "Not in use: this screen (%.0f Hz) shows one picture a frame by itself.", (double)hz);
     } else if (named > 60 && !could) {
@@ -5156,6 +5325,7 @@ int main(int argc, char **argv)
             dlss_level_then = c ? atoi(c + 1) : 0;
         }
         else if (!strcmp(a, "--dlss-mv") && v) gpu_render_dlss_mv((float)SDL_atof(argv[++i]));
+        else if (!strcmp(a, "--dlss-span") && v) gpu_render_dlss_span(atoi(argv[++i]));
         else if (!strcmp(a, "--refresh-first") && v) vsync_test_first(SDL_atof(argv[++i]));
         else if (!strcmp(a, "--pace-ppm") && v)
             frame_ns = (Uint64)((double)FRAME_NS / (1.0 + SDL_atof(argv[++i]) / 1e6));
@@ -6638,7 +6808,11 @@ int main(int argc, char **argv)
             }
         }
         if (sc) {
-            compose(cmd, sc, w, h, src_tex, src_w, src_h, have_picture, grab ? 0 : ov);
+            /* the start-up (the board's network check and the screens before the warning) is run as fast
+             * as it goes and has nothing for a PC player: the screen stays black until it is over.
+             * --real-boot shows it at its own pace; a --shot of it still gets the game's picture */
+            int seen = have_picture && (real_boot || SDL_GetAtomicInt(&booted_now));
+            compose(cmd, sc, w, h, src_tex, src_w, src_h, seen, grab ? 0 : ov);
             if (grab) {
                 if (!ovl.grab || ovl.grab_w != w || ovl.grab_h != h) {
                     if (ovl.grab)
@@ -6844,6 +7018,9 @@ int main(int argc, char **argv)
         if (df || dp)       /* sections 121 and 122 */
             logf_("upscaler: %s brought %u frames to the shown size; %u were brought up the plain "
                   "way; it was made %u times", gpu_render_upscaler_name(), df, dp, dm);
+        if (gpu_render_dlss_spans())    /* section 165 */
+            logf_("upscaler: %u pictures came after dropped frames: their vectors were stretched over those, and what "
+                  "the upscaler had gathered was kept", gpu_render_dlss_spans());
         double cm, cx;
         unsigned cn;
         gpu_render_dlss_chip(&cm, &cx, &cn);

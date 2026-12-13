@@ -10,8 +10,8 @@
 #include "ui.h"
 #include "updates.h"
 
-enum { TAB_GAME, TAB_CARDS, TAB_PICTURE, TAB_SOUND, TAB_PAD, TAB_KEYS, TABS };
-static const char *const tab_names[TABS] = { "Game", "Cards", "Picture", "Sound", "Gamepad", "Keyboard" };
+enum { TAB_GAME, TAB_CARDS, TAB_PICTURE, TAB_GRAPHICS, TAB_SOUND, TAB_PAD, TAB_KEYS, TABS };
+static const char *const tab_names[TABS] = { "Game", "Cards", "Picture", "Graphics", "Sound", "Gamepad", "Keyboard" };
 
 /* a row: an option (options.h), one of these actions, or a control */
 enum { A_RESUME = OPT_COUNT, A_TEST, A_RESTART, A_UPDATES, A_KOFI, A_LAUNCHER, A_QUIT, A_EDIT1, A_EDIT2, A_CONTROL,
@@ -28,8 +28,10 @@ static const int tab_rows[TABS][ROWS] = {
                    A_KOFI, A_LAUNCHER, A_QUIT, -1 },
     [TAB_CARDS] = { OPT_CARD1, A_EDIT1, OPT_CARD2, A_EDIT2, OPT_CARDS, -1 },
     [TAB_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_PICTURE, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_FILTER,
-                      OPT_RENDERER, OPT_GPU, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
+                      OPT_RENDERER, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
                       OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
+    /* section 162: the two cards and the screen, to read; then what chooses between them */
+    [TAB_GRAPHICS] = { OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE, OPT_GPU, OPT_LIMITER, OPT_HANDOVER, -1 },
     [TAB_SOUND] = { OPT_VOLUME, OPT_MUSICVOLUME, OPT_SOUND, -1 },
 };
 static int shown_rows[TABS][ROWS], nshown[TABS];   /* tab_rows without Updates and the launcher outside a release folder */
@@ -998,6 +1000,9 @@ static void about_of(int id, const char **title, const char **text, const char *
             else
                 SDL_snprintf(gn, sizeof gn, "Auto: drawing on %s.", run.gpu_now);
             *note = gn;
+        } else if (id == OPT_GFX_DRAWS || id == OPT_GFX_SHOWS || id == OPT_GFX_ADVICE || id == OPT_HANDOVER) {
+            static char an[600];        /* the Graphics tab's three (section 162) */
+            *note = option_note(s, id, an, sizeof an);
         } else if (id == OPT_DISPLAY) {
             static char dn[DISPLAY_NAME_MAX + 32];
             *note = option_note(s, id, dn, sizeof dn);

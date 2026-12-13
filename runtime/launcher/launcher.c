@@ -2119,8 +2119,8 @@ static int default_focus(void)
 
 /* ---- the settings page ---- */
 
-enum { T_GAME, T_CARDS, T_PICTURE, T_SOUND, T_PAD, T_KEYS, T_COUNT };
-static const char *const tab_names[T_COUNT] = { "Game", "Cards", "Picture", "Sound", "Gamepad", "Keyboard" };
+enum { T_GAME, T_CARDS, T_PICTURE, T_GRAPHICS, T_SOUND, T_PAD, T_KEYS, T_COUNT };
+static const char *const tab_names[T_COUNT] = { "Game", "Cards", "Picture", "Graphics", "Sound", "Gamepad", "Keyboard" };
 /* the option tabs' rows (the Cards tab lists the card profiles, the
  * controls tabs the actions) */
 #define ST_ROWS 22      /* a tab's rows at most, with the -1 that ends them */
@@ -2130,8 +2130,10 @@ static const int tab_rows[T_COUNT][ST_ROWS] = {
     [T_GAME] = { OPT_CREDITS, OPT_CARDS, OPT_NETWORK, OPT_REGION, OPT_LANGUAGE, OPT_LATENCY, -1 },
     [T_CARDS] = { -1 },
     [T_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_PICTURE, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_FILTER,
-                    OPT_RENDERER, OPT_GPU, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
+                    OPT_RENDERER, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
                     OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
+    /* section 162: the two cards and the screen, to read; then what chooses between them */
+    [T_GRAPHICS] = { OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE, OPT_GPU, OPT_LIMITER, OPT_HANDOVER, -1 },
     [T_SOUND] = { OPT_SOUND, OPT_VOLUME, OPT_MUSICVOLUME, -1 },
     [T_PAD] = { -1 }, [T_KEYS] = { -1 },
 };
@@ -4423,7 +4425,7 @@ static void devices_for_options(void)
     static int gpu_n = -1;
     static char names[DISPLAYS_MAX][DISPLAY_NAME_MAX];
     static const char *list[DISPLAYS_MAX];
-    if (gpu_n < 0 && st_tab == T_PICTURE) {
+    if (gpu_n < 0 && (st_tab == T_PICTURE || st_tab == T_GRAPHICS)) {
         char why[120];
         gpu_n = gpus_list(gpus, GPUS_MAX, why, sizeof why);
         for (int i = 0; i < gpu_n; i++) {
@@ -4440,6 +4442,53 @@ static void devices_for_options(void)
         list[i] = names[i];
     options_display_names(list, n);
     modes_refresh();
+    /* the Graphics tab (docs/design.md section 162): the card the game will draw on (GPU's, or
+     * on Auto the first listed, as the game takes them; with DirectX 12 it is Windows' choice)
+     * and the card the chosen display hangs off. Read again when either setting changes, and
+     * every two seconds for a screen plugged in or out */
+    if (st_tab == T_GRAPHICS && gpu_n >= 0) {
+        static gpu_place place;
+        static options_gfx g;
+        static char was_gpu[GPU_NAME_MAX], was_display[DISPLAY_NAME_MAX];
+        static Uint64 read_at;
+        Uint64 now = SDL_GetTicks();
+        if (!read_at || now - read_at > 2000 || strcmp(was_gpu, st.gpu) || strcmp(was_display, st.display)) {
+            SDL_DisplayID d = displays_find(st.display);
+            if (!d && win)
+                d = SDL_GetDisplayForWindow(win);
+            const SDL_DisplayMode *m = d ? SDL_GetDesktopDisplayMode(d) : NULL;
+            const gpu_info *draws = st.gpu[0] ? gpus_find(gpus, gpu_n, st.gpu) : NULL;
+            if (!draws && gpu_n > 0)
+                draws = &gpus[0];
+            if (st.graphics == GRAPHICS_DIRECTX && directx_here())
+                draws = NULL;
+            gpus_place(gpus, gpu_n, d, &place);
+            SDL_zero(g);
+            g.draws = draws ? draws->name : NULL;
+            g.shows = place.shows >= 0 ? gpus[place.shows].name : NULL;
+            g.known = place.known;
+            g.external = draws ? place.external[draws - gpus] : -1;
+#ifdef _WIN32
+            g.auto_limit = settings_wine();     /* Windows itself: told and advised, not changed */
+#else
+            g.auto_limit = 1;
+#endif
+            g.w = m ? (int)SDL_lroundf((float)m->w * m->pixel_density) : 0;
+            g.h = m ? (int)SDL_lroundf((float)m->h * m->pixel_density) : 0;
+            g.hz = m ? m->refresh_rate : 0.0f;
+#ifndef _WIN32
+            {
+                /* section 163: the Linux game's on Wayland, which the game will be on where this window is */
+                const char *drv = SDL_GetCurrentVideoDriver();
+                g.handover_can = !directx_here() && drv && !strcmp(drv, "wayland");
+            }
+#endif
+            options_gfx_set(&g);
+            read_at = now ? now : 1;
+            snprintf(was_gpu, sizeof was_gpu, "%s", st.gpu);
+            snprintf(was_display, sizeof was_display, "%s", st.display);
+        }
+    }
 }
 
 static void draw_settings(void)
@@ -4497,7 +4546,7 @@ static void draw_settings(void)
         ui_rows(40, ry, 540, rh, n == 9 ? 37 : n >= 10 ? 33 : 42, rows, n, st_row, &st_top);
         int o = tab_rows[st_tab][st_row];
         const char *note = NULL;
-        static char whole[2 * GPU_NAME_MAX + DISPLAY_NAME_MAX + 100];
+        static char whole[2 * GPU_NAME_MAX + DISPLAY_NAME_MAX + 500];
         if ((o == OPT_GPU || o == OPT_SCALE || o == OPT_OCCLUSION || o == OPT_RAYTRACING || o == OPT_RAYQUALITY ||
              o == OPT_UPSCALER || o == OPT_LIGHTING) &&
             st.renderer != RENDERER_GPU)
@@ -5389,7 +5438,7 @@ int main(int argc, char **argv)
             {"files", P_FILES, 0}, {"build", P_BUILD, 0}, {"work", P_WORK, 0}, {"fail", P_FAIL, 0},
             {"play", P_PLAY, 0}, {"settings", P_SETTINGS, T_GAME}, {"picture", P_SETTINGS, T_PICTURE},
             {"pad", P_SETTINGS, T_PAD}, {"keys", P_SETTINGS, T_KEYS},
-            {"cards", P_SETTINGS, T_CARDS}, {"sound", P_SETTINGS, T_SOUND},
+            {"cards", P_SETTINGS, T_CARDS}, {"sound", P_SETTINGS, T_SOUND}, {"graphics", P_SETTINGS, T_GRAPHICS},
         };
         shot_mode = 1;
         for (size_t i = 0; i < SDL_arraysize(pages); i++)

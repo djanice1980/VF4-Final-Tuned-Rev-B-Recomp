@@ -126,11 +126,11 @@ const option_info options[OPT_COUNT] = {
                      "a screen at 60 Hz or a multiple of it. Off: as before 0.5.12. A two-PC game uses the "
                      "host's choice.", 0 },
     [OPT_LIMITER] = { "Frame limiter",
-                      "How many pictures a second the game hands to the screen. Off: one at every refresh of "
-                      "the screen (each frame twice at 120 Hz). 60: one for each frame of the game, which is "
-                      "less work and the evener way where pictures reach the screen slowly (an external "
-                      "graphics card). Auto: Off, and 60 while VRR is in use. 90 to 240: with Game clock + "
-                      "interpolation, that many pictures a second on a faster screen; else as 60.", 0 },
+                      "How many pictures a second the game hands to the screen. Off: one at every refresh "
+                      "(each frame twice at 120 Hz). 60: one for each frame of the game: less work, and "
+                      "evener where pictures reach the screen slowly. Auto: Off; 60 with VRR in use, or "
+                      "where another graphics card drives the screen. 90 to 240: with interpolation, that "
+                      "many a second on a faster screen; else as 60.", 0 },
     [OPT_VRR] = { "VRR",
                   "Turn this on when the screen's variable refresh rate (G-Sync, FreeSync, HDMI VRR) is on in "
                   "the system for fullscreen windows: the game cannot ask. Each frame is then handed over "
@@ -191,6 +191,23 @@ const option_info options[OPT_COUNT] = {
                       "Several of the settings below in one step. Default is the game as installed. Potato "
                       "Mode is the least work, for a slow PC; Super Spud also draws every other frame. The RT "
                       "ones turn ray tracing on. Change a setting by hand and this says Custom.", 0 },
+    /* the Graphics tab's three to read (docs/design.md section 162) */
+    [OPT_GFX_DRAWS] = { "Draws the game",
+                        "The graphics card the game is drawn on. GPU, below, chooses it.", 0 },
+    [OPT_GFX_SHOWS] = { "Drives the screen",
+                        "The graphics card the screen is plugged into, as the system says. Where it is not the "
+                        "one that draws, every picture crosses from one card to the other on its way to the "
+                        "screen, and that takes the drawing card's time: the more, the larger the screen and "
+                        "the more pictures a second.", 0 },
+    [OPT_GFX_ADVICE] = { "Recommended",
+                         "For these cards and this screen, with the settings as they are now. It "
+                         "changes nothing by itself.", 0 },
+    /* section 163 */
+    [OPT_HANDOVER] = { "Picture handed over",
+                       "What a borderless fullscreen hands to the screen. The screen's size: the game scales "
+                       "its picture itself. The internal size: the screen mode nearest the internal "
+                       "resolution, which the system scales on the card that drives the screen. Auto: that "
+                       "where the two cards differ.", 0 },
 };
 
 static int wrap(int v, int d, int n)
@@ -263,6 +280,21 @@ void options_display_names(const char *const *names, int n)
 {
     display_names = names;
     display_n = n;
+}
+
+static options_gfx gfx = { NULL, NULL, 0, -1, 0, 0, 0, 0.0f, 0, NULL };
+
+void options_gfx_set(const options_gfx *g)
+{
+    gfx = *g;
+}
+
+/* 1: the picture crosses from one card to another; 0: it does not; -1: not known */
+static int gfx_across(void)
+{
+    if (!gfx.known || !gfx.draws || !gfx.draws[0] || !gfx.shows || !gfx.shows[0])
+        return -1;
+    return SDL_strcasecmp(gfx.draws, gfx.shows) != 0;
 }
 
 static int name_in(const char *const *names, int n, const char *name)
@@ -513,6 +545,29 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
         SDL_snprintf(buf, n, "%d x %d", settings_picture_width(s->picture) * s->scale, 480 * s->scale);
         row->off = s->renderer != RENDERER_GPU;
         break;
+    case OPT_GFX_DRAWS:
+        row->kind = UI_ROW_TEXT;
+        row->strong = 1;
+        SDL_strlcpy(buf, s->renderer != RENDERER_GPU ? "The processor (Software)"
+                         : gfx.draws && gfx.draws[0] ? gfx.draws : "Not known", n);
+        break;
+    case OPT_GFX_SHOWS:
+        row->kind = UI_ROW_TEXT;
+        row->strong = 1;
+        SDL_strlcpy(buf, gfx.known && gfx.shows && gfx.shows[0] ? gfx.shows : "Not known", n);
+        break;
+    case OPT_GFX_ADVICE:
+        row->kind = UI_ROW_TEXT;
+        row->strong = 1;
+        SDL_strlcpy(buf, s->renderer != RENDERER_GPU || gfx_across() < 0 ? "Nothing known to advise"
+                         : gfx_across() ? "Pictures cross between cards" : "Nothing to change", n);
+        break;
+    case OPT_HANDOVER: {
+        static const char *const ho[HANDOVERS] = { "Auto", "The screen's size", "The internal size" };
+        SDL_strlcpy(buf, ho[s->handover], n);
+        row->off = !gfx.handover_can || s->renderer != RENDERER_GPU;
+        break;
+    }
     case OPT_GPU:
         if (!s->gpu[0])
             SDL_strlcpy(buf, "Auto", n);    /* which GPU that is: option_note */
@@ -569,7 +624,72 @@ const char *option_note(const settings *s, int o, char *buf, size_t n)
     /* the size ray tracing traces: the internal resolution, or half of it each way below High */
     int div = s->rayquality == RAYQUALITY_HIGH ? 1 : 2;
     int tw = (settings_picture_width(s->picture) * s->scale + div - 1) / div, th = (480 * s->scale + div - 1) / div;
-    if (o == OPT_GPU && s->gpu[0])
+    if (o == OPT_GFX_DRAWS) {
+        if (s->renderer != RENDERER_GPU || !gfx.draws || !gfx.draws[0])
+            return NULL;
+        SDL_snprintf(buf, n, "%s%s", gfx.draws, gfx.external == 1 ? ": an external card (Thunderbolt or USB4)."
+                     : gfx.external == 0 ? ": inside this PC." : ".");
+    } else if (o == OPT_GFX_SHOWS) {
+        if (!gfx.known)
+            SDL_strlcpy(buf, "The system does not say which card the screen is plugged into.", n);
+        else if (!gfx.shows || !gfx.shows[0])
+            SDL_strlcpy(buf, "Screens are plugged into more than one card, and which of them this one is could "
+                        "not be told.", n);
+        else if (gfx.w > 0 && gfx.hz > 0)
+            SDL_snprintf(buf, n, "%s. The screen: %d x %d at %.0f Hz.", gfx.shows, gfx.w, gfx.h, (double)gfx.hz);
+        else
+            SDL_snprintf(buf, n, "%s.", gfx.shows);
+    } else if (o == OPT_GFX_ADVICE) {
+        int across = s->renderer == RENDERER_GPU ? gfx_across() : -1;
+        if (across < 0)
+            return NULL;
+        if (!across) {
+            SDL_strlcpy(buf, "The card that draws the game drives the screen too: no picture crosses between "
+                        "cards.", n);
+            return buf;
+        }
+        /* what was measured (section 162): a picture at every refresh crosses twice as often as one a
+         * frame; with ray tracing on a screen much larger than the picture drawn, the Linux game's
+         * Exclusive hands over a smaller one */
+        const char *pictures =
+            !(gfx.hz >= 60.0f + SETTINGS_LIMIT_UNDER) ? ""
+            : s->pacing == PACING_SMOOTH && settings_limiter_rate(s->limiter) != 60
+                  ? " Interpolation sends one at every refresh: Frame pacing on Game clock halves "
+                    "that."
+            : s->limiter == LIMITER_OFF ? " Frame limiter on Off sends one at every refresh: 60 halves "
+                                          "that."
+            : s->limiter == LIMITER_AUTO && !gfx.auto_limit ? " Frame limiter on 60 hands each frame over once, "
+                                                              "not at every refresh."
+            : s->limiter == LIMITER_AUTO ? " Frame limiter on Auto hands each frame over once here."
+            : "";
+        int big = gfx.w * gfx.h > settings_picture_width(s->picture) * s->scale * 480 * s->scale;
+        const char *size = !gfx.handover_can || !big || s->fullscreen == FULLSCREEN_EXCLUSIVE || s->fullscreen == FULLSCREEN_OFF ? ""
+                           : s->handover == HANDOVER_SCREEN ? " Picture handed over on Auto sends a smaller picture across in "
+                                                              "fullscreen."
+                           : " In fullscreen a picture near the internal size is sent across (Picture handed over).";
+        SDL_snprintf(buf, n, "Every picture crosses from one card to the other.%s%s", pictures, size);
+    } else if (o == OPT_HANDOVER) {
+        int w = 0, h = 0;
+        if (!gfx.handover_can)
+            SDL_strlcpy(buf, "Not used here: only the Linux game on Wayland can do it.", n);
+        else if (s->renderer != RENDERER_GPU)
+            SDL_strlcpy(buf, "The Software renderer does not use it.", n);
+        else if (s->fullscreen == FULLSCREEN_EXCLUSIVE)
+            SDL_strlcpy(buf, "Not used: Fullscreen Exclusive hands over its Screen mode.", n);
+        else if (gfx.handover_now && SDL_sscanf(gfx.handover_now, "%dx%d", &w, &h) == 2)
+            SDL_snprintf(buf, n, "In use: %d x %d is handed over, and the system brings it up to the screen.", w, h);
+        else if (s->handover == HANDOVER_AUTO && gfx_across() == 0)
+            SDL_strlcpy(buf, "Auto: the screen's size (one card draws and shows).", n);
+        else if (s->handover == HANDOVER_AUTO && gfx_across() < 0)
+            SDL_strlcpy(buf, "Auto: the screen's size (which card drives the screen is not known).", n);
+        else if (gfx.handover_now && s->handover != HANDOVER_SCREEN)
+            SDL_strlcpy(buf, "Not in use now: in a window, or the screen has no smaller mode of its shape that "
+                        "holds the internal resolution.", n);
+        else if (s->handover == HANDOVER_AUTO)
+            SDL_strlcpy(buf, "Auto: the internal size in fullscreen (the two cards differ).", n);
+        else
+            return NULL;
+    } else if (o == OPT_GPU && s->gpu[0])
         SDL_snprintf(buf, n, name_in(gpu_names, gpu_n, s->gpu) >= 0 ? "%s." : "%s: not found.", s->gpu);
     else if (o == OPT_DISPLAY && s->display[0])
         SDL_snprintf(buf, n, name_in(display_names, display_n, s->display) >= 0 ? "%s." : "%s: not connected.",
@@ -728,6 +848,8 @@ void option_change(settings *s, int o, int d)
         if (s->music_volume > 100) s->music_volume = 100;
         break;
     case OPT_PROFILE: profile_change(s, d); return;
+    case OPT_GFX_DRAWS: case OPT_GFX_SHOWS: case OPT_GFX_ADVICE: return;    /* to read */
+    case OPT_HANDOVER: s->handover = wrap(s->handover, d, HANDOVERS); break;
     }
     settings_profile_settle(s);     /* a setting changed by hand: the Profile row says what the settings are now */
 }

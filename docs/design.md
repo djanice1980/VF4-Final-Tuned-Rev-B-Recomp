@@ -14937,3 +14937,197 @@ the compositor was not on the card; the cause is not known. Not run:
 the discrete card with RT Quality and interpolation, Windows, DirectX
 12, FSR, other picture shapes, a played game, a slow integrated chip, a
 Steam Deck.
+
+## 162. The Graphics tab: which card draws and which shows (2026-12-13)
+
+**What was asked.** The maintainer's game ran at about 41 frames a
+second with RT Ultra on a 3840 x 2160 screen at 120 Hz, where the same
+settings held 60 in section 161's small window. The graphics card in
+the enclosure draws and the PC's own chip drives the screen, so every
+picture handed to the screen crosses from one to the other. He asked
+for a page that shows how the cards are set up and recommends how to
+run the game on them, with choices and an Auto, and later a frame rate
+to aim for. Agreed in three steps: this one is the finding out, the
+page, and not handing a picture over twice. A smaller picture handed
+over is the next (section 163); the frame rate to aim for the third. Agreed for all
+three: Auto changes how pictures are delivered and never the picture's
+quality, and it acts while the game runs.
+
+**Which card a screen hangs off** (`gpus_place`, devices.c).
+
+- Linux says it in `/sys/class/drm`: a folder for each card (its PCI
+  ids, and `removable` for one behind Thunderbolt or USB4) and one for
+  each of a card's plugs (connected, enabled, the screen's own
+  description, its modes). A card is Vulkan's GPU of the same PCI ids.
+  Where every screen in use is on one card, that card shows. Where
+  screens are on more than one, the display's name is looked for in
+  each plug's description, then a card that alone has a screen of the
+  display's size; else it is not known, and nothing goes by it.
+- The Windows game under Wine reads the same files through Wine's Z:
+  drive (Wine's own answers name one card for every screen). It worked
+  under Proton Experimental.
+- Windows itself: `EnumDisplayDevices` names each screen's adapter with
+  its PCI ids. Written, built, not run on Windows.
+
+**What the game does with it.** The log says it once for each renderer
+and display (`screen: it hangs off A and the game draws on B (behind a
+link that can be unplugged): every picture handed to the screen crosses
+from the one to the other`). Frame limiter on Auto is then one picture
+for each frame of the game (section 112's limiter; `settings_limit`'s
+`across`), on Linux and under Wine. With interpolation chosen Auto
+stays Off, as before: interpolation is a picture at every refresh. On
+Windows itself Auto is unchanged (nothing was measured there); the tab
+recommends 60.
+
+**The tab** (Graphics, after Picture, in the launcher's Settings and the
+game's menu; options.c). Three rows to read: Draws the game, Drives the
+screen, Recommended, each with its note in the panel. Then GPU (moved
+here from Picture) and Frame limiter (the Picture tab's row, here too).
+Recommended goes by the settings as they are: with the cards the same,
+nothing; with them different, that every picture crosses, what Frame
+limiter or interpolation does to that on a screen of 63 Hz or more, and
+for the Linux game with ray tracing on a screen more than one and a
+half times the internal resolution, that Fullscreen Exclusive with a
+smaller Screen mode hands over a smaller picture (measured before this
+section: 44 to 48 frames a second became 57 to 60 at 60 Hz).
+
+**Measured** (`s164.sh`, `s164pg.sh`: hidden gamescope at 3840 x 2160,
+120 Hz, composing on the Radeon 8060S; the RTX 5070 Ti in the enclosure
+draws; stage 17; "late" is pictures more than 4 ms past their time,
+"busy" the drawing card's average):
+
+| Game | Settings | Frame limiter | Pictures a second | Late | Busy |
+|---|---|---|---|---|---|
+| Linux | x2 | Off (Auto before) | 60.0 | 205 | 100% |
+| Linux | x2 | Auto now | 60.0 | 0 | 73% |
+| Linux | RT Quality | Off | 59.8 | 140 | 93% |
+| Linux | RT Quality | Auto now | 60.0 | 0 | 91% |
+| Linux | RT Ultra | Off | 47.1 | 5 | 99% |
+| Linux | RT Ultra | 60 | 47.9 | 0 | 100% |
+| Windows under Proton | x2 | Off | 60.0 | 170 | 99% |
+| Windows under Proton | x2 | Auto now | 60.0 | 0 | 73% |
+| Windows under Proton | RT Quality | Off | 60.0 | 132 | 100% |
+| Windows under Proton | RT Quality | Auto now | 60.0 | 0 | 91% |
+| Windows under Proton | RT Ultra | Off | 47.0 | 2 | 100% |
+| Windows under Proton | RT Ultra | Auto now | 47.9 | 0 | 100% |
+
+Without the limiter the game handed over 83 to 87 pictures a second for
+its 60 frames. With it every frame is up for its own time, and the card
+has a quarter of its time back without ray tracing. RT Ultra at this
+size is not helped: 60 pictures of 3840 x 2160 across the link and the
+trace do not fit together (section 112 found the same). The Radeon
+drawing for itself: `it hangs off ..., which draws the game too`, Auto
+stays Off, 120 presents a second, 60 pictures. The tab's rows and notes
+were read in the launcher's and the menu's own pictures for the RTX
+card, the Radeon, and the RTX card with ray tracing and interpolation.
+
+**Not covered.** Windows itself. Screens on both cards at once (the
+telling apart by name and size ran on no such PC). A laptop's two chips.
+Two cards of the same PCI ids (left as not known). The Software
+renderer and DirectX 12 (the tab says what it knows; Auto goes by the
+card the renderer names). In-between pictures made on the card that
+shows, which would halve the crossing with interpolation: nothing at
+hand makes them there (the game's interpolation draws the scene again,
+on the card that draws).
+
+## 163. A smaller picture handed over where the cards differ (2026-12-13)
+
+Section 162's second step. RT Ultra on a 3840 x 2160 screen stayed
+under 50 frames a second with the card in the enclosure drawing: sixty
+pictures of that size across the link and the trace do not fit
+together. The maintainer's rule: where the screen is on the PC's own
+chip, hand over the smaller picture and let that chip bring it up.
+
+**How.** On Wayland a fullscreen window that is given a display mode
+changes no mode: SDL hands the system a picture of the mode's size and
+the system scales it to the screen, on the GPU that shows. The game
+used that only for Fullscreen Exclusive. Now a borderless fullscreen
+takes such a mode too (`fullscreen_kind`, `handover_mode`, main.c):
+the display's smallest mode of the desktop's shape that holds the
+internal resolution (a hundredth under counts: three times 854 is 2562,
+and the mode is 2560 wide), at the rate nearest the desktop's. No
+question is asked, as nothing about the screen changes, and the window
+is not put away when another is clicked (SDL's way with a fullscreen
+that has a mode: turned off for this one).
+
+- *Picture handed over* (`handover = auto | screen | internal`; the
+  Graphics tab): The screen's size, as ever; The internal size; Auto
+  (the default): the internal size where section 162 finds the game
+  drawing on one GPU and the screen on another, else the screen's.
+- The Linux game on Wayland only. On X11 a mode would change the
+  screen's own. Under Wine the picture is brought up before it crosses
+  (measured before this section: no gain), and on Windows nothing was
+  measured: there the row rests and its note says so.
+- It follows the setting, the two GPUs and the internal resolution as
+  they change, looked at ten times a second with the frame limiter.
+  The row's note in the game says what is handed over now.
+
+**Measured** (`s164k.sh`: a hidden KWin at 3840 x 2160, 60 Hz, composing
+on the Radeon 8060S; the RTX 5070 Ti in the enclosure draws; borderless
+fullscreen; stage 17; "busy" is that card's average):
+
+| Settings | Handed over | Pictures a second | Busy |
+|---|---|---|---|
+| x2 | 3840 x 2160 | 60.0 | 73% |
+| x2 | 1920 x 1080 (Auto) | 60.0 | 29% |
+| RT Quality | 3840 x 2160 | 56.8 | 82% |
+| RT Quality | 2560 x 1440 (Auto) | 59.9 | 55% |
+| RT Ultra | 3840 x 2160 | 44.8 | 92% |
+| RT Ultra | 2560 x 1440 (Auto) | 57.3 | 86% |
+
+The Radeon drawing for itself hands over 3840 x 2160 as before. The
+row and its note were read in the launcher's own picture.
+
+**Not covered.** A screen at 120 Hz (the hidden KWin is at 60 Hz; the
+hidden gamescope gives the game X11, where this is not used). How the
+picture looks when the system scales it and not the game: the menu and
+the scores are drawn at the smaller size too. The row's note while in
+use, in a picture. Compositors other than KWin. The frames never shown
+at the start of a run with ray tracing (226 of 1900 at RT Quality,
+with either size) are section 161's open point, not this one's.
+
+## 164. The start-up is not shown (2026-12-13)
+
+The board's start-up (its network check with "PLEASE WAIT", the screens
+before the warning) is run as fast as it goes and
+was flashed past on the screen for two or three seconds. It is an
+arcade operator's screen; a PC player has no use for it. The window's
+loop now hands `compose` no picture until the machine reports the
+start-up over (`booted_now`), so the screen is black until the first
+screen that counts. `--real-boot` shows it as before, and a `--shot`
+taken during it still saves the game's picture. Built for Linux and
+Windows; not looked at on a screen.
+
+## 165. Dropped frames are no cut to the upscaler (2026-12-13)
+
+Reported from a real 3840 x 2160 screen at 120 Hz, 4x with ray tracing,
+DLSS Quality and interpolation: "the flags flickered" (the white banners
+on poles). Not seen on the Radeon, with or without ray tracing, at any
+load: the banners' place and brightness run smoothly from picture to
+picture there. No upscaler runs on that card.
+
+**Cause.** Section 120 has the upscaler drop what it gathered at a cut,
+and calls a frame a cut as well when the frame its vectors point back to
+was never drawn. On a PC that does not keep up that is no rare thing: in
+the reported run 77 to 223 of every 600 frames were never shown, so the
+upscaler started anew 10 to 20 times a second and showed a raw, jagged
+picture each time between the gathered ones. Fine dark writing on white
+shows it most. Measured on a hidden screen at 30 Hz (every other frame
+dropped, DLSS Quality at 2x, no ray tracing, no interpolation): 931 of
+1,110 frames were such cuts, and the banner's picture is jagged where
+the same frame at 60 Hz is smooth (`work/sync-kit/s159.sh` with `HZ`).
+
+**The fix.** `gpu_render.c`: where up to `UP_SPAN_MAX` (4) frames were
+dropped before this one, the upscaler keeps what it gathered and the
+vectors handed to it are stretched by the frames dropped (a straight
+line through them). A real cut and a longer gap drop it as before.
+`cut_last` (what others read) is unchanged. `--dlss-span 0` gives the
+old behavior for tests; the log says how many pictures were stretched.
+
+**Checked.** The 30 Hz run with the fix: 930 pictures stretched, the
+banner at vertical blank 4692 smooth as at 60 Hz; with `--dlss-span 0`
+jagged as before. Not checked: with interpolation (a picture between two
+frames after a gap), with ray tracing, at 4x on the real screen (the
+settings of the report, under which the eGPU fell off its link twice),
+AMD's upscaler on Windows, a straight line's error on fast turning
+motion.

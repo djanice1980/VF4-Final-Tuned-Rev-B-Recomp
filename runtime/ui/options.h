@@ -14,6 +14,8 @@ enum {
     OPT_SOUND, OPT_VOLUME, OPT_NETWORK, OPT_REGION, OPT_CARD1, OPT_CARD2, OPT_DISPLAY, OPT_GPU, OPT_LATENCY,
     OPT_PACING, OPT_LIGHTING, OPT_SKIP, OPT_DETAIL, OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_SCREENMODE, OPT_STATS,
     OPT_PROFILE, OPT_LIMITER, OPT_VRR, OPT_UPSCALER, OPT_MUSICVOLUME, OPT_LANGUAGE,
+    OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE,   /* the Graphics tab's three to read (options_gfx_set) */
+    OPT_HANDOVER,
     OPT_COUNT
 };
 
@@ -65,6 +67,22 @@ void options_directx(int offered);
 /* what option o does, for the description panel: options[o].about, but Ray tracing's with its
  * sentence about DirectX 12 where that is offered */
 const char *option_about(int o);
+
+/* The Graphics tab's three rows to read (docs/design.md section 162): the card that draws the
+ * game, the card that drives the screen, and what suits the two with the settings as they are.
+ * The names stay the caller's; a row says "Not known" for what is not given */
+typedef struct options_gfx {
+    const char *draws;      /* the GPU the game draws on (the launcher: will draw on); NULL or "": not known */
+    const char *shows;      /* the GPU the display hangs off; NULL or "": not known */
+    int known;              /* the system said where the screens are (devices.h gpus_place) */
+    int external;           /* the drawing GPU: 1 behind a link that can be unplugged, 0 on the board, -1 not known */
+    int auto_limit;         /* Frame limiter's Auto goes by the two here (not on Windows itself) */
+    int w, h;               /* the display's size in pixels (0: not known) */
+    float hz;               /* and its rate */
+    int handover_can;       /* Picture handed over can do something here: the Linux game on Wayland (section 163) */
+    const char *handover_now;   /* the game: the size handed over now, "WxH"; "" the screen's own; NULL: not said (the launcher) */
+} options_gfx;
+void options_gfx_set(const options_gfx *g);
 
 /* the displays Display goes through (Auto, then these; devices.h
  * displays_list's names). The names stay the caller's */
