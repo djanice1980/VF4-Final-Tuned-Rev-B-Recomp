@@ -139,11 +139,13 @@ Nintendo pad has them); the game's controls go by where the buttons sit.
 
 <img src="docs/images/glyphs.png" alt="Every gamepad input as each kind of pad names it: Xbox, Xbox 360, PS5, PS4, PS3, Switch, GameCube, Steam and generic">
 
-<img src="docs/images/menu-picture.png" alt="The game's menu, Picture tab: the renderer changed to Software, marked to apply at the next start, with DualSense button glyphs">
+<img src="docs/images/menu-picture.png" alt="The game's menu, Picture tab: profile, fullscreen, aspect ratio, display, window size, scaling, renderer, internal resolution and upscaler, with keyboard keys">
 
-| Game (keyboard) | Controls (DualSense) |
+| Game | Graphics |
 |---|---|
-| <img src="docs/images/menu-game.png" alt="The game's menu, Game tab: Resume, Credits, Card units, Operator test menu, Restart, Quit, with keyboard keys"> | <img src="docs/images/menu-controls.png" alt="The game's menu, Gamepad tab: each player's controller and buttons, changed in the game"> |
+| <img src="docs/images/menu-game.png" alt="The game's menu, Game tab: Resume, Credits, Network, Region, Language, Operator test menu, Restart the game, Support on Ko-fi, Quit"> | <img src="docs/images/menu-graphics.png" alt="The game's menu, Graphics tab: which graphics card draws the game and which drives the screen, the GPU choice and the frame limiter"> |
+
+<img src="docs/images/menu-controls.png" alt="The game's menu, Gamepad tab: each player's controller and buttons, changed in the game">
 
 ## Status
 
@@ -156,7 +158,7 @@ gamepad's View + Menu held): it pauses the game, changes
 settings, reaches test mode from a gamepad, restarts and quits. Two
 players can play each other on two PCs on one network, and a PC can join
 a game going on with the host's join code. The latest
-release, 0.5.50 (Windows, and the Steam Deck through Proton), is on the
+release, 0.5.51 (Windows, and the Steam Deck through Proton), is on the
 Releases page; from 0.5.31 on it has a package for Linux PCs too, whose
 launcher builds the native game. The plan, with its
 milestones: [docs/design.md](docs/design.md).
