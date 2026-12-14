@@ -1848,7 +1848,7 @@ static void strip_job(scene *sc, sjob *j)
         rec[7] = gloss;                         /* recomp (section 98): the highlight's power; 0: none */
         rec[8] = (float)j->ls;
         rec[9] = j->unlit ? 1.0f : 0.0f;
-        rec[10] = j->use_ofs ? 1.0f : 0.0f;     /* recomp (section 93): it has an offset color */
+        rec[10] = j->use_ofs && j->k != 2 ? 1.0f : 0.0f;    /* recomp (sections 93 and 167): light over full has an offset color to go into */
         rec[11] = 0;
         c.gl = (u32)(j - sc->jobs) + 1;
     }
@@ -2073,7 +2073,10 @@ again:;
                 v.r = br * lr + sr * qr;
                 v.g = bg * lg + sg * qg;
                 v.b = bb * lb + sb * qb;
-                if (ls->over && j->use_ofs) {
+                /* recomp (section 167): not on the translucent list: a real board shows a fighter's hair, lit
+                 * over full like the skin beside it, in its texture's own color with no pale cap. A rule
+                 * that fits the pictures; why the chips do so is not known */
+                if (ls->over && j->use_ofs && j->k != 2) {
                     xr = v.r > 255 ? v.r - 255 : 0;
                     xg = v.g > 255 ? v.g - 255 : 0;
                     xb = v.b > 255 ? v.b - 255 : 0;

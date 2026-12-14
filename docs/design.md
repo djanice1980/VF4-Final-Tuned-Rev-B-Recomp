@@ -15192,4 +15192,37 @@ reflection) and the 2D layer drawn apart with the upscaler.
   one), the NVIDIA card, ray tracing and the upscalers with it.
 
 **Still open.** In the card editor's dressing room Lion's hair has a pale blue cap and a dark band
-at the fringe's root that this does not change: another cause, not found yet.
+at the fringe's root that this does not change: another cause (the cap: section 167).
+
+## 167. Light over full is no highlight on the translucent list (2026-12-14)
+
+**The fault.** Lion's hair had a pale, whitish-blue cap where it faces the lights: in the card
+editor's dressing room and on the snow castle stage. Pictures of real boards show the hair in its
+texture's own color there, with a dark parting, while the skin and the clothes beside it keep
+their highlights.
+
+**What was measured.** The hair's material is white with a highlight color of (106, 84, 74); its
+light set has the header's bit 9 on (section 93: what the lit color is over full goes into the
+offset color). On top of the head the ambient light and three parallel lights sum to about
+1.2, 1.4, 1.64 of full, so the base color is held at white and up to (104, 157, 234) of 255 went
+into the offset color, added after the texture: the cap. The hair's and the skin's material words,
+state words and light set are the same in every bit; the hair differs only in being on the
+translucent list.
+
+The emulator this part was first compared with (sections 93 and 98) draws the same cap, so that
+comparison could not show it. The reference here is the real board's picture alone.
+
+**What is done.** A strip on the translucent list gets no light over full into its offset color
+(`strip_job` and the record the lighting shader reads). The solid and punch-through lists are as
+before. This is a rule that fits the pictures of real boards; why the chips do so is not known,
+and nothing in the game's own library says.
+
+**Checks** (Radeon 8060S, the hidden screen, both renderers):
+
+- The snow stage and the dressing room: the cap is gone, the hair is in its texture's color.
+- A scripted match on the snow stage replayed before and after: in the win pose only the hair's
+  pixels differ; frames with no lit translucent surface are the same to the pixel.
+- The next opponent's white robe (on the translucent list, lit over full) changes too: it was a
+  flat white and now shows its weave and folds, its hem and emblem in deeper colors.
+- Not looked at: the other fighters' hair and translucent clothes one by one, Direct3D 12, the
+  NVIDIA card, ray tracing.
