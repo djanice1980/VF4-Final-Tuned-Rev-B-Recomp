@@ -860,6 +860,98 @@ static inline int edges_span(const edges *e, const double *er, const double *qr,
     return 1;
 }
 
+/* recomp (section 166): the translucent list in the chip's order, which is per pixel and not per
+ * triangle: a band keeps every translucent pixel it would have blended (colour, alpha, blend, depth,
+ * its triangle's number), chained per pixel, and blends each pixel's chain from the back when the
+ * list is through. Where two pieces cross (a fighter's hair), each pixel then has its own order.
+ * Pieces at one depth stay in the list's order. view_pixel_sort(0): per triangle, as before. */
+typedef struct tpx {
+    float z;
+    u32 tri;
+    s32 next;
+    u16 r, g, b, a;                     /* 0..65280 */
+    u8 sf, df;
+} tpx;
+static int px_sort = 1;
+static __thread s32 *th_px_head;        /* per pixel of a band, -1: none */
+static __thread tpx *th_px;
+static __thread u32 th_px_n, th_px_cap;
+static __thread u32 th_px_tri;
+static __thread int th_px_on;
+
+void view_pixel_sort(int on)
+{
+    __atomic_store_n(&px_sort, on != 0, __ATOMIC_RELAXED);
+}
+
+/* a translucent pixel over what is there: 0 when it leaves it as it is */
+static inline int px_blend(u32 dst, int *pr, int *pg, int *pb, int ia, int sf, int df)
+{
+    int ir = *pr, ig = *pg, ib = *pb;
+    u32 dr = (dst >> 16 & 255) << 8, dg = (dst >> 8 & 255) << 8, db = (dst & 255) << 8;
+    if (sf == 4 && df == 5) {
+        if (ia == 0)
+            return 0;
+        u32 k = (u32)ia, nk = 65280u - k;
+        ir = (int)(((u32)ir * k + dr * nk + 32640u) / 65280u);
+        ig = (int)(((u32)ig * k + dg * nk + 32640u) / 65280u);
+        ib = (int)(((u32)ib * k + db * nk + 32640u) / 65280u);
+    } else if (sf == 4 && df == 1) {
+        ir = (int)(((u32)ir * (u32)ia + 32640u) / 65280u + dr);
+        ig = (int)(((u32)ig * (u32)ia + 32640u) / 65280u + dg);
+        ib = (int)(((u32)ib * (u32)ia + 32640u) / 65280u + db);
+    } else {
+        /* the other blends: their weights are whole numbers of 255, from the colours rounded */
+        u32 a8 = (u32)(ia + 128) >> 8;
+        u32 s8 = (u32)((ir + 128) >> 8) << 16 | (u32)((ig + 128) >> 8) << 8 | (u32)((ib + 128) >> 8);
+        u32 fs = blend_factor(sf, dst, a8), fd = blend_factor(df, s8, a8);
+        ir = (int)(((u32)ir * (fs >> 16 & 255) + dr * (fd >> 16 & 255) + 127) / 255);
+        ig = (int)(((u32)ig * (fs >> 8 & 255) + dg * (fd >> 8 & 255) + 127) / 255);
+        ib = (int)(((u32)ib * (fs & 255) + db * (fd & 255) + 127) / 255);
+    }
+    *pr = ir > 65280 ? 65280 : ir;
+    *pg = ig > 65280 ? 65280 : ig;
+    *pb = ib > 65280 ? 65280 : ib;
+    return 1;
+}
+
+/* the band's chains, blended: each pixel's from the back (the smaller 1/w first), pieces at one
+ * depth by their triangles' numbers */
+static void px_resolve(int lo, int hi)
+{
+    tpx *o[64];
+    for (int y = lo; y <= hi; y++) {
+        s32 *hrow = th_px_head + (y - lo) * FBW;
+        u32 *frow = fb + y * FBW;
+        for (int x = 0; x < tg.w; x++) {
+            if (hrow[x] < 0)
+                continue;
+            int n = 0;
+            /* the chain is newest first; past 64 pieces the oldest, which the list drew first, go */
+            for (s32 i = hrow[x]; i >= 0 && n < 64; i = th_px[i].next)
+                o[n++] = th_px + i;
+            for (int i = 1; i < n; i++) {
+                tpx *k = o[i];
+                int j = i - 1;
+                while (j >= 0 && (o[j]->z > k->z || (o[j]->z == k->z && o[j]->tri > k->tri))) {
+                    o[j + 1] = o[j];
+                    j--;
+                }
+                o[j + 1] = k;
+            }
+            u32 c = frow[x];
+            for (int i = 0; i < n; i++) {
+                int ir = o[i]->r, ig = o[i]->g, ib = o[i]->b;
+                if (px_blend(c, &ir, &ig, &ib, o[i]->a, o[i]->sf, o[i]->df))
+                    c = (u32)((ir + 128) >> 8) << 16 | (u32)((ig + 128) >> 8) << 8 | (u32)((ib + 128) >> 8);
+            }
+            frow[x] = c;
+            hrow[x] = -1;
+        }
+    }
+    th_px_n = 0;
+}
+
 /* mode: 0 opaque, 1 punch-through (alpha test), 2 translucent (blend, no depth write) */
 static void raster(const dtri *d, const rstate *st, int mode, int band_lo, int band_hi)
 {
@@ -1234,31 +1326,33 @@ static void raster(const dtri *d, const rstate *st, int mode, int band_lo, int b
                 ib = ib * tg.shadow_scale >> 8;
             }
             if (mode == 2) {
-                u32 dst = frow[x];
-                u32 dr = (dst >> 16 & 255) << 8, dg = (dst >> 8 & 255) << 8, db = (dst & 255) << 8;
-                if (sf == 4 && df == 5) {
-                    if (ia == 0)
+                if (th_px_on) {                 /* recomp (section 166): kept, blended by px_resolve */
+                    if (sf == 4 && df == 5 && ia == 0)
                         continue;
-                    u32 k = (u32)ia, nk = 65280u - k;
-                    ir = (int)(((u32)ir * k + dr * nk + 32640u) / 65280u);
-                    ig = (int)(((u32)ig * k + dg * nk + 32640u) / 65280u);
-                    ib = (int)(((u32)ib * k + db * nk + 32640u) / 65280u);
-                } else if (sf == 4 && df == 1) {
-                    ir = (int)(((u32)ir * (u32)ia + 32640u) / 65280u + dr);
-                    ig = (int)(((u32)ig * (u32)ia + 32640u) / 65280u + dg);
-                    ib = (int)(((u32)ib * (u32)ia + 32640u) / 65280u + db);
-                } else {
-                    /* the other blends: their weights are whole numbers of 255, from the colours rounded */
-                    u32 a8 = (u32)(ia + 128) >> 8;
-                    u32 s8 = (u32)((ir + 128) >> 8) << 16 | (u32)((ig + 128) >> 8) << 8 | (u32)((ib + 128) >> 8);
-                    u32 fs = blend_factor(sf, dst, a8), fd = blend_factor(df, s8, a8);
-                    ir = (int)(((u32)ir * (fs >> 16 & 255) + dr * (fd >> 16 & 255) + 127) / 255);
-                    ig = (int)(((u32)ig * (fs >> 8 & 255) + dg * (fd >> 8 & 255) + 127) / 255);
-                    ib = (int)(((u32)ib * (fs & 255) + db * (fd & 255) + 127) / 255);
+                    if (th_px_n == th_px_cap) {
+                        th_px_cap = th_px_cap ? th_px_cap * 2 : 1u << 16;
+                        th_px = realloc(th_px, (size_t)th_px_cap * sizeof *th_px);
+                        if (!th_px) {
+                            fprintf(stderr, "view: no memory\n");
+                            exit(1);
+                        }
+                    }
+                    s32 *h = th_px_head + (y - band_lo) * FBW + x;
+                    tpx *q = th_px + th_px_n;
+                    q->z = z;
+                    q->tri = th_px_tri;
+                    q->next = *h;
+                    q->r = (u16)ir;
+                    q->g = (u16)ig;
+                    q->b = (u16)ib;
+                    q->a = (u16)ia;
+                    q->sf = (u8)sf;
+                    q->df = (u8)df;
+                    *h = (s32)th_px_n++;
+                    continue;
                 }
-                if (ir > 65280) ir = 65280;
-                if (ig > 65280) ig = 65280;
-                if (ib > 65280) ib = 65280;
+                if (!px_blend(frow[x], &ir, &ig, &ib, ia, sf, df))
+                    continue;
             } else
                 prow[x] = takes_shadow;
             frow[x] = (u32)((ir + 128) >> 8) << 16 | (u32)((ig + 128) >> 8) << 8 | (u32)((ib + 128) >> 8);
@@ -3678,10 +3772,26 @@ static void band_item(int b, void *arg)
     }
     if (tg.shadow_scale < 256)
         tvolumes_band(sc, lo, hi);
+    th_px_on = __atomic_load_n(&px_sort, __ATOMIC_RELAXED) && sc->order_n > 1;
+    if (th_px_on && !th_px_head) {
+        size_t n = (size_t)FBW * (FBH / BANDS + 1);
+        th_px_head = malloc(n * sizeof(s32));
+        if (!th_px_head) {
+            fprintf(stderr, "view: no memory\n");
+            exit(1);
+        }
+        for (size_t i = 0; i < n; i++)
+            th_px_head[i] = -1;
+    }
     for (u32 i = 0; i < sc->order_n; i++) {
         const dtri *d = sc->tris[2] + sc->order[i];
+        th_px_tri = sc->order[i];
         if (d->ylo <= hi && d->yhi >= lo)
             raster(d, &sc->st[d->st], 2, lo, hi);
+    }
+    if (th_px_on) {
+        px_resolve(lo, hi);
+        th_px_on = 0;
     }
 }
 

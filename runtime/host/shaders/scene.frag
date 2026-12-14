@@ -27,12 +27,20 @@ layout(set = 2, binding = 0) uniform sampler2D t_pass0;
 layout(set = 2, binding = 1) uniform sampler2D t_pass1;
 layout(set = 2, binding = 2) uniform sampler2D t_pass2;
 layout(set = 2, binding = 3) uniform sampler2D t_pass3;
-layout(std430, set = 2, binding = 4) readonly buffer States { State st[]; };
-layout(std430, set = 2, binding = 5) readonly buffer Texels { uint tx[]; };
+// Section 166: the translucent list in each pixel's own order, by layers from the back. p1.w's low
+// four bits say which pass this is: 0 none of it; 1 a layer is looked for (the farthest piece that
+// is nearer than the layer before, by a depth buffer of the layer's own: the solid scene's depth
+// is read here and the polygon's own test done by hand); 2 the layer is drawn (the depth buffer
+// lets through what lies at the layer's depth); 3 what is nearer than the last layer, in the
+// triangles' order. Bit 4: no layer before this one.
+layout(set = 2, binding = 4) uniform sampler2D t_solid;
+layout(set = 2, binding = 5) uniform sampler2D t_peel;
+layout(std430, set = 2, binding = 6) readonly buffer States { State st[]; };
+layout(std430, set = 2, binding = 7) readonly buffer Texels { uint tx[]; };
 
 layout(set = 3, binding = 0) uniform FU {
     vec4 p0;            // render scale, alpha reference, fog density, list (0 opaque, 1 punch-through, 2 translucent)
-    uvec4 p1;           // fog on, fog color (table), fog color (vertex), 0
+    uvec4 p1;           // fog on, fog color (table), fog color (vertex), the layers' pass (section 166)
     uvec4 fog[33];      // the fog table, 129 steps of 0..255
 } fu;
 
@@ -118,6 +126,22 @@ void main()
             discard;
     }
     uint tsp = s.tsp;
+    uint peel = fu.p1.w & 15u;
+    if (peel != 0u) {
+        ivec2 q = ivec2(gl_FragCoord.xy);
+        float z = gl_FragCoord.z;
+        if (peel != 3u) {
+            // (a tri-linear filter's second pass comes at the first pass's own depth: view.c, gpu_tri)
+            uint dm = s.isp >> 29;
+            if ((tsp >> 13 & 3u) == 3u && (tsp >> 8 & 15u) != 0u && s.tex_levels > 1u && (s.tcw >> 27 & 7u) != 4u)
+                dm |= 2u;
+            float zs = texelFetch(t_solid, q, 0).r;
+            if (!(((dm & 4u) != 0u && z > zs) || ((dm & 2u) != 0u && z == zs) || ((dm & 1u) != 0u && z < zs)))
+                discard;
+        }
+        if (peel != 2u && (fu.p1.w & 16u) == 0u && !(z > texelFetch(t_peel, q, 0).r))
+            discard;
+    }
     // the vertex's colors with 8 more bits below the point, as raster() carries them
     vec4 vc = clamp(floor(v_col * 256.0 + 0.5) / 256.0, 0.0, 255.0);
     vec3 c = vc.rgb;
@@ -222,6 +246,9 @@ void main()
             c = min(c + ofs.rgb, vec3(255.0));
     }
     if (list == 1u && ia < fu.p0.y)
+        discard;
+    // (a piece that would leave the pixel as it is makes no layer)
+    if (peel == 1u && ia < 0.5 && tsp >> 29 == 4u && (tsp >> 26 & 7u) == 5u)
         discard;
     uint fog_mode = tsp >> 22 & 3u;
     if (fu.p1.x != 0u && (fog_mode == 0u || fog_mode == 3u)) {

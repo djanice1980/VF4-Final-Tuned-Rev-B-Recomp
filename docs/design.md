@@ -15131,3 +15131,65 @@ frames after a gap), with ray tracing, at 4x on the real screen (the
 settings of the report, under which the eGPU fell off its link twice),
 AMD's upscaler on Windows, a straight line's error on fast turning
 motion.
+
+## 166. The translucent list in each pixel's own order (2026-12-14)
+
+**The fault.** The maintainer: Lion's hair is wrong in closeups, pieces poke through at the hairline.
+Pictures of his real Naomi 2 show a smooth hairline there. Both renderers drew the jagged pieces, and
+so did Flycast with its default renderer in the same scene (the attract sequence's introduction of
+Lion); Flycast with its per-pixel renderer drew the hairline smooth.
+
+**The cause.** The chip draws the translucent list sorted per pixel. Both renderers sorted it per
+triangle (one key a triangle, section 71's order), which is the same picture as long as no two
+translucent pieces cross. A fighter's hair is several translucent shells and cards that do cross:
+there a whole triangle came before or after another, and the layer below showed through as spikes.
+
+An earlier test of this had called the order innocent: per-pixel peeling in the software renderer
+changed 169 pixels of a win pose. That view happened to have its layers in order. One view does not
+rule out an order's fault.
+
+**The software renderer** (view.c, `tpx`, `px_resolve`). A band keeps every translucent pixel it
+would have blended: the color as it would go into the blend (texture, shading, offset color, fog,
+the translucent list's shadow volumes: all as before), the alpha, the two blend factors, the depth
+and the triangle's number. The pixels are chained per pixel of the band. When the list is through,
+each chain is put in order from the back (the smaller 1/w first; pieces at one depth by their
+triangles' numbers, which is the list's order) and blended, each step rounded to the picture's 8
+bits as before. A chain takes 64 pieces; past that the ones the list drew first are left out. The
+polygon's own depth test against the solid scene is unchanged. `view_pixel_sort(0)`: as before.
+
+**The GPU renderer** (gpu_render.c; scene.frag and its twin). SDL's GPU interface gives a fragment
+shader nothing to write lists with, so the order is made by layers from the back, with ordinary
+passes. A layer is two passes of the translucent list:
+
+1. the layer is looked for: into a depth buffer of the layer's own (cleared to the nearest, the
+   farthest piece wins), every piece that passes its polygon's depth test against the solid scene
+   (the solid scene's depth is read as a texture and the test done in the shader, since the depth
+   buffer in use is the layer's) and is nearer than the layer before (that layer's depth buffer,
+   read as a texture). Nothing is drawn. A piece that would leave the pixel as it is (alpha 0 with
+   the usual blend) makes no layer.
+2. the layer is drawn: the list once more with the depth test "equal" against the layer's depth
+   buffer, each draw blended as it says. Pieces at one depth are all drawn, in the list's order.
+
+After the last layer the list is drawn a last time as before, in the triangles' order, but only
+what is nearer than the last layer: where a pixel has more pieces than layers, the nearest ones are
+in the old order and nothing is lost. `GPU_RENDER_LAYERS` is 8; Lion's hair is clean with 4.
+The layers need the depth as numbers a shader reads back exactly: with a depth buffer of 24 bits
+(no device seen so far) the list is drawn as before.
+
+Not by layers, and in the triangles' order as before: the passes into textures (a stage's
+reflection) and the 2D layer drawn apart with the upscaler.
+
+**Checks** (Radeon 8060S, the hidden screen):
+
+- The attract sequence's view down on Lion's head (vertical blank 6200): the spikes are gone in
+  both renderers; 4, 8 and 16 layers give the same hairline.
+- A scripted fight and its win pose, layers on against off: a handful of pixels differ in a frame
+  (the 2D, the effects and "You Win" are as before).
+- Cost: in a fight at 120 Hz with interpolation, the graphics chip's own busy counter read 13%
+  (off) and 20% (on) at twice the game's size, 24% and 37% at four times, 31% with 4 layers. No
+  frame was late either way.
+- The Windows game builds. Not run: Direct3D 12 (its shader is compiled, the twin of the Vulkan
+  one), the NVIDIA card, ray tracing and the upscalers with it.
+
+**Still open.** In the card editor's dressing room Lion's hair has a pale blue cap and a dark band
+at the fringe's root that this does not change: another cause, not found yet.

@@ -101,6 +101,9 @@
  *                     since the frame before, blue is full where one was written) (section 117)
  *                     (3: the depth made beside them, as the picture: section 118)
  *   --dlss-span 0     for tests: the upscaler drops what it gathered at every dropped frame, as before
+ *   --pixel-sort N    for tests (docs/design.md section 166): 0 the translucent list in the triangles'
+ *                     order, as before; 1 in each pixel's own order (the default); more than 1: that
+ *                     many layers in the GPU renderer (it takes 8 by default)
  *                     section 165 (1, the default: the vectors are stretched over up to 4 dropped frames)
  *   --tween T         for tests, with --motion 1: every picture's 3D scene drawn where it stood between
  *                     the frame before (0) and this frame (1) (section 144)
@@ -5326,6 +5329,7 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(a, "--dlss-mv") && v) gpu_render_dlss_mv((float)SDL_atof(argv[++i]));
         else if (!strcmp(a, "--dlss-span") && v) gpu_render_dlss_span(atoi(argv[++i]));
+        else if (!strcmp(a, "--pixel-sort") && v) { int n = atoi(argv[++i]); view_pixel_sort(n); gpu_render_pixel_sort(n == 1 ? GPU_RENDER_LAYERS : n); }
         else if (!strcmp(a, "--refresh-first") && v) vsync_test_first(SDL_atof(argv[++i]));
         else if (!strcmp(a, "--pace-ppm") && v)
             frame_ns = (Uint64)((double)FRAME_NS / (1.0 + SDL_atof(argv[++i]) / 1e6));
@@ -6935,6 +6939,9 @@ int main(int argc, char **argv)
         if (use_gpu || gf)
             logf_("GPU renderer: %u frames drawn, at most %u triangles; %u frames had translucent volumes (not drawn)",
                   gf, gt, gv);
+        if (gpu_render_pixel_sorted())  /* section 166 */
+            logf_("GPU renderer: %u frames had their translucent list drawn in each pixel's own order, by layers",
+                  gpu_render_pixel_sorted());
         unsigned gp, gs;
         gpu_render_pass_stats(&gp, &gs);
         if (gp)

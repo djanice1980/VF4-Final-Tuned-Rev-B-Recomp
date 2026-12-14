@@ -33,12 +33,22 @@ SamplerState s_pass3 : register(s3, space2);
 // a state, 16 words: pcw, isp, tsp, tcw; tex_at, tex_w, tex_h, tex_levels; the clip (4); pad (x: 1
 // + the target picture the texture is (0: the arena's); y: its columns beyond each side);
 // z, w (section 153): w not 0: mixed with the texture at z in the arena, w / 65535 of this one
-ByteAddressBuffer st_buf : register(t4, space2);
-ByteAddressBuffer tx_buf : register(t5, space2);
+// Section 166: the translucent list in each pixel's own order, by layers from the back. p1.w's low
+// four bits say which pass this is: 0 none of it; 1 a layer is looked for (the farthest piece that
+// is nearer than the layer before, by a depth buffer of the layer's own: the solid scene's depth
+// is read here and the polygon's own test done by hand); 2 the layer is drawn (the depth buffer
+// lets through what lies at the layer's depth); 3 what is nearer than the last layer, in the
+// triangles' order. Bit 4: no layer before this one.
+Texture2D<float4> t_solid : register(t4, space2);
+Texture2D<float4> t_peel : register(t5, space2);
+SamplerState s_solid : register(s4, space2);
+SamplerState s_peel : register(s5, space2);
+ByteAddressBuffer st_buf : register(t6, space2);
+ByteAddressBuffer tx_buf : register(t7, space2);
 
 cbuffer FU : register(b0, space3) {
     float4 fu_p0;           // render scale, alpha reference, fog density, list (0 opaque, 1 punch-through, 2 translucent)
-    uint4 fu_p1;            // fog on, fog color (table), fog color (vertex), 0
+    uint4 fu_p1;            // fog on, fog color (table), fog color (vertex), the layers' pass (section 166)
     uint4 fu_fog[33];       // the fog table, 129 steps of 0..255
 };
 
@@ -137,6 +147,22 @@ float4 main(PIn v) : SV_Target0
             discard;
     }
     uint tsp = s_w.z;
+    uint peel = fu_p1.w & 15u;
+    if (peel != 0u) {
+        int3 q = int3(int2(v.pos.xy), 0);
+        float z = v.pos.z;
+        if (peel != 3u) {
+            // (a tri-linear filter's second pass comes at the first pass's own depth: view.c, gpu_tri)
+            uint dm = s_w.y >> 29;
+            if ((tsp >> 13 & 3u) == 3u && (tsp >> 8 & 15u) != 0u && s_tex.w > 1u && (s_w.w >> 27 & 7u) != 4u)
+                dm |= 2u;
+            float zs = t_solid.Load(q).r;
+            if (!(((dm & 4u) != 0u && z > zs) || ((dm & 2u) != 0u && z == zs) || ((dm & 1u) != 0u && z < zs)))
+                discard;
+        }
+        if (peel != 2u && (fu_p1.w & 16u) == 0u && !(z > t_peel.Load(q).r))
+            discard;
+    }
     // the vertex's colors with 8 more bits below the point, as raster() carries them
     float4 vc = clamp(floor(v.v_col * 256.0 + 0.5) / 256.0, 0.0, 255.0);
     float3 c = vc.rgb;
@@ -241,6 +267,9 @@ float4 main(PIn v) : SV_Target0
             c = min(c + ofs.rgb, float3(255.0, 255.0, 255.0));
     }
     if (list == 1u && ia < fu_p0.y)
+        discard;
+    // (a piece that would leave the pixel as it is makes no layer)
+    if (peel == 1u && ia < 0.5 && tsp >> 29 == 4u && (tsp >> 26 & 7u) == 5u)
         discard;
     uint fog_mode = tsp >> 22 & 3u;
     if (fu_p1.x != 0u && (fog_mode == 0u || fog_mode == 3u)) {

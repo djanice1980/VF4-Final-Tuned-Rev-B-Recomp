@@ -165,6 +165,14 @@ void gpu_render_dlss_mv(float times);
 /* Section 165: 0 for tests: the upscaler drops what it gathered at every dropped frame, as before; and how
  * many pictures had their vectors stretched over dropped frames */
 void gpu_render_dlss_span(int on);
+/* Section 166: the translucent list in each pixel's own order, as the chip draws it: up to this many
+ * layers from the back, each the pieces farthest at their pixels (two passes of the list a layer),
+ * and what is nearer than the last layer in the triangles' order as before. 0: the triangles' order
+ * alone. Any thread; the next frame takes it. The default is GPU_RENDER_LAYERS. */
+#define GPU_RENDER_LAYERS 8
+#define GPU_RENDER_LAYERS_MAX 32
+void gpu_render_pixel_sort(int layers);
+unsigned gpu_render_pixel_sorted(void);    /* how many frames were drawn by layers */
 unsigned gpu_render_dlss_spans(void);
 
 /* on the window's thread, at any time (before gpu_render_init too; it stays over a start again):

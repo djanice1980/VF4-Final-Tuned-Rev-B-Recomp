@@ -354,6 +354,9 @@ void view_host_motion(int on);
 /* recomp (section 144): view_gpu_frame.face is given (on) or not (off, the default); it needs
  * view_host_motion on. Any thread; the next pass to the screen takes it */
 void view_host_tween(int on);
+/* recomp (docs/design.md section 166): the translucent list blended in each pixel's own order from
+ * the back (1, as the chip does, the default) or in the triangles' order (0, as before) */
+void view_pixel_sort(int on);
 /* recomp (traced water): while it is on and view_host_gpu_passes is off, a pass into a texture of
  * the kind the host could draw is neither drawn here nor handed on: the states that use its
  * picture are marked as with a pass the host draws (their target), and the frame says so

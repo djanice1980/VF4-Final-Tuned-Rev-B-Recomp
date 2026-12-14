@@ -551,7 +551,7 @@ static SDL_GPUDevice *gpu;
 static int scale = 1;
 static SDL_GPUShader *sh_scene_v, *sh_scene_f, *sh_vol_v, *sh_rect_v, *sh_bg_f, *sh_const_f;
 static SDL_GPUTextureFormat ds_format;
-static SDL_GPUGraphicsPipeline *pl_scene[3][8][2][64], *pl_bg, *pl_vol, *pl_resolve, *pl_shadow;
+static SDL_GPUGraphicsPipeline *pl_scene[3][8][2][64], *pl_layer[2][64], *pl_bg, *pl_vol, *pl_resolve, *pl_shadow;
 static SDL_GPUBuffer *b_tex, *b_vert, *b_state, *b_vol, *b_lit, *b_lights;
 static Uint32 b_vert_size, b_state_size, b_vol_size, b_lit_size, b_lights_size;
 static SDL_GPUTransferBuffer *xfer;
@@ -973,6 +973,52 @@ static SDL_GPUGraphicsPipeline *pipeline(const pipe_desc *p)
     return SDL_CreateGPUGraphicsPipeline(gpu, &ci);
 }
 
+/* Section 166: the translucent list by layers (scene.frag has the passes). */
+static SDL_AtomicInt px_asked = { GPU_RENDER_LAYERS };
+static SDL_GPUTexture *t_peel[2];       /* a layer's depth buffer, and the layer's before it */
+static int t_peel_made;
+static unsigned stat_px_frames;
+
+void gpu_render_pixel_sort(int layers)
+{
+    SDL_SetAtomicInt(&px_asked, layers < 0 ? 0 : layers > GPU_RENDER_LAYERS_MAX ? GPU_RENDER_LAYERS_MAX : layers);
+}
+
+unsigned gpu_render_pixel_sorted(void)
+{
+    return stat_px_frames;
+}
+
+/* a translucent draw's pipeline in a layer's two passes: 1 the layer is looked for (the farthest piece wins,
+ * nothing is drawn), 2 it is drawn (what lies at the layer's depth, blended as the draw says) */
+static SDL_GPUGraphicsPipeline *layer_pipeline(const view_gpu_draw *d, int var)
+{
+    Uint32 blend = var == 2 ? (d->src & 7) * 8 + (d->dst & 7) : 0;
+    SDL_GPUGraphicsPipeline **slot = &pl_layer[var - 1][blend];
+    if (!*slot) {
+        pipe_desc p;
+        SDL_zero(p);
+        p.vs = sh_scene_v;
+        p.fs = sh_scene_f;
+        p.scene_input = 1;
+        p.depth_test = 1;
+        if (var == 1) {
+            p.depth_op = SDL_GPU_COMPAREOP_LESS;
+            p.depth_write = 1;
+            p.color_off = 1;
+        } else {
+            p.depth_op = SDL_GPU_COMPAREOP_EQUAL;
+            p.blend = 1;
+            p.src = blend_of(d->src, 1);
+            p.dst = blend_of(d->dst, 0);
+        }
+        *slot = pipeline(&p);
+        if (!*slot)
+            SDL_Log("gpu_render: pipeline (a layer's pass %d, blend %u): %s", var, blend, SDL_GetError());
+    }
+    return *slot;
+}
+
 static SDL_GPUGraphicsPipeline *scene_pipeline(const view_gpu_draw *d)
 {
     Uint32 list = d->list > 2 ? 2 : d->list, blend = list == 2 ? (d->src & 7) * 8 + (d->dst & 7) : 0;
@@ -1049,7 +1095,7 @@ int gpu_render_init(SDL_GPUDevice *dev, int scale_)
                                              SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)
                     ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT : SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
     sh_scene_v = shader(SH(scene_vert), SDL_GPU_SHADERSTAGE_VERTEX, 2, 1, 0);
-    sh_scene_f = shader(SH(scene_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1, VIEW_GPU_TARGETS);
+    sh_scene_f = shader(SH(scene_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1, VIEW_GPU_TARGETS + 2);
     sh_vol_v = shader(SH(volume_vert), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 0);
     sh_rect_v = shader(SH(rect_vert), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 0);
     sh_bg_f = shader(SH(background_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1, 0);
@@ -1398,10 +1444,10 @@ void gpu_render_upscale_stats(unsigned *frames, Uint64 *over, Uint64 *under)
     *under = stat_under;
 }
 
-static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl, int ah)
+static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl, int ah, int px)
 {
     if (t_color && w == t_w && h == t_h && ao == t_ao_made && rt == t_rt_made && mo == t_mo_made && dl == t_dl_made && !t_remake &&
-        ah == t_ahead_made &&
+        ah == t_ahead_made && px == t_peel_made &&
         (!rt || t_shared_made == rt_on_share))
         return 0;
     t_remake = 0;
@@ -1447,8 +1493,14 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl, int ah)
     ti.num_levels = 1;
     t_color = DL_TEXTURE(DL_COLOR);
     ti.format = ds_format;
-    ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | (ao || rt > 1 || mo || ah ? SDL_GPU_TEXTUREUSAGE_SAMPLER : 0);
+    ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | (ao || rt > 1 || mo || ah || px ? SDL_GPU_TEXTUREUSAGE_SAMPLER : 0);
     t_ds = SDL_CreateGPUTexture(gpu, &ti);
+    for (int i = 0; i < 2; i++) {       /* section 166 */
+        if (t_peel[i])
+            SDL_ReleaseGPUTexture(gpu, t_peel[i]);
+        t_peel[i] = px ? SDL_CreateGPUTexture(gpu, &ti) : NULL;
+    }
+    t_peel_made = px && t_peel[0] && t_peel[1];
     if (mo) {           /* section 117: the vectors as numbers, or as a picture for a test */
         ti.format = mo >= 2 ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM : MO_FORMAT;
         ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
@@ -2119,8 +2171,10 @@ typedef struct scene_fu {
 
 typedef struct scene_bufs {
     SDL_GPUBuffer *vert, *state, *vol, *lit, *lights;
-    SDL_GPUTextureSamplerBinding pass[VIEW_GPU_TARGETS];    /* the target pictures its states may name */
+    SDL_GPUTextureSamplerBinding pass[VIEW_GPU_TARGETS + 2];    /* the target pictures its states may name; section
+                                                             * 166: the solid scene's depth, the layer's before */
     float scale;                        /* the target's pixels a pixel of the scene */
+    int var;                            /* section 166: 1, 2: a layer's pass of the translucent list */
 } scene_bufs;
 
 static void scene_fu_set(scene_fu *fu, const view_gpu_frame *f, float scale_)
@@ -2168,13 +2222,13 @@ static void scene_lists(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *rp, const 
         Uint32 tris = d->count / 3, mine = part == 0 || d->strip ? (part == 2 ? 0 : tris) : part == 2 ? over_n[i] : tris - over_n[i];
         if (!mine)
             continue;
-        SDL_GPUGraphicsPipeline *pl = scene_pipeline(d);
+        SDL_GPUGraphicsPipeline *pl = b->var ? layer_pipeline(d, b->var) : scene_pipeline(d);
         if (!pl)
             continue;
         if (pl != bound) {
             SDL_BindGPUGraphicsPipeline(rp, pl);
             SDL_BindGPUVertexBuffers(rp, 0, &vbind, 1);
-            SDL_BindGPUFragmentSamplers(rp, 0, b->pass, VIEW_GPU_TARGETS);
+            SDL_BindGPUFragmentSamplers(rp, 0, b->pass, VIEW_GPU_TARGETS + 2);
             SDL_BindGPUFragmentStorageBuffers(rp, 0, storage, 2);
             SDL_BindGPUVertexStorageBuffers(rp, 0, vstorage, 2);
             bound = pl;
@@ -2298,6 +2352,11 @@ static void scene_pass_pictures(scene_bufs *b, int self, unsigned under)
         b->pass[k].texture = (under >> k & 1) && t_under[k] ? t_under[k] : t_pass[k] && k != self ? t_pass[k] : t_none;
         b->pass[k].sampler = smp_texel;
     }
+    for (int k = VIEW_GPU_TARGETS; k < VIEW_GPU_TARGETS + 2; k++) {
+        b->pass[k].texture = t_none;
+        b->pass[k].sampler = smp_texel;
+    }
+    b->var = 0;
 }
 
 /* target picture k at w x h, made (again) when it is not there at that size. Returns its bit, or
@@ -2549,7 +2608,7 @@ static unsigned draw_pass(SDL_GPUCommandBuffer *cmd, const held *h, unsigned dra
     SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
     float zs = f->zmax > 0 ? 1.0f / (f->zmax * 1.0001f) : 1.0f;
     float vu[8] = { (float)f->w, (float)f->h, zs, 0, 0, 0, 0, 0 };
-    scene_bufs b = { bp_vert, bp_state, bp_vol, bp_lit, bp_lights, { { NULL, NULL } }, 1.0f };
+    scene_bufs b = { bp_vert, bp_state, bp_vol, bp_lit, bp_lights, { { NULL, NULL } }, 1.0f, 0 };
     scene_pass_pictures(&b, k, 0);
     scene_fu fu;
     scene_fu_set(&fu, f, 1.0f);
@@ -2868,7 +2927,11 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
                     SDL_Log("gpu_render: a traced picture's texture lost its image (vertical blank %u): the targets are "
                             "made anew; said once", f->frame);
             }
-    if (targets(tw, th, ao_want && ao_can, (int)rdiv, mo, dl && up, ah))
+    /* section 166: the layers need the depth as numbers a shader reads back exactly */
+    int px = SDL_GetAtomicInt(&px_asked);
+    if (!ds_sampled || ds_format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT)
+        px = 0;
+    if (targets(tw, th, ao_want && ao_can, (int)rdiv, mo, dl && up, ah, px != 0))
         return;
     /* into: this frame's traced pictures go straight into the textures (the tracer is on this device and
      * each texture has its image) */
@@ -3052,7 +3115,9 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
     dt.texture = t_ds;
     dt.clear_depth = 0;
     dt.load_op = SDL_GPU_LOADOP_CLEAR;
-    dt.store_op = ao || rt || mo ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
+    if (!t_peel_made)
+        px = 0;
+    dt.store_op = ao || rt || mo || px ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
     dt.stencil_load_op = SDL_GPU_LOADOP_CLEAR;
     dt.stencil_store_op = ao || rt ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
     dt.clear_stencil = 0;
@@ -3070,11 +3135,59 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
     /* the scene's uniforms, its buffers, and the target pictures its states may name */
     scene_fu fu;
     scene_fu_set(&fu, f, ds);
-    scene_bufs sb_ = { b_vert, b_state, b_vol, b_lit, b_lights, { { NULL, NULL } }, ds };
+    scene_bufs sb_ = { b_vert, b_state, b_vol, b_lit, b_lights, { { NULL, NULL } }, ds, 0 };
     scene_pass_pictures(&sb_, -1, under);
 
     /* 2. opaque and punch-through; 4. translucent (after the volumes) */
+    int px_any = 0;
+    for (Uint32 i = 0; px && i < f->ndraws && px_any < 2; i++)
+        if (f->draws[i].list == 2)              /* (two triangles at least: one has no order) */
+            px_any += f->draws[i].count >= 6 ? 2 : 1;
     for (int phase = 0; phase < 2; phase++) {
+        if (phase == 1 && px_any >= 2) {
+            /* Section 166: the translucent list by layers from the back. A layer: the farthest piece at each
+             * pixel that is nearer than the layer before, found in a depth buffer of the layer's own, then
+             * every piece at that depth drawn, blended, in the list's order. After the last layer, what is
+             * nearer than it in the triangles' order, as the whole list was drawn before. */
+            SDL_EndGPURenderPass(rp);
+            SDL_GPUColorTargetInfo lc = ct;
+            lc.load_op = SDL_GPU_LOADOP_LOAD;
+            lc.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_GPUDepthStencilTargetInfo ld;
+            SDL_zero(ld);
+            ld.clear_depth = 1;
+            ld.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+            ld.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+            ld.store_op = SDL_GPU_STOREOP_STORE;
+            for (int k = 0; k < px; k++) {
+                ld.texture = t_peel[k & 1];
+                ld.load_op = SDL_GPU_LOADOP_CLEAR;
+                rp = SDL_BeginGPURenderPass(cmd, &lc, 1, &ld);
+                sb_.pass[VIEW_GPU_TARGETS].texture = t_ds;
+                sb_.pass[VIEW_GPU_TARGETS + 1].texture = k ? t_peel[(k - 1) & 1] : t_none;
+                sb_.var = 1;
+                fu.p1[3] = 1u | (k ? 0u : 16u);
+                scene_lists(cmd, rp, f, 1, &sb_, &fu, vu, up ? 1 : 0);
+                SDL_EndGPURenderPass(rp);
+                ld.load_op = SDL_GPU_LOADOP_LOAD;
+                rp = SDL_BeginGPURenderPass(cmd, &lc, 1, &ld);
+                sb_.pass[VIEW_GPU_TARGETS + 1].texture = t_none;
+                sb_.var = 2;
+                fu.p1[3] = 2;
+                scene_lists(cmd, rp, f, 1, &sb_, &fu, vu, up ? 1 : 0);
+                SDL_EndGPURenderPass(rp);
+            }
+            dt.load_op = SDL_GPU_LOADOP_LOAD;
+            dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+            dt.store_op = ds_after;
+            dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+            rp = SDL_BeginGPURenderPass(cmd, &lc, 1, &dt);
+            sb_.pass[VIEW_GPU_TARGETS].texture = t_none;
+            sb_.pass[VIEW_GPU_TARGETS + 1].texture = t_peel[(px - 1) & 1];
+            sb_.var = 0;
+            fu.p1[3] = 3;
+            stat_px_frames++;
+        }
         scene_lists(cmd, rp, f, phase, &sb_, &fu, vu, up ? 1 : 0);
         if (phase == 0 && f->nvols && f->shadow_scale < 256 && !rt)
             scene_shadows(cmd, rp, f, &sb_, vu);        /* 3. the opaque list's volumes, then the shadow */
@@ -3518,6 +3631,18 @@ void gpu_render_quit(void)
     dl_on = t_dl_made = t_dlo_made = 0;
     for (int i = 0; i < DL_SLOTS; i++)
         dl_slot[i] = -1;
+    for (int a = 0; a < 2; a++)             /* section 166 */
+        for (int d = 0; d < 64; d++) {
+            if (pl_layer[a][d])
+                SDL_ReleaseGPUGraphicsPipeline(gpu, pl_layer[a][d]);
+            pl_layer[a][d] = NULL;
+        }
+    for (int i = 0; i < 2; i++) {
+        if (t_peel[i])
+            SDL_ReleaseGPUTexture(gpu, t_peel[i]);
+        t_peel[i] = NULL;
+    }
+    t_peel_made = 0;
     for (int a = 0; a < 3; a++)
         for (int b = 0; b < 8; b++)
             for (int c = 0; c < 2; c++)
