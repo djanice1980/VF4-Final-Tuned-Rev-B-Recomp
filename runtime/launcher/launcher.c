@@ -3357,12 +3357,13 @@ static void st_change(int o, int d)
             pipe_open();    /* a click on either half of the row too */
         return;
     }
+    int up_before = st.upscaler;     /* section 171: a row that offers nothing asks nothing */
     option_change(&st, o, d);
     if (o == OPT_DISPLAY)
         modes_refresh();        /* another display's modes */
     /* section 122: DLSS chosen and NVIDIA's file not beside the game: the note that says what would be
      * fetched, before anything is */
-    if (o == OPT_UPSCALER && st.upscaler != UPSCALER_OFF && st.renderer == RENDERER_GPU && !fproc &&
+    if (o == OPT_UPSCALER && st.upscaler != up_before && st.upscaler != UPSCALER_OFF && st.renderer == RENDERER_GPU && !fproc &&
         (upk = UPSCALER_IS_FSR(st.upscaler), !upf_have())) {
         upf = UF_ASK;
         pop_open(POP_UPSCALER);
@@ -4461,6 +4462,29 @@ static void devices_for_options(void)
     static int gpu_n = -1;
     static char names[DISPLAYS_MAX][DISPLAY_NAME_MAX];
     static const char *list[DISPLAYS_MAX];
+    /* section 171: a card plugged in or out while Settings is open. The count of cards is cheap to ask; when
+     * it changes the list is read again, and twice more as the new card's driver may need a moment */
+    static int census = -2;
+    static Uint64 census_at, relist_until, relist_at;
+    if (gpu_n >= 0 && (st_tab == T_PICTURE || st_tab == T_PIPE)) {
+        Uint64 now = SDL_GetTicks();
+        if (now - census_at > 3000) {
+            int c = gpus_census();
+            census_at = now;
+            if (census != -2 && c != census) {
+                say("GPUs: %d cards now (%d before): listed again", c, census);
+                relist_until = now + 16000;
+                relist_at = 0;
+            }
+            census = c;
+        }
+        if (relist_until && now >= relist_at) {
+            gpu_n = -1;
+            relist_at = now + 7000;
+            if (relist_at > relist_until)
+                relist_until = 0;
+        }
+    }
     if (gpu_n < 0 && (st_tab == T_PICTURE || st_tab == T_PIPE)) {
         char why[120];
         gpu_n = gpus_list(gpus, GPUS_MAX, why, sizeof why);
@@ -4472,6 +4496,16 @@ static void devices_for_options(void)
         if (!gpu_n)
             say("GPUs: none listed (%s)", why);
         options_gpu_names(gpu_list, gpu_n);
+        if (census == -2)
+            census = gpus_census();
+    }
+    if (gpu_n >= 0) {
+        /* section 171: the card the game will draw on, for the Upscaler row (GPU's, or on Auto and where that
+         * one is not connected the first listed, as the game takes them) */
+        const gpu_info *c = st.gpu[0] ? gpus_find(gpus, gpu_n, st.gpu) : NULL;
+        if (!c && gpu_n > 0)
+            c = &gpus[0];
+        options_upscaler_card(c ? c->name : NULL);
     }
     int n = displays_list(names, NULL, DISPLAYS_MAX);
     for (int i = 0; i < n; i++)

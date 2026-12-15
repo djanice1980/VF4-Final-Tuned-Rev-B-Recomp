@@ -44,6 +44,12 @@ void options_card_names(const char *const *names, int n);
  * every size the smallest window allows is offered) */
 void options_screen(const window_room *room);
 
+/* Section 171: the card the game draws on, or will (its name as Vulkan gives it; NULL or "": not known), for
+ * the Upscaler row: the DLSS choices are offered only where that card is an NVIDIA RTX one, or is not known.
+ * A saved DLSS choice that is not offered stays saved: the row reads Off, and its note says what comes back
+ * with the card. The name is copied */
+void options_upscaler_card(const char *name);
+
 /* the GPUs GPU goes through (Auto, then these; devices.h gpus_list's
  * names). The names stay the caller's */
 void options_gpu_names(const char *const *names, int n);

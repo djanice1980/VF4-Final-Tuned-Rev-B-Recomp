@@ -275,6 +275,43 @@ void options_screen_modes(const char *const *names, int n)
     mode_n = n;
 }
 
+/* section 171 */
+static char up_card[160];
+void options_upscaler_card(const char *name)
+{
+    SDL_strlcpy(up_card, name ? name : "", sizeof up_card);
+}
+
+/* DLSS on the card that draws: NVIDIA's RTX cards run it; a card not known is given the benefit */
+static int dlss_here(void)
+{
+    return !up_card[0] || (SDL_strcasestr(up_card, "NVIDIA") && SDL_strstr(up_card, "RTX"));
+}
+
+/* the upscalers are the Vulkan renderer's: none with DirectX 12 chosen */
+static int up_none(const settings *s)
+{
+    return directx_offered && s->graphics == GRAPHICS_DIRECTX;
+}
+
+static int up_offered(const settings *s, int u)
+{
+    if (u == UPSCALER_OFF)
+        return 1;
+    if (u >= UPSCALERS_HERE || up_none(s))
+        return 0;
+    return !UPSCALER_IS_DLSS(u) || dlss_here();
+}
+
+/* any upscaler to choose here at all */
+static int up_any(const settings *s)
+{
+    for (int u = UPSCALER_OFF + 1; u < UPSCALERS_HERE; u++)
+        if (up_offered(s, u))
+            return 1;
+    return 0;
+}
+
 void options_gpu_names(const char *const *names, int n)
 {
     gpu_names = names;
@@ -483,8 +520,9 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
     case OPT_UPSCALER: {
         static const char *const up[UPSCALERS] = { "Off", "DLSS Quality", "DLSS Balanced", "DLSS Performance",
                                                    "FSR Quality", "FSR Balanced", "FSR Performance" };
-        SDL_strlcpy(buf, up[s->upscaler], n);
-        row->off = s->renderer != RENDERER_GPU;     /* (the Software renderer does not use it) */
+        /* section 171: one the drawing card cannot run is not shown (it stays saved) */
+        SDL_strlcpy(buf, up[up_offered(s, s->upscaler) ? s->upscaler : UPSCALER_OFF], n);
+        row->off = s->renderer != RENDERER_GPU || !up_any(s);   /* (Software does not use it; nor DirectX 12) */
         break;
     }
     case OPT_RAYTRACING: {
@@ -634,6 +672,20 @@ const char *option_note(const settings *s, int o, char *buf, size_t n)
     /* the size ray tracing traces: the internal resolution, or half of it each way below High */
     int div = s->rayquality == RAYQUALITY_HIGH ? 1 : 2;
     int tw = (settings_picture_width(s->picture) * s->scale + div - 1) / div, th = (480 * s->scale + div - 1) / div;
+    if (o == OPT_UPSCALER && s->renderer == RENDERER_GPU && (!up_any(s) || !up_offered(s, s->upscaler))) {
+        /* section 171: why the row is not what was saved */
+        static const char *const kept[UPSCALERS] = { "", "DLSS Quality", "DLSS Balanced", "DLSS Performance",
+                                                     "FSR Quality", "FSR Balanced", "FSR Performance" };
+        if (up_none(s))
+            SDL_strlcpy(buf, "The upscalers work with GPU (Vulkan) only.", n);
+        else if (s->upscaler == UPSCALER_OFF)
+            SDL_strlcpy(buf, "DLSS needs an NVIDIA RTX card.", n);
+        else if (UPSCALER_IS_DLSS(s->upscaler) && s->upscaler < UPSCALERS_HERE)
+            SDL_snprintf(buf, n, "DLSS needs an NVIDIA RTX card. %s stays saved.", kept[s->upscaler]);
+        else
+            SDL_snprintf(buf, n, "%s is not this game's to run.", kept[s->upscaler]);
+        return buf;
+    }
     if (o == OPT_GFX_DRAWS) {
         if (s->renderer != RENDERER_GPU)
             return NULL;
@@ -848,9 +900,16 @@ void option_change(settings *s, int o, int d)
     case OPT_DETAIL: s->detail = wrap(s->detail, d, DETAILS); break;
     case OPT_STATS: s->stats = wrap(s->stats, d, STATS); break;
     case OPT_OCCLUSION: s->occlusion = wrap(s->occlusion, d, OCCLUSIONS); break;
-    case OPT_UPSCALER:      /* (a value this game cannot run, from a settings file: back among the ones it can) */
-        s->upscaler = wrap(s->upscaler < UPSCALERS_HERE ? s->upscaler : UPSCALER_OFF, d, UPSCALERS_HERE);
+    case OPT_UPSCALER: {    /* (a value this game or this card cannot run: on from Off, among the ones it can) */
+        if (!up_any(s))
+            break;      /* (what is saved stays) */
+        int u = up_offered(s, s->upscaler) ? s->upscaler : UPSCALER_OFF;
+        do
+            u = wrap(u, d, UPSCALERS_HERE);
+        while (!up_offered(s, u));
+        s->upscaler = u;
         break;
+    }
     case OPT_RAYTRACING:
         s->raytracing = wrap(s->raytracing, d, RAYTRACINGS);
         break;

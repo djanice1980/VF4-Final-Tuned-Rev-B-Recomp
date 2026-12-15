@@ -699,10 +699,40 @@ int gpus_directx(char *name, size_t n, Uint32 *vendor, Uint32 *device)
     IDXGIFactory1_Release(f1);
     return ok;
 }
+
+int gpus_census(void)
+{
+    IDXGIFactory1 *f1 = NULL;
+    IDXGIAdapter1 *a = NULL;
+    int n = 0;
+    if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&f1)) || !f1)
+        return -1;
+    while (IDXGIFactory1_EnumAdapters1(f1, (UINT)n, &a) == S_OK && a) {
+        IDXGIAdapter1_Release(a);
+        a = NULL;
+        n++;
+    }
+    IDXGIFactory1_Release(f1);
+    return n;
+}
 #else
 int gpus_directx(char *name, size_t n, Uint32 *vendor, Uint32 *device)
 {
     (void)name; (void)n; (void)vendor; (void)device;
     return 0;
+}
+
+int gpus_census(void)
+{
+    /* card0, card1, ...: a card each; card0-eDP-1 and the like are their outputs */
+    int count = 0, n = 0;
+    char **names = SDL_GlobDirectory("/sys/class/drm", "card*", 0, &count);
+    if (!names)
+        return -1;
+    for (int i = 0; i < count; i++)
+        if (!SDL_strchr(names[i], '-'))
+            n++;
+    SDL_free(names);
+    return n;
 }
 #endif

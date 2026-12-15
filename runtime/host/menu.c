@@ -992,6 +992,8 @@ static void card_about(int side, const char **title, const char **text, const ch
 
 static void about_of(int id, const char **title, const char **text, const char **note)
 {
+    static char up_note[240];
+    const char *un;
     *note = NULL;
     if ((id == OPT_CARD1 || id == OPT_CARD2) && s->card[id - OPT_CARD1][0]) {
         card_about(id - OPT_CARD1, title, text, note);
@@ -1011,6 +1013,8 @@ static void about_of(int id, const char **title, const char **text, const char *
                   id == OPT_UPSCALER || id == OPT_LIGHTING) &&
                  s->renderer != RENDERER_GPU)
             *note = "The Software renderer does not use it.";
+        else if (id == OPT_UPSCALER && (un = option_note(s, id, up_note, sizeof up_note)) != NULL)
+            *note = un;     /* section 171: why the row is not what was saved */
         else if (id == OPT_UPSCALER && s->upscaler != UPSCALER_OFF && run.d3d12_now && *run.d3d12_now)
             *note = "The game draws through DirectX 12 now: the upscalers work with Vulkan (Renderer).";
         else if ((id == OPT_RENDERER || id == OPT_GPU || id == OPT_SCALE) && s->renderer == RENDERER_GPU &&

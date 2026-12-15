@@ -15337,3 +15337,39 @@ Linux game's to the pixel. Not run: Windows itself; an NVIDIA card.
 three times (0.5.51 once, 0.5.52 twice). The released 0.5.52 game run again the same way fell over in two
 runs of four: which frames are drawn depends on timing, and with them whether one has 342 copies. One run
 was not a check of this. The DirectX 12 case is to run several times, and once with 32 layers.
+
+## 171. The Upscaler row offers what the drawing card can run (2026-12-15)
+
+**What was asked.** With only a Radeon to draw on, the Upscaler row still offered DLSS, and a DLSS choice
+saved with the NVIDIA card connected still read "DLSS Balanced": the game drew without it and the row did
+not say. The maintainer: hide DLSS there; hide FSR too if it does not run on NVIDIA; and when a card
+becomes available, show the choice again.
+
+**What the row does now** (`up_offered` in options.c, both menus):
+
+- The DLSS choices are in the list only where the card that draws is an NVIDIA RTX one (its name as Vulkan
+  gives it has "NVIDIA" and "RTX"), or where the card is not known. The hosts tell the row the card with
+  `options_upscaler_card`: the launcher the one the game will take (GPU's, or the first listed on Auto and
+  where GPU's is not connected), the game the one it draws on.
+- FSR runs on any maker's card, so it stays wherever this game has it (the Windows game).
+- With DirectX 12 chosen no upscaler runs: the row is dimmed, and its note says they are Vulkan's.
+- A saved choice that is not offered is not thrown away: the row reads Off, the note says "DLSS needs an
+  NVIDIA RTX card. DLSS Balanced stays saved.", and settings.txt keeps it until the player changes the
+  row. With the card back it is offered again and reads as saved. Where nothing but Off is offered (the
+  Linux game on a Radeon) the row is dimmed and Left and Right change nothing.
+- The launcher asks about a maker's files only when the row changed.
+
+**A card plugged in.** The launcher listed the cards once, when the tab was first drawn. Now, while the
+Graphics tab or the Pipeline page is open, it counts the system's cards every three seconds
+(`gpus_census`: /sys/class/drm's cards on Linux, DXGI's adapters on Windows; no Vulkan, no device opened)
+and on a change lists them again, at once and twice more over sixteen seconds, as a new card's driver
+needs a moment. The game's menu follows the card the game draws on, which a plug does not change.
+
+**Two faults of the first try, both seen in the pictures.** Left or Right on a row with nothing to offer
+wrote Off over the saved choice; and the note, with the card's whole name in it, ran out of its panel.
+
+**Checks**, on hidden screens, on the Radeon alone: the Linux launcher and the game's menu with DLSS
+Balanced saved (Off, dimmed, the note; Right and Left change nothing; the file still says dlss-balanced);
+the Windows launcher under Proton with the same (Off, then Right goes to FSR Quality and asks about AMD's
+files) and with DirectX 12 (dimmed, the note). **Not checked:** the row with an RTX card connected, and a
+card plugged in while Settings is open: no such card was connected.

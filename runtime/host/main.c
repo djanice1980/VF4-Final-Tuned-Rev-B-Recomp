@@ -3832,6 +3832,7 @@ static int place_have;
 static void place_look(void)
 {
     SDL_DisplayID d = main_win ? SDL_GetDisplayForWindow(main_win) : 0;
+    options_upscaler_card(gpu_now);     /* section 171: the Upscaler row offers what this card runs */
     if (place_have && d == place_display && !SDL_strcmp(place_gpu, gpu_now))
         return;
     place_have = 1;
