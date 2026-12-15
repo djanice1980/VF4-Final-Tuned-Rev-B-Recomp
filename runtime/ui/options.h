@@ -16,6 +16,8 @@ enum {
     OPT_PROFILE, OPT_LIMITER, OPT_VRR, OPT_UPSCALER, OPT_MUSICVOLUME, OPT_LANGUAGE,
     OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE,   /* the Graphics tab's three to read (options_gfx_set) */
     OPT_HANDOVER,
+    OPT_PIPELINE, OPT_PIPE_BACK,    /* section 169: the row that opens the Pipeline page, and the page's way back:
+                                     * the hosts' to act on (option_change does nothing with them) */
     OPT_COUNT
 };
 

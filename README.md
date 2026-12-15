@@ -139,11 +139,11 @@ Nintendo pad has them); the game's controls go by where the buttons sit.
 
 <img src="docs/images/glyphs.png" alt="Every gamepad input as each kind of pad names it: Xbox, Xbox 360, PS5, PS4, PS3, Switch, GameCube, Steam and generic">
 
-<img src="docs/images/menu-picture.png" alt="The game's menu, Picture tab: profile, fullscreen, aspect ratio, display, window size, scaling, renderer, internal resolution and upscaler, with keyboard keys">
+<img src="docs/images/menu-graphics.png" alt="The game's menu, Graphics tab: profile, fullscreen, aspect ratio, display, window size, scaling, renderer, the Pipeline row and internal resolution, with keyboard keys">
 
-| Game | Graphics |
+| Game | Graphics, Pipeline |
 |---|---|
-| <img src="docs/images/menu-game.png" alt="The game's menu, Game tab: Resume, Credits, Network, Region, Language, Operator test menu, Restart the game, Support on Ko-fi, Quit"> | <img src="docs/images/menu-graphics.png" alt="The game's menu, Graphics tab: which graphics card draws the game and which drives the screen, the GPU choice and the frame limiter"> |
+| <img src="docs/images/menu-game.png" alt="The game's menu, Game tab: Resume, Credits, Network, Region, Language, Operator test menu, Restart the game, Support on Ko-fi, Quit"> | <img src="docs/images/menu-pipeline.png" alt="The game's menu, the Graphics tab's Pipeline page: which graphics card draws the game and which drives the screen, the renderer, the GPU choice and the frame limiter"> |
 
 <img src="docs/images/menu-controls.png" alt="The game's menu, Gamepad tab: each player's controller and buttons, changed in the game">
 
@@ -345,7 +345,7 @@ Proton on a desktop PC.
 
 The game knows a Deck and which one (LCD or OLED) from its firmware, and
 on a Deck it starts fullscreen with the 16:10 picture, which fills the
-screen (Settings, Picture changes it). The OLED's screen can run at 90
+screen (Settings, Graphics changes it). The OLED's screen can run at 90
 Hz, and the game's 60 pictures a second look uneven at that rate: the
 first start on an OLED says how to set 60 Hz for this game (the Quick
 Access button, Performance, Use per-game profile, Refresh rate 60). A PC
@@ -359,7 +359,7 @@ note says so as a guess (design.md sections
 [62](docs/design.md#62-the-notices-rate-fewer-presents-count-too-section-61-put-right-2026-11-17) and
 [110](docs/design.md#110-a-steady-rate-of-presents-that-is-not-the-screens-2026-11-28)).
 
-**Frame pacing** (Settings, Picture; the game's menu, Picture tab) is how
+**Frame pacing** (Settings, Graphics; the game's menu, Graphics tab) is how
 the game's 60 frames a second meet the screen's refresh.
 
 - **Game clock** (the default, from 0.5.13): the game keeps its own time
@@ -430,7 +430,7 @@ works: design.md sections
 [110](docs/design.md#110-a-steady-rate-of-presents-that-is-not-the-screens-2026-11-28) and
 [111](docs/design.md#111-a-frame-drawn-before-the-wait-for-the-screens-buffer-where-the-two-add-up-2026-11-28).
 
-**Frame limiter** and **VRR** (Settings, Picture; the game's menu, Picture
+**Frame limiter** and **VRR** (Settings, Graphics; the game's menu, Graphics
 tab) are for a screen with a variable refresh rate (G-Sync, FreeSync, HDMI
 VRR), and for a PC whose pictures reach the screen slowly.
 
@@ -439,7 +439,7 @@ VRR), and for a PC whose pictures reach the screen slowly.
   no new frame (each frame twice at 120 Hz). 60: one for each frame of the
   game, at that frame's own time. Auto (the default): Off; 60 while
   VRR is in use, and 60 where the graphics card that draws the game is
-  not the one the screen is plugged into (the Graphics tab, below; on
+  not the one the screen is plugged into (the Pipeline page, below; on
   Linux and under Proton). Where the PC keeps up with a screen at a fixed rate, Off
   is the evenest. 60 is less work for the graphics chip, and the evener
   way where the PC does not keep up (an external graphics card with the
@@ -468,15 +468,17 @@ under that (a 60 Hz one) neither is used: the screen paces the pictures
 itself, and Frame pacing: Screen refresh follows it exactly
 ([design.md s112](docs/design.md#112-the-frame-limiter-and-vrr-as-a-setting-2026-11-28)).
 
-**The Graphics tab** (Settings; the game's menu) is for a PC with more
-than one graphics card. Its first three rows are to read: the card that
+**The Pipeline page** (Settings and the game's menu: the Graphics tab's
+Pipeline row opens it, and Esc or its first row goes back; it was the
+Graphics tab in 0.5.51, when today's Graphics tab was named Picture) is
+for a PC with more than one graphics card. Its first three rows are to read: the card that
 draws the game, the card the screen is plugged into, and what suits the
 two with the settings as they are. Where the two are not one card (an
 external card with the screen on the PC's own, a laptop's two chips),
 every picture crosses from one to the other on its way to the screen,
 and on a large, fast screen that takes much of the drawing card's time.
 Under them are the rows that choose: GPU, Frame limiter (the same
-row as the Picture tab's) and Picture handed over. That last one is the
+row as the Graphics tab's) and Picture handed over. That last one is the
 Linux game's on Wayland: a borderless fullscreen can hand over a
 picture near the internal resolution and leave the scaling to the card
 that drives the screen, which is far less to send across (RT Ultra on a
@@ -662,7 +664,7 @@ s30](docs/design.md#30-steam-inputs-twin-pads-2026-11-13)). The buttons
 shown are the real pad's (a DualSense's shapes, not Xbox letters).
 
 **The game's menu** pauses the game until it closes, over a blurred copy of
-the picture. Its tabs are Game, Cards, Picture, Sound, Gamepad and Keyboard: Q and E (or
+the picture. Its tabs are Game, Cards, Graphics, Sound, Gamepad and Keyboard: Q and E (or
 LB and RB) switch them. Up and Down choose, Left and Right change, A or
 Enter selects, B or Esc goes back (A and B by their labels, so on a Switch
 pad A is the right button). The mouse works too: the row under it is
@@ -671,7 +673,7 @@ changes an option back (elsewhere it closes the menu), the wheel moves
 through the rows, and the tabs, the Q and E caps, the Ko-fi badge and the
 first start's notice buttons can be clicked. The keys or buttons for each are shown
 at its foot, as the keyboard or the gamepad last used names them, and the
-panel on the right says what the chosen row does. The Picture tab begins
+panel on the right says what the chosen row does. The Graphics tab begins
 with Profile, which sets several of its settings in one step: Default
 (the game as installed: three times the cabinet's size, no ray tracing;
 twice the size to 0.5.49), Original Arcade (the cabinet's 640 x 480, 4:3),
@@ -1001,7 +1003,7 @@ a two-PC game each PC plays its own.
 
 **The GPU renderer** (`renderer = gpu`, the default) needs Vulkan: it is
 used natively, and under Proton through Proton's own Vulkan. It draws on
-the GPU chosen in the Graphics tab's GPU row. A chosen GPU that is not
+the GPU chosen in the Pipeline page's GPU row. A chosen GPU that is not
 there (an external one unplugged) or cannot draw is passed over for the
 first in the row's list that works, and Auto (the default) takes the
 first that works; the list is in Vulkan's order, which usually puts the

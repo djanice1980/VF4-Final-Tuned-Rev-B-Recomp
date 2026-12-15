@@ -1783,7 +1783,7 @@ static char upf_answer[16], upf_offered[80];
     "NVIDIA's model brings it up to the full picture, which asks less of the graphics chip and smooths edges.\n" \
     "It needs one file of NVIDIA's, which the launcher would fetch. Yes shows what that file is and where it " \
     "comes from before anything is downloaded.\n" \
-    "You can change this at any time: Settings, Picture, Upscaler."
+    "You can change this at any time: Settings, Graphics, Upscaler."
 
 static int ngx_here(void)
 {
@@ -2119,21 +2119,24 @@ static int default_focus(void)
 
 /* ---- the settings page ---- */
 
-enum { T_GAME, T_CARDS, T_PICTURE, T_GRAPHICS, T_SOUND, T_PAD, T_KEYS, T_COUNT };
-static const char *const tab_names[T_COUNT] = { "Game", "Cards", "Picture", "Graphics", "Sound", "Gamepad", "Keyboard" };
+/* section 169: T_PICTURE is the tab named Graphics. T_PIPE is no tab: its Pipeline page, opened from that
+ * tab's Pipeline row (section 162's rows), with the Graphics tab still the one marked */
+enum { T_GAME, T_CARDS, T_PICTURE, T_SOUND, T_PAD, T_KEYS, T_COUNT, T_PIPE = T_COUNT, T_ALL };
+static const char *const tab_names[T_COUNT] = { "Game", "Cards", "Graphics", "Sound", "Gamepad", "Keyboard" };
 /* the option tabs' rows (the Cards tab lists the card profiles, the
  * controls tabs the actions) */
 #define ST_ROWS 22      /* a tab's rows at most, with the -1 that ends them */
 /* the Upscaler row (docs/design.md sections 122 and 127) */
 #define UPSCALER_ROW OPT_UPSCALER,
-static const int tab_rows[T_COUNT][ST_ROWS] = {
+static const int tab_rows[T_ALL][ST_ROWS] = {
     [T_GAME] = { OPT_CREDITS, OPT_CARDS, OPT_NETWORK, OPT_REGION, OPT_LANGUAGE, OPT_LATENCY, -1 },
     [T_CARDS] = { -1 },
     [T_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_PICTURE, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_FILTER,
-                    OPT_RENDERER, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
-                    OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
+                    OPT_RENDERER, OPT_PIPELINE, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY,
+                    OPT_LIGHTING, OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
     /* section 162: the two cards and the screen, to read; then what chooses between them */
-    [T_GRAPHICS] = { OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE, OPT_RENDERER, OPT_GPU, OPT_LIMITER, OPT_HANDOVER, -1 },
+    [T_PIPE] = { OPT_PIPE_BACK, OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE, OPT_RENDERER, OPT_GPU, OPT_LIMITER,
+                 OPT_HANDOVER, -1 },
     [T_SOUND] = { OPT_SOUND, OPT_VOLUME, OPT_MUSICVOLUME, -1 },
     [T_PAD] = { -1 }, [T_KEYS] = { -1 },
 };
@@ -3328,8 +3331,32 @@ static void modes_refresh(void)
 }
 
 /* Left or Right on a Settings row; Renderer and GPU apply to this window at once */
+/* section 169: into the Pipeline page, on its first row to read; and back, on the row that opened it */
+static void pipe_open(void)
+{
+    st_tab = T_PIPE;
+    st_row = 1;
+    st_top = 0;
+}
+
+static void pipe_back(void)
+{
+    st_tab = T_PICTURE;
+    st_row = st_top = 0;
+    for (int i = 0; i < ST_ROWS && tab_rows[T_PICTURE][i] >= 0; i++)
+        if (tab_rows[T_PICTURE][i] == OPT_PIPELINE)
+            st_row = i;
+}
+
 static void st_change(int o, int d)
 {
+    if (o == OPT_PIPELINE || o == OPT_PIPE_BACK) {
+        if (o == OPT_PIPE_BACK)
+            pipe_back();    /* Left as well as Right and Enter */
+        else
+            pipe_open();    /* a click on either half of the row too */
+        return;
+    }
     option_change(&st, o, d);
     if (o == OPT_DISPLAY)
         modes_refresh();        /* another display's modes */
@@ -3346,7 +3373,7 @@ static void st_change(int o, int d)
 
 static int controls_tab(void)
 {
-    return st_tab >= T_PAD;
+    return st_tab == T_PAD || st_tab == T_KEYS;
 }
 
 static int tab_count(void)
@@ -3382,7 +3409,8 @@ static void settings_tab_to(int t)
 
 static void settings_tab(int d)
 {
-    settings_tab_to(((st_tab + d) % T_COUNT + T_COUNT) % T_COUNT);
+    int from = st_tab == T_PIPE ? T_PICTURE : st_tab;    /* the page is its tab's */
+    settings_tab_to(((from + d) % T_COUNT + T_COUNT) % T_COUNT);
 }
 
 /* A, Enter or a click on a row */
@@ -3440,6 +3468,8 @@ static void settings_event(const SDL_Event *e)
         ctl_clear(&st, &ctl);
     else if (ct && (k == SDLK_BACKSPACE || face == UI_IN_DEFAULT))
         ctl_default(&st, &ctl);
+    else if ((k == SDLK_ESCAPE || face == UI_IN_BACK) && st_tab == T_PIPE)
+        pipe_back();        /* section 169: out of the page first */
     else if (k == SDLK_ESCAPE || face == UI_IN_BACK)
         settings_close();
 }
@@ -4431,7 +4461,7 @@ static void devices_for_options(void)
     static int gpu_n = -1;
     static char names[DISPLAYS_MAX][DISPLAY_NAME_MAX];
     static const char *list[DISPLAYS_MAX];
-    if (gpu_n < 0 && (st_tab == T_PICTURE || st_tab == T_GRAPHICS)) {
+    if (gpu_n < 0 && (st_tab == T_PICTURE || st_tab == T_PIPE)) {
         char why[120];
         gpu_n = gpus_list(gpus, GPUS_MAX, why, sizeof why);
         for (int i = 0; i < gpu_n; i++) {
@@ -4452,7 +4482,7 @@ static void devices_for_options(void)
      * on Auto the first listed, as the game takes them; with DirectX 12 it is Windows' choice)
      * and the card the chosen display hangs off. Read again when either setting changes, and
      * every two seconds for a screen plugged in or out */
-    if (st_tab == T_GRAPHICS && gpu_n >= 0) {
+    if (st_tab == T_PIPE && gpu_n >= 0) {
         static gpu_place place;
         static options_gfx g;
         static char was_gpu[GPU_NAME_MAX], was_display[DISPLAY_NAME_MAX];
@@ -4536,7 +4566,7 @@ static void draw_settings(void)
         }
         options_screen(&room);
     }
-    ui_tabs(40, 92, LW - 80, 42, tab_names, T_COUNT, st_tab);
+    ui_tabs(40, 92, LW - 80, 42, tab_names, T_COUNT, st_tab == T_PIPE ? T_PICTURE : st_tab);
     ui_fill(40, 148, LW - 80, 1, UI_LINE);
     if (cards_tab()) {
         draw_cards();
@@ -4610,9 +4640,10 @@ static void draw_settings(void)
     else
         ui_hints(40, 558, 24, opt_hints, 3, 0);
     static const ui_hint done_hint[] = { { "Save", { UI_IN_BACK, UI_IN_NONE } } };
+    static const ui_hint back_hint[] = { { "Back", { UI_IN_BACK, UI_IN_NONE } } };     /* section 169 */
     float w = button_w("Done");
     button(B_DONE, LW - 40 - w, 536, w, 44, "Done", 1, -1);
-    ui_hints(LW - 40 - w - 24, 558, 24, done_hint, 1, 2);
+    ui_hints(LW - 40 - w - 24, 558, 24, st_tab == T_PIPE ? back_hint : done_hint, 1, 2);
 }
 
 /* Play's note under plain Wine (docs/design.md section 34). Paragraphs are
@@ -4747,7 +4778,7 @@ static void draw_pop(void)
         } else {
             t = upk ? "AMD's files were not fetched" : "NVIDIA's file was not fetched";
             snprintf(line, sizeof line, "%s\n%s", upf_error,
-                     upf_main ? "Settings, Picture, Upscaler tries again." : "The Upscaler row goes back to Off.");
+                     upf_main ? "Settings, Graphics, Upscaler tries again." : "The Upscaler row goes back to Off.");
             text = line;
         }
         break;
@@ -5458,7 +5489,8 @@ int main(int argc, char **argv)
             {"files", P_FILES, 0}, {"build", P_BUILD, 0}, {"work", P_WORK, 0}, {"fail", P_FAIL, 0},
             {"play", P_PLAY, 0}, {"settings", P_SETTINGS, T_GAME}, {"picture", P_SETTINGS, T_PICTURE},
             {"pad", P_SETTINGS, T_PAD}, {"keys", P_SETTINGS, T_KEYS},
-            {"cards", P_SETTINGS, T_CARDS}, {"sound", P_SETTINGS, T_SOUND}, {"graphics", P_SETTINGS, T_GRAPHICS},
+            {"cards", P_SETTINGS, T_CARDS}, {"sound", P_SETTINGS, T_SOUND}, {"graphics", P_SETTINGS, T_PICTURE},
+            {"pipeline", P_SETTINGS, T_PIPE},
         };
         shot_mode = 1;
         for (size_t i = 0; i < SDL_arraysize(pages); i++)

@@ -15265,3 +15265,26 @@ chosen card that is not there: the tab names the Radeon as drawing, the same car
 screen, "Nothing to change". The Linux launcher on a hidden screen: the missing card with Vulkan,
 a Windows game's settings with DirectX 12, Software. Not run: Windows itself; a PC with two cards
 connected, where the high-performance order decides (no second card was connected).
+
+## 169. The Picture tab is Graphics, and section 162's tab is its Pipeline page (2026-12-14)
+
+**What was asked.** The maintainer, on seeing section 168's tab: rename Picture to Graphics, and make the
+tab that was Graphics a menu under it, named Pipeline. A page opened from a row, not a tab beside it.
+
+**What it is.** The tabs are Game, Cards, Graphics, Sound, Gamepad and Keyboard. The Graphics tab is the
+Picture tab's rows with one more after Renderer: Pipeline, an action row. Enter, Right or a click on it
+opens the Pipeline page: "Back to Graphics", then section 162's rows as section 168 left them (the two
+cards and the advice to read, Renderer, GPU, Frame limiter, Picture handed over). Esc or B in the page
+goes back to the Graphics tab, on the Pipeline row, and does not close the menu; so does the page's
+first row. Q and E leave to the tabs beside Graphics. The Graphics tab stays the one marked.
+
+**How.** No new mechanism in ui.c. In both hosts the page is one more entry of the tabs' row table, past
+the count that the tab bar shows (`T_PIPE` in launcher.c, `TAB_PIPE` in menu.c; the tab keeps its old
+identifier, `T_PICTURE` and `TAB_PICTURE`, as the setting it begins with is still `picture`). Two
+options that hold no setting, `OPT_PIPELINE` and `OPT_PIPE_BACK`, are the rows; `option_change` does
+nothing with them and the hosts act on them. The bottom hint reads Back in the page. The launcher's
+`--shot graphics` is the tab and `--shot pipeline` the page (`--shot picture` is the tab too).
+
+**Checks.** The Linux launcher and the Linux game on a hidden screen: into the page, down its rows,
+Esc back onto the Pipeline row, E from the page to Sound, Q back to Graphics. The README's two pictures
+are new. Not run: the mouse; a gamepad; the Windows programs (they build).

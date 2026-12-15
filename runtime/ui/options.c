@@ -208,6 +208,11 @@ const option_info options[OPT_COUNT] = {
                        "its picture itself. The internal size: the screen mode nearest the internal "
                        "resolution, which the system scales on the card that drives the screen. Auto: that "
                        "where the two cards differ.", 0 },
+    [OPT_PIPELINE] = { "Pipeline",
+                       "Opens the page that says which graphics card draws the game and which drives the "
+                       "screen, what is recommended for the two, and holds the settings that choose between "
+                       "them: Renderer, GPU, Frame limiter and Picture handed over.", 0 },
+    [OPT_PIPE_BACK] = { "Back to Graphics", "Returns to the Graphics tab.", 0 },
 };
 
 static int wrap(int v, int d, int n)
@@ -562,6 +567,10 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
         row->strong = 1;
         SDL_strlcpy(buf, s->renderer != RENDERER_GPU ? "Nothing to change" : gfx_across() < 0 ? "Cannot tell here"
                          : gfx_across() ? "Pictures cross between cards" : "Nothing to change", n);
+        break;
+    case OPT_PIPELINE:
+    case OPT_PIPE_BACK:
+        row->kind = UI_ROW_ACTION;
         break;
     case OPT_HANDOVER: {
         static const char *const ho[HANDOVERS] = { "Auto", "The screen's size", "The internal size" };

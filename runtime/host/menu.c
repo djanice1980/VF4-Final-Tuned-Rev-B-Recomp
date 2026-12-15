@@ -10,8 +10,10 @@
 #include "ui.h"
 #include "updates.h"
 
-enum { TAB_GAME, TAB_CARDS, TAB_PICTURE, TAB_GRAPHICS, TAB_SOUND, TAB_PAD, TAB_KEYS, TABS };
-static const char *const tab_names[TABS] = { "Game", "Cards", "Picture", "Graphics", "Sound", "Gamepad", "Keyboard" };
+/* section 169: TAB_PICTURE is the tab named Graphics. TAB_PIPE is no tab: its Pipeline page, opened from
+ * that tab's Pipeline row (section 162's rows), with the Graphics tab still the one marked */
+enum { TAB_GAME, TAB_CARDS, TAB_PICTURE, TAB_SOUND, TAB_PAD, TAB_KEYS, TABS, TAB_PIPE = TABS, TABS_ALL };
+static const char *const tab_names[TABS] = { "Game", "Cards", "Graphics", "Sound", "Gamepad", "Keyboard" };
 
 /* a row: an option (options.h), one of these actions, or a control */
 enum { A_RESUME = OPT_COUNT, A_TEST, A_RESTART, A_UPDATES, A_KOFI, A_LAUNCHER, A_QUIT, A_EDIT1, A_EDIT2, A_CONTROL,
@@ -23,18 +25,19 @@ enum { A_RESUME = OPT_COUNT, A_TEST, A_RESTART, A_UPDATES, A_KOFI, A_LAUNCHER, A
 #define ROW_H 39.0f
 /* the Upscaler row (docs/design.md sections 122 and 127) */
 #define UPSCALER_ROW OPT_UPSCALER,
-static const int tab_rows[TABS][ROWS] = {
+static const int tab_rows[TABS_ALL][ROWS] = {
     [TAB_GAME] = { A_RESUME, A_CODE, OPT_CREDITS, OPT_NETWORK, OPT_REGION, OPT_LANGUAGE, OPT_LATENCY, A_TEST, A_RESTART, A_UPDATES,
                    A_KOFI, A_LAUNCHER, A_QUIT, -1 },
     [TAB_CARDS] = { OPT_CARD1, A_EDIT1, OPT_CARD2, A_EDIT2, OPT_CARDS, -1 },
     [TAB_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_PICTURE, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_FILTER,
-                      OPT_RENDERER, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
-                      OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
+                      OPT_RENDERER, OPT_PIPELINE, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY,
+                      OPT_LIGHTING, OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
     /* section 162: the two cards and the screen, to read; then what chooses between them */
-    [TAB_GRAPHICS] = { OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE, OPT_RENDERER, OPT_GPU, OPT_LIMITER, OPT_HANDOVER, -1 },
+    [TAB_PIPE] = { OPT_PIPE_BACK, OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE, OPT_RENDERER, OPT_GPU, OPT_LIMITER,
+                   OPT_HANDOVER, -1 },
     [TAB_SOUND] = { OPT_VOLUME, OPT_MUSICVOLUME, OPT_SOUND, -1 },
 };
-static int shown_rows[TABS][ROWS], nshown[TABS];   /* tab_rows without Updates and the launcher outside a release folder */
+static int shown_rows[TABS_ALL][ROWS], nshown[TABS_ALL];   /* tab_rows without Updates and the launcher outside a release folder */
 
 static settings *s;
 static menu_run run;
@@ -97,7 +100,7 @@ void menu_open(settings *cfg, const menu_run *r)
     kofi_said = -1;
     drawn_w = drawn_h = 0;
     ed_on = typing = asking = 0;
-    for (int t = 0; t < TABS; t++) {
+    for (int t = 0; t < TABS_ALL; t++) {
         nshown[t] = 0;
         for (int i = 0; i < ROWS && tab_rows[t][i] >= 0; i++) {
             int id = tab_rows[t][i];
@@ -182,6 +185,29 @@ static void tab_to(int t)
         ctl_open(&ctl, tab == TAB_PAD);
 }
 
+/* section 169: into the Pipeline page, on its first row to read; and back, on the row that opened it */
+static void pipe_open(void)
+{
+    tab = TAB_PIPE;
+    row = 1;
+    top = 0;
+}
+
+static void pipe_back(void)
+{
+    tab = TAB_PICTURE;
+    row = top = 0;
+    for (int i = 0; i < nshown[TAB_PICTURE]; i++)
+        if (shown_rows[TAB_PICTURE][i] == OPT_PIPELINE)
+            row = i;
+}
+
+/* the tab a step from the one shown (the page is its tab's) */
+static int tab_step(int d)
+{
+    return ((tab == TAB_PIPE ? TAB_PICTURE : tab) + d + TABS) % TABS;
+}
+
 int menu_capturing(void)
 {
     return s && !notice && !ed_on && !typing && controls_tab() && ctl.capturing;
@@ -207,6 +233,13 @@ static int wrap(int v, int d, int n)
 static int change(int d)
 {
     int id = row_id(row);
+    if (id == OPT_PIPELINE || id == OPT_PIPE_BACK) {     /* section 169 */
+        if (id == OPT_PIPE_BACK)
+            pipe_back();    /* Left as well as Right and Enter */
+        else
+            pipe_open();    /* a click on either half of the row too */
+        return MENU_STAY;
+    }
     if (id == A_UPDATES && updates_toggle())
         gu_press();
     if (id >= OPT_COUNT)
@@ -496,7 +529,7 @@ int menu_command(int cmd)
         case MENU_UNDO:
         case MENU_ERASE: ctl_default(s, &ctl); return MENU_LIVE;
         case MENU_PREV:
-        case MENU_NEXT: tab_to(wrap(tab, cmd == MENU_PREV ? -1 : 1, TABS)); return MENU_STAY;
+        case MENU_NEXT: tab_to(tab_step(cmd == MENU_PREV ? -1 : 1)); return MENU_STAY;
         default: return MENU_RESUME;        /* Back, Escape */
         }
     }
@@ -511,11 +544,16 @@ int menu_command(int cmd)
     case MENU_DOWN: row = wrap(row, 1, rows_in(tab)); return MENU_STAY;
     case MENU_PREV:
     case MENU_NEXT:
-        tab_to(wrap(tab, cmd == MENU_PREV ? -1 : 1, TABS));
+        tab_to(tab_step(cmd == MENU_PREV ? -1 : 1));
         return MENU_STAY;
     case MENU_LEFT: return change(-1);
     case MENU_RIGHT: return change(1);
-    case MENU_BACK: return MENU_RESUME;
+    case MENU_BACK:
+        if (tab == TAB_PIPE) {      /* section 169: out of the page first */
+            pipe_back();
+            return MENU_STAY;
+        }
+        return MENU_RESUME;
     case MENU_OK:
         switch (row_id(row)) {
         case A_RESUME: return MENU_RESUME;
@@ -824,7 +862,7 @@ static void draw_refresh_notice(void)
     float y = Y + 84;
     y += 23 * (float)ui_wrap(UI_REGULAR, 15.5f, X + P, y, W - 2 * P, 23, UI_MUTED, t);
     ui_text_in(UI_REGULAR, 13.5f, X, y + 16, W, 1, 0, UI_FAINT,
-               "The Picture tab's Fullscreen row says it too. This notice won't show again.");
+               "The Graphics tab's Fullscreen row says it too. This notice won't show again.");
     const char *l0 = "OK";
     float w0 = ui_text_w(UI_MEDIUM, 16, l0) + 52 + 40;
     float bx = X + (W - w0) / 2, by = Y + H - 62 - 66;
@@ -1286,7 +1324,7 @@ void menu_draw(SDL_Renderer *r, int pw, int ph, SDL_Texture *backdrop)
             draw_typing();
         return;
     }
-    ui_tabs(X + 30, Y + 70, W - 60, 46, tab_names, TABS, tab);
+    ui_tabs(X + 30, Y + 70, W - 60, 46, tab_names, TABS, tab == TAB_PIPE ? TAB_PICTURE : tab);
     ui_fill(X + 30, Y + 132, W - 60, 1, UI_LINE);
 
     float ry = Y + 150, rh = H - 150 - 76;
@@ -1387,6 +1425,11 @@ void menu_draw(SDL_Renderer *r, int pw, int ph, SDL_Texture *backdrop)
         { "Tabs", { UI_IN_PREV, UI_IN_NEXT } }, { "Select", { UI_IN_OK, UI_IN_NONE } },
         { "Close", { UI_IN_BACK, UI_IN_NONE } },
     };
+    static const ui_hint page_hints[] = {       /* section 169: in the Pipeline page Back leaves the page */
+        { "Choose", { UI_IN_UPDOWN, UI_IN_NONE } }, { "Change", { UI_IN_LEFTRIGHT, UI_IN_NONE } },
+        { "Tabs", { UI_IN_PREV, UI_IN_NEXT } }, { "Select", { UI_IN_OK, UI_IN_NONE } },
+        { "Back", { UI_IN_BACK, UI_IN_NONE } },
+    };
     static const ui_hint ctl_hints[] = {
         { "Set", { UI_IN_OK, UI_IN_NONE } }, { "Clear", { UI_IN_CLEAR, UI_IN_NONE } },
         { "Default", { UI_IN_DEFAULT, UI_IN_NONE } }, { "Player", { UI_IN_LEFTRIGHT, UI_IN_NONE } },
@@ -1402,7 +1445,7 @@ void menu_draw(SDL_Renderer *r, int pw, int ph, SDL_Texture *backdrop)
     } else if (controls_tab())
         ui_hints(X + W - 32, Y + H - 31, 26, ctl_hints, (int)SDL_arraysize(ctl_hints), 2);
     else
-        ui_hints(X + W - 32, Y + H - 31, 26, hints, (int)SDL_arraysize(hints), 2);
+        ui_hints(X + W - 32, Y + H - 31, 26, tab == TAB_PIPE ? page_hints : hints, (int)SDL_arraysize(hints), 2);
     if (any_later) {
         ui_icon(UI_I_DOT, X + 40, Y + H - 31, 14, UI_ACCENT);
         ui_text(UI_REGULAR, 14, X + 52, Y + H - 31, UI_MUTED, "Applies at the next start");
