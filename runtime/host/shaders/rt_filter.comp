@@ -45,7 +45,8 @@ void main()
             ivec2 q = clamp(px + ivec2(x, y), ivec2(0), p.size.xy - 1);
             int qa = q.y * p.size.x + q.x;
             float z = depth[qa].x;
-            if (!(z > 0.0) || abs(z - zc) > 0.04 * zc + 0.01)
+            // section 172: and of the same surface (rt_light.comp), so that lit cloth does not light the skin beside it
+            if (!(z > 0.0) || abs(z - zc) > 0.04 * zc + 0.01 || ((floatBitsToUint(z) ^ floatBitsToUint(zc)) & 255u) != 0u)
                 continue;
             float w = 1.0 / (1.0 + 0.35 * float(x * x + y * y));
             uint l = light_in[qa];

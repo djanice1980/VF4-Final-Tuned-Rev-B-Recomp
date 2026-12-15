@@ -15373,3 +15373,43 @@ Balanced saved (Off, dimmed, the note; Right and Left change nothing; the file s
 the Windows launcher under Proton with the same (Off, then Right goes to FSR Quality and asks about AMD's
 files) and with DirectX 12 (dimmed, the note). **Not checked:** the row with an RTX card connected, and a
 card plugged in while Settings is open: no such card was connected.
+
+## 172. Traced light stays on its surface: the bright rim inside a sleeve (2026-12-15)
+
+**What was seen.** The maintainer's picture, ray tracing at Medium with FSR Balanced, the snow stage: the
+skin inside the leg of a fighter's shorts, inside a sleeve, and the face inside a hood were dark, with a
+bright band along the cloth's edge.
+
+**Why.** Below High, and under an upscaler, the light is traced at fewer pixels than the picture has.
+rt_filter then smooths it over 1 to 3 traced pixels each way, among the neighbors "about as far from the
+eye" (4% of the distance), and rt_fill spreads it over the picture by the same measure. Skin just inside
+an opening is as far as the cloth's edge beside it: the shadowed skin took the lit cloth's light. Medium
+with FSR Balanced traces about a third of the screen each way, so two traced pixels of leak are a band
+several screen pixels wide.
+
+**Shown.** The fight was not found in 41,000 frames of the attract loop, so a kimono's collar stood in
+(scale 2, the same frame at each quality): at High the neck's shadow runs to the collar; at Medium a lit
+band lies along it; at Low the band is wide. Making "about as far" eight times stricter changed almost
+nothing: the two surfaces are as far.
+
+**The fix.** The tracer knows what the eye's ray met. The low eight bits of the ray's length (a float;
+what is left is exact to 3 parts in 100,000, and its readers ask for 4 in 100) now hold the low eight
+bits of the surface's state (st[]: its texture and blending), and rt_filter takes only neighbors with the
+same eight bits. Nothing else in the pictures' formats or their way to the renderer changed. Both
+tracers: rt_light.comp and rt_filter.comp, rt_light.hlsl and rt_filter.hlsl (the two SPIR-V and the two
+DXIL arrays rebuilt, the others as committed).
+
+**Tried and taken out: the same rule in rt_fill.** A picture pixel does not know its surface, so it took
+the surface of the traced pixel whose ray went nearest to as far. That guess is wrong often enough at a
+shadow's edge to leave speckles there, worse than what it mended. rt_fill is as it was: up to one traced
+pixel of soft mixing remains at such a border.
+
+**What it does not do.** Skin and cloth that share one state (one texture and blending) are one surface
+to it. Two states whose low eight bits are the same are too.
+
+**Checks**, the Linux game on a hidden screen, on the Radeon, four frames at each quality before and
+after: at Medium the collar's shadow is High's to the eye; at Low it reaches the collar, with some grain
+where few neighbors are left; High changed by the smoothing's share only; nothing else in the pictures
+looks different. The Windows game under Proton at Medium: DirectX 12's picture is Vulkan's, and Vulkan's
+is the Linux game's. **Not checked:** the snow stage and the three places of the maintainer's picture;
+with an upscaler; an NVIDIA card.

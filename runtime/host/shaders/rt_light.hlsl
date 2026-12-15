@@ -665,7 +665,8 @@ void main(uint3 id : SV_DispatchThreadID)
             }
         }
     }
-    depthpix[at] = float2(h.ok ? h.t : 0.0, wV);
+    // section 172: the low eight bits of the length hold which surface the eye met (its state), for rt_filter.hlsl
+    depthpix[at] = float2(h.ok ? asfloat((asuint(h.t) & 0xffffff00u) | (job[tri[h.tri].job].st & 255u)) : 0.0, wV);
     uint3 l = uint3(clamp(ratio * 0.25, 0.0, 1.0) * 1023.0 + 0.5);
     lightpix[at] = l.x | l.y << 10 | l.z << 20 | 0xc0000000u;
     // the water behind a pane of glass keeps what the glass leaves of it

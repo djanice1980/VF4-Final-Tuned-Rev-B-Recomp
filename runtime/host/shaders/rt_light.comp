@@ -710,7 +710,8 @@ void main()
             }
         }
     }
-    depthpix[at] = vec2(h.ok ? h.t : 0.0, wV);
+    // section 172: the low eight bits of the length hold which surface the eye met (its state), for rt_filter.comp
+    depthpix[at] = vec2(h.ok ? uintBitsToFloat((floatBitsToUint(h.t) & 0xffffff00u) | (job[tjob(h.tri)].st & 255u)) : 0.0, wV);
     uvec3 l = uvec3(clamp(ratio * 0.25, 0.0, 1.0) * 1023.0 + 0.5);
     lightpix[at] = l.x | l.y << 10 | l.z << 20 | 0xc0000000u;
     // the water behind a pane of glass keeps what the glass leaves of it

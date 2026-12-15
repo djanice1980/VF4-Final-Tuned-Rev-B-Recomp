@@ -43,7 +43,8 @@ void main(uint3 id : SV_DispatchThreadID)
             int2 q = clamp(px + int2(x, y), int2(0, 0), p_size.xy - 1);
             int qa = q.y * p_size.x + q.x;
             float z = depth[qa].x;
-            if (!(z > 0.0) || abs(z - zc) > 0.04 * zc + 0.01)
+            // section 172: and of the same surface (rt_light.hlsl), so that lit cloth does not light the skin beside it
+            if (!(z > 0.0) || abs(z - zc) > 0.04 * zc + 0.01 || ((asuint(z) ^ asuint(zc)) & 255u) != 0u)
                 continue;
             float w = 1.0 / (1.0 + 0.35 * float(x * x + y * y));
             uint l = light_in[qa];
