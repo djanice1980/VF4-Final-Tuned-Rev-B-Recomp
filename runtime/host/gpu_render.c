@@ -3512,12 +3512,11 @@ static void dl_settle(const view_gpu_frame *f)
         dl_tried = 1;
         us_kind = dl_kind;
         if (shader_dxil) {
-            /* section 173: AMD's upscaler on SDL's Direct3D 12 device; NVIDIA's is not written for it yet */
+            /* sections 173 and 174: the upscalers on SDL's Direct3D 12 device */
             if (!dx_ok)
                 SDL_snprintf(why, sizeof why, "SDL's Direct3D 12 device is not known to the game");
-            else if (!us_kind)
-                SDL_snprintf(why, sizeof why, "the renderer draws through DirectX 12: NVIDIA's upscaler is the Vulkan renderer's");
-            dl_on = dx_ok && us_kind && fsr_start_dx(dx_dev, dx_queue, dl_models, why, sizeof why);
+            dl_on = dx_ok && (us_kind ? fsr_start_dx(dx_dev, dx_queue, dl_models, why, sizeof why)
+                                       : dlss_start_dx(dx_dev, dx_queue, dl_models, dl_data, why, sizeof why));
         } else {
             if (!share_ok)
                 SDL_snprintf(why, sizeof why, "the renderer's device is not shared: the pass-through is not in place");

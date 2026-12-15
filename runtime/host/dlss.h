@@ -22,6 +22,9 @@
  * is looked for in and data as a folder it may write its own files into. 1 when Super Resolution can be had;
  * 0 with why (n bytes) */
 int dlss_start(const vkshare_dev *dev, const char *models, const char *data, char *why, size_t n);
+/* Section 174, the DirectX 12 renderer's (the Windows game): on SDL's Direct3D 12 device and queue (dxshare.h);
+ * dlss_frame's pictures are then dxshare_image's and the rest of the calls mean the same */
+int dlss_start_dx(void *device, void *queue, const char *models, const char *data, char *why, size_t n);
 int dlss_ready(void);
 
 /* One frame (the thread that draws; SDL's own commands that draw the three pictures have been submitted, and

@@ -166,7 +166,7 @@ const option_info options[OPT_COUNT] = {
 #ifdef _WIN32
                        "Off: the picture is drawn at the size it is shown at. DLSS, FSR: the 3D scene is drawn "
                        "smaller (Quality two thirds, Performance half) and brought up by NVIDIA's DLSS (an RTX "
-                       "chip) or AMD's FSR (any chip); scores and bars stay sharp. DLSS: Vulkan only. Each needs its "
+                       "chip) or AMD's FSR (any chip); scores and bars stay sharp. Each needs its "
                        "maker's files, which the launcher fetches.", 0 },
 #else
                        "Off: the picture is drawn at the size it is shown at. DLSS: the 3D scene is drawn smaller "
@@ -288,19 +288,14 @@ static int dlss_here(void)
     return !up_card[0] || (SDL_strcasestr(up_card, "NVIDIA") && SDL_strstr(up_card, "RTX"));
 }
 
-/* section 173: with DirectX 12 chosen AMD's upscaler runs, and NVIDIA's does not (it is the Vulkan renderer's) */
-static int up_dx(const settings *s)
-{
-    return directx_offered && s->graphics == GRAPHICS_DIRECTX;
-}
-
 static int up_offered(const settings *s, int u)
 {
     if (u == UPSCALER_OFF)
         return 1;
     if (u >= UPSCALERS_HERE)
         return 0;
-    return !UPSCALER_IS_DLSS(u) || (!up_dx(s) && dlss_here());
+    (void)s;    /* (sections 173 and 174: both run with DirectX 12 too) */
+    return !UPSCALER_IS_DLSS(u) || dlss_here();
 }
 
 /* any upscaler to choose here at all */
@@ -676,11 +671,7 @@ const char *option_note(const settings *s, int o, char *buf, size_t n)
         /* section 171: why the row is not what was saved */
         static const char *const kept[UPSCALERS] = { "", "DLSS Quality", "DLSS Balanced", "DLSS Performance",
                                                      "FSR Quality", "FSR Balanced", "FSR Performance" };
-        if (up_dx(s) && UPSCALER_IS_DLSS(s->upscaler) && s->upscaler < UPSCALERS_HERE)
-            SDL_snprintf(buf, n, "DLSS works with GPU (Vulkan) only. %s stays saved.", kept[s->upscaler]);
-        else if (up_dx(s))
-            SDL_strlcpy(buf, "DLSS works with GPU (Vulkan) only.", n);
-        else if (s->upscaler == UPSCALER_OFF)
+        if (s->upscaler == UPSCALER_OFF)
             SDL_strlcpy(buf, "DLSS needs an NVIDIA RTX card.", n);
         else if (UPSCALER_IS_DLSS(s->upscaler) && s->upscaler < UPSCALERS_HERE)
             SDL_snprintf(buf, n, "DLSS needs an NVIDIA RTX card. %s stays saved.", kept[s->upscaler]);

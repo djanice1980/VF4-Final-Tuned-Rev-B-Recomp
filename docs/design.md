@@ -15487,3 +15487,51 @@ NVIDIA's upscaler has no DirectX 12 way in yet; the game's own menu
 was not pictured (it shares the row's code with the launcher);
 nothing of this has run on Windows itself, where the device's table
 lies in Microsoft's library and not vkd3d-proton's.
+
+## 174. NVIDIA's upscaler in the DirectX 12 renderer (2026-12-15)
+
+Section 173's plumbing with NVIDIA's library on it (`dlss.c`:
+`dlss_start_dx`, `frame_dx`; the Windows game only). The driver's
+`_nvngx.dll` is the one the Vulkan renderer loads, found the same
+way; its Direct3D 12 functions are taken by name
+(`NVSDK_NGX_D3D12_Init_Ext` with the device, then the capability
+and parameter calls, `CreateFeature`, `EvaluateFeature`,
+`ReleaseFeature`, `Shutdown`). The parameters are the same object;
+a picture is given as its `ID3D12Resource` through the Set for one,
+which is the second of the eight in the Windows library's table.
+The command list, the ring of allocators, the fence and the output's
+two changes of state are `fsr.c`'s. The model is the file the
+Vulkan renderer uses (`nvngx_dlss.dll` in `nvidia-dlss`): nothing
+new is fetched.
+
+The Upscaler row offers DLSS with DirectX 12 as with Vulkan: on an
+NVIDIA RTX card. Section 173's note that it is the Vulkan renderer's
+is gone, from the row, the help text and the game's menu.
+
+Checked under Proton on a GeForce RTX 5070 Ti in the enclosure
+(vkd3d-proton; asked for first, after one run that reached that card
+unasked: with DirectX 12 the system's strongest card draws, whatever
+`gpu =` says), scale 2, the attract sequence to frame 4400, no
+network for the game:
+
+- Quality, Balanced and Performance each took every frame they were
+  given (1886, 1886, 1820), and Quality with ray tracing Medium too
+  (1790); clean exits, no drop of the enclosure's link.
+- The picture is the Vulkan renderer's DLSS picture: mean difference
+  0.14 of 255 on the first frame compared, 0.02% of the pixels off by
+  more than 16. On the second frame, and in a second run on both, the
+  difference is 1.3 to 2.6: each of those pictures came after a frame
+  the DirectX 12 run had dropped (the log names them), and FSR's runs
+  show the same size of difference in the same case (section 173).
+  The Vulkan runs dropped none. Why the DirectX 12 runs on this card
+  drop one to three frames is not found.
+- With the upscaler off DirectX 12 and Vulkan are the same on this
+  card too, and FSR runs on it with DirectX 12 as with Vulkan.
+- The Windows launcher's row with DirectX 12 chosen and DLSS
+  Balanced saved reads DLSS Balanced.
+- The very first run waited twice for 2 s in the window's thread
+  while NGX started and the upscaler was made; none of the later
+  runs did (NGX keeps what it built in its data folder).
+
+Not checked: the game's own menu; Windows itself. The chip's own
+time is not measured on this path.

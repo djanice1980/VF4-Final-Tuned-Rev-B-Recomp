@@ -704,8 +704,8 @@ leaves a tenth of the screen free); Internal resolution is the size the GPU rend
 the picture is scaled to the window or the screen. Ambient occlusion: SSAO
 makes corners, folds and the places where things meet (a foot on the
 floor) a little darker, which the cabinet's picture does not have; it is
-off by default. Upscaler (DLSS with the Vulkan renderer on an NVIDIA RTX graphics
-chip; FSR in the Windows game on any chip, with Vulkan or DirectX 12): DLSS draws the 3D scene smaller (Quality two thirds of the size
+off by default. Upscaler (DLSS on an NVIDIA RTX graphics
+chip, FSR in the Windows game on any chip; with Vulkan and, in the Windows game, DirectX 12): DLSS draws the 3D scene smaller (Quality two thirds of the size
 each way, Balanced a little under, Performance half) and brings it up with
 NVIDIA's DLSS Super Resolution, with the scores and bars drawn sharp over
 it. It needs a file that is NVIDIA's and no part of this project; the
