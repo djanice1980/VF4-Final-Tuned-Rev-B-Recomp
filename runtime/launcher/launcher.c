@@ -2133,7 +2133,7 @@ static const int tab_rows[T_COUNT][ST_ROWS] = {
                     OPT_RENDERER, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
                     OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
     /* section 162: the two cards and the screen, to read; then what chooses between them */
-    [T_GRAPHICS] = { OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE, OPT_GPU, OPT_LIMITER, OPT_HANDOVER, -1 },
+    [T_GRAPHICS] = { OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE, OPT_RENDERER, OPT_GPU, OPT_LIMITER, OPT_HANDOVER, -1 },
     [T_SOUND] = { OPT_SOUND, OPT_VOLUME, OPT_MUSICVOLUME, -1 },
     [T_PAD] = { -1 }, [T_KEYS] = { -1 },
 };
@@ -3286,6 +3286,9 @@ static void follow_renderer(const char *when)
 
 /* the Settings tab's note for Renderer and GPU: what the launcher draws
  * with now, in buf (n bytes); NULL when there is nothing to say */
+static char dx_draws[GPU_NAME_MAX];     /* section 168: the card Windows gives DirectX 12, when it was asked; "" not known */
+static int gpu_gone;                    /* section 168: the chosen card is not among those listed */
+
 static const char *renderer_note(int o, char *buf, size_t n)
 {
     if (st.renderer != RENDERER_GPU || (o != OPT_RENDERER && o != OPT_GPU))
@@ -3294,7 +3297,10 @@ static const char *renderer_note(int o, char *buf, size_t n)
         SDL_snprintf(buf, n, "No GPU can draw the launcher's window: it uses Software for now (launcher.log says "
                      "why).");
     else if (o == OPT_GPU && st.graphics == GRAPHICS_DIRECTX && directx_here())
-        SDL_snprintf(buf, n, "With DirectX 12, Windows chooses the game's graphics chip.");
+        SDL_snprintf(buf, n, dx_draws[0] ? "With DirectX 12, Windows chooses the game's graphics card: %s."
+                                         : "With DirectX 12, Windows chooses the game's graphics card.", dx_draws);
+    else if (o == OPT_GPU && gpu_gone)
+        return NULL;    /* section 168: not connected: the row's own note says so, and what draws meanwhile */
     else if (o != OPT_GPU || !ren_gpu[0])
         return NULL;
     else if (st.gpu[0] && SDL_strcasecmp(st.gpu, ren_gpu))
@@ -4460,11 +4466,25 @@ static void devices_for_options(void)
             const gpu_info *draws = st.gpu[0] ? gpus_find(gpus, gpu_n, st.gpu) : NULL;
             if (!draws && gpu_n > 0)
                 draws = &gpus[0];
-            if (st.graphics == GRAPHICS_DIRECTX && directx_here())
+            /* section 168: with DirectX 12 the card is the system's choice: asked of Windows as the
+             * game's renderer will ask (a launcher that is a Linux program has nobody to ask) */
+            static char dx_name[GPU_NAME_MAX];
+            int by_system = st.renderer == RENDERER_GPU && st.graphics == GRAPHICS_DIRECTX && directx_here();
+            dx_name[0] = 0;
+            if (by_system) {
+                Uint32 dv = 0, dd = 0;
                 draws = NULL;
+                if (gpus_directx(dx_name, sizeof dx_name, &dv, &dd))
+                    for (int i = 0; i < gpu_n && !draws; i++)
+                        if (gpus[i].vendor == dv && gpus[i].device == dd)
+                            draws = &gpus[i];
+            }
             gpus_place(gpus, gpu_n, d, &place);
             SDL_zero(g);
-            g.draws = draws ? draws->name : NULL;
+            g.by_system = by_system;
+            g.draws = draws ? draws->name : dx_name[0] ? dx_name : NULL;
+            SDL_strlcpy(dx_draws, by_system && g.draws ? g.draws : "", sizeof dx_draws);
+            gpu_gone = st.gpu[0] && gpu_n > 0 && !gpus_find(gpus, gpu_n, st.gpu);
             g.shows = place.shows >= 0 ? gpus[place.shows].name : NULL;
             g.known = place.known;
             g.external = draws ? place.external[draws - gpus] : -1;

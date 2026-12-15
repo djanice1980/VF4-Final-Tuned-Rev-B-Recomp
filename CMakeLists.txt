@@ -21,6 +21,10 @@ add_executable(vf4ft-launcher runtime/launcher/launcher.c runtime/host/settings.
                ${VF4FT_UI})
 target_include_directories(vf4ft-launcher PRIVATE runtime/host runtime/ui)
 target_link_libraries(vf4ft-launcher PRIVATE SDL3::SDL3)
+if(WIN32)
+    # the Graphics tab asks DXGI which card a DirectX 12 program gets (section 168)
+    target_link_libraries(vf4ft-launcher PRIVATE dxgi dxguid)
+endif()
 target_compile_options(vf4ft-launcher PRIVATE -Wall -Wextra)
 if(NOT WIN32)
     # the native Linux release has its own libSDL3.so.0 beside the launcher (docs/design.md section 124):

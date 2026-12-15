@@ -31,7 +31,7 @@ static const int tab_rows[TABS][ROWS] = {
                       OPT_RENDERER, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY, OPT_LIGHTING,
                       OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
     /* section 162: the two cards and the screen, to read; then what chooses between them */
-    [TAB_GRAPHICS] = { OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE, OPT_GPU, OPT_LIMITER, OPT_HANDOVER, -1 },
+    [TAB_GRAPHICS] = { OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE, OPT_RENDERER, OPT_GPU, OPT_LIMITER, OPT_HANDOVER, -1 },
     [TAB_SOUND] = { OPT_VOLUME, OPT_MUSICVOLUME, OPT_SOUND, -1 },
 };
 static int shown_rows[TABS][ROWS], nshown[TABS];   /* tab_rows without Updates and the launcher outside a release folder */

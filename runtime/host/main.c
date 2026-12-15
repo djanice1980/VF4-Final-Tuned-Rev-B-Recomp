@@ -3862,6 +3862,7 @@ static void place_look(void)
         g.hz = m ? m->refresh_rate : 0.0f;
         g.handover_can = handover_can();
         g.handover_now = handover_is;
+        g.by_system = d3d12_now;        /* section 168 */
         options_gfx_set(&g);
     }
     if (!place_is.known)

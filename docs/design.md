@@ -15226,3 +15226,42 @@ and nothing in the game's own library says.
   flat white and now shows its weave and folds, its hem and emblem in deeper colors.
 - Not looked at: the other fighters' hair and translucent clothes one by one, Direct3D 12, the
   NVIDIA card, ray tracing.
+
+## 168. The Graphics tab says why (2026-12-14)
+
+**What was asked.** With DirectX 12 chosen and the chosen card unplugged, 0.5.51's launcher said
+"Draws the game: Not known" and "Nothing known to advise", with no reason; the GPU row's
+"(not found)" was cut off by the row's width. The maintainer: there is no explanation, and is
+there no way to find out?
+
+**There is.** Section 162's launcher gave up where DirectX 12 was chosen, because the card is
+then the system's choice and not the GPU row's. But the choice can be asked for: SDL's Direct3D 12
+renderer takes DXGI's first adapter by "high performance" (`EnumAdapterByGpuPreference`), or the
+first adapter listed where the system is too old for that question. `gpus_directx` (devices.c)
+asks the same and opens no device. The launcher matches the answer to Vulkan's list by its PCI
+ids, so that the card has one name in both rows and "Recommended" can compare them; an adapter
+Vulkan does not list is shown by DXGI's own name. The launcher links `dxgi` and `dxguid` for it.
+
+A launcher that is a Linux program, with a Windows game's settings (the game it builds for
+Steam), has nobody to ask: DirectX there is Proton's, inside the game's own prefix. It says
+"Chosen when the game starts", and why. The running game knows its card either way (section 103).
+
+**No row without its reason** (options.c; `options_gfx.by_system`):
+
+- Draws the game: with DirectX 12 the note says Windows chose the card and that GPU does not;
+  where a chosen card is not connected, that the card named draws in its place; with no card at
+  all, that Vulkan lists none.
+- Recommended: with Software "Nothing to change" (the processor draws: a fact, not a gap); where one
+  of the two cards is not known "Cannot tell here", since the answer could be either. Its note says
+  which, pointing at the row that says why.
+- GPU: a chosen card that is not listed reads "Not connected: NAME" (the reason first, where the
+  row's width keeps it), and its note names the card the game draws on until it is back. With
+  DirectX 12 the launcher's note names Windows' choice.
+- Renderer (GPU (Vulkan), GPU (DirectX 12), Software) is on this tab too, above GPU, as well as on
+  Picture: the mode the cards above are named for was not to be seen here.
+
+**Checks.** The Windows launcher under Proton Experimental on a headless desktop, DirectX 12 and a
+chosen card that is not there: the tab names the Radeon as drawing, the same card as drives the
+screen, "Nothing to change". The Linux launcher on a hidden screen: the missing card with Vulkan,
+a Windows game's settings with DirectX 12, Software. Not run: Windows itself; a PC with two cards
+connected, where the high-performance order decides (no second card was connected).

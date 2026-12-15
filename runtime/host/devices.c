@@ -660,3 +660,49 @@ void gpus_place(const gpu_info *list, int n, SDL_DisplayID d, gpu_place *out)
     drm_place(list, n, d, out, "/sys/class/drm");
 #endif
 }
+
+/* The card a DirectX 12 program gets (docs/design.md section 168): what SDL's Direct3D 12 renderer
+ * asks DXGI for is asked here the same way: the first adapter by "high performance", or where
+ * the system is too old for that question the first adapter listed. */
+#ifdef _WIN32
+#define COBJMACROS
+#include <dxgi1_6.h>
+
+int gpus_directx(char *name, size_t n, Uint32 *vendor, Uint32 *device)
+{
+    IDXGIFactory1 *f1 = NULL;
+    IDXGIFactory6 *f6 = NULL;
+    IDXGIAdapter1 *a = NULL;
+    int ok = 0;
+    if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&f1)) || !f1)
+        return 0;
+    if (SUCCEEDED(IDXGIFactory1_QueryInterface(f1, &IID_IDXGIFactory6, (void **)&f6)) && f6) {
+        if (FAILED(IDXGIFactory6_EnumAdapterByGpuPreference(f6, 0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+                                                            &IID_IDXGIAdapter1, (void **)&a)))
+            a = NULL;
+        IDXGIFactory6_Release(f6);
+    } else if (FAILED(IDXGIFactory1_EnumAdapters1(f1, 0, &a)))
+        a = NULL;
+    if (a) {
+        DXGI_ADAPTER_DESC1 desc;
+        if (SUCCEEDED(IDXGIAdapter1_GetDesc1(a, &desc))) {
+            char *u = SDL_iconv_string("UTF-8", "UTF-16LE", (const char *)desc.Description,
+                                       (SDL_wcslen(desc.Description) + 1) * sizeof(WCHAR));
+            SDL_strlcpy(name, u ? u : "", n);
+            SDL_free(u);
+            *vendor = desc.VendorId;
+            *device = desc.DeviceId;
+            ok = 1;
+        }
+        IDXGIAdapter1_Release(a);
+    }
+    IDXGIFactory1_Release(f1);
+    return ok;
+}
+#else
+int gpus_directx(char *name, size_t n, Uint32 *vendor, Uint32 *device)
+{
+    (void)name; (void)n; (void)vendor; (void)device;
+    return 0;
+}
+#endif

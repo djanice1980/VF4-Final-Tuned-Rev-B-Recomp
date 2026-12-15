@@ -81,6 +81,8 @@ typedef struct options_gfx {
     float hz;               /* and its rate */
     int handover_can;       /* Picture handed over can do something here: the Linux game on Wayland (section 163) */
     const char *handover_now;   /* the game: the size handed over now, "WxH"; "" the screen's own; NULL: not said (the launcher) */
+    int by_system;          /* section 168: DirectX 12: the system chooses the drawing card, the GPU row does not.
+                             * With draws not known: it is chosen when the game starts and cannot be asked here */
 } options_gfx;
 void options_gfx_set(const options_gfx *g);
 

@@ -282,7 +282,7 @@ void options_display_names(const char *const *names, int n)
     display_n = n;
 }
 
-static options_gfx gfx = { NULL, NULL, 0, -1, 0, 0, 0, 0.0f, 0, NULL };
+static options_gfx gfx = { NULL, NULL, 0, -1, 0, 0, 0, 0.0f, 0, NULL, 0 };
 
 void options_gfx_set(const options_gfx *g)
 {
@@ -549,7 +549,8 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
         row->kind = UI_ROW_TEXT;
         row->strong = 1;
         SDL_strlcpy(buf, s->renderer != RENDERER_GPU ? "The processor (Software)"
-                         : gfx.draws && gfx.draws[0] ? gfx.draws : "Not known", n);
+                         : gfx.draws && gfx.draws[0] ? gfx.draws
+                         : gfx.by_system ? "Chosen when the game starts" : "Not known", n);
         break;
     case OPT_GFX_SHOWS:
         row->kind = UI_ROW_TEXT;
@@ -559,7 +560,7 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
     case OPT_GFX_ADVICE:
         row->kind = UI_ROW_TEXT;
         row->strong = 1;
-        SDL_strlcpy(buf, s->renderer != RENDERER_GPU || gfx_across() < 0 ? "Nothing known to advise"
+        SDL_strlcpy(buf, s->renderer != RENDERER_GPU ? "Nothing to change" : gfx_across() < 0 ? "Cannot tell here"
                          : gfx_across() ? "Pictures cross between cards" : "Nothing to change", n);
         break;
     case OPT_HANDOVER: {
@@ -572,7 +573,7 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
         if (!s->gpu[0])
             SDL_strlcpy(buf, "Auto", n);    /* which GPU that is: option_note */
         else
-            SDL_snprintf(buf, n, name_in(gpu_names, gpu_n, s->gpu) >= 0 ? "%s" : "%s (not found)", s->gpu);
+            SDL_snprintf(buf, n, name_in(gpu_names, gpu_n, s->gpu) >= 0 ? "%s" : "Not connected: %s", s->gpu);
         /* with DirectX 12 the chip is Windows' choice (section 103) */
         row->off = s->renderer != RENDERER_GPU || (directx_offered && s->graphics == GRAPHICS_DIRECTX);
         break;
@@ -625,10 +626,24 @@ const char *option_note(const settings *s, int o, char *buf, size_t n)
     int div = s->rayquality == RAYQUALITY_HIGH ? 1 : 2;
     int tw = (settings_picture_width(s->picture) * s->scale + div - 1) / div, th = (480 * s->scale + div - 1) / div;
     if (o == OPT_GFX_DRAWS) {
-        if (s->renderer != RENDERER_GPU || !gfx.draws || !gfx.draws[0])
+        if (s->renderer != RENDERER_GPU)
             return NULL;
-        SDL_snprintf(buf, n, "%s%s", gfx.draws, gfx.external == 1 ? ": an external card (Thunderbolt or USB4)."
-                     : gfx.external == 0 ? ": inside this PC." : ".");
+        if (!gfx.draws || !gfx.draws[0]) {
+            /* section 168: never without its reason */
+            SDL_strlcpy(buf, gfx.by_system ? "With DirectX 12 the system chooses the card when the game starts. This "
+                                             "launcher is a Linux program and cannot ask it beforehand: the game's own "
+                                             "menu names the card."
+                                           : "Vulkan lists no graphics card here.", n);
+            return buf;
+        }
+        SDL_snprintf(buf, n, "%s%s%s", gfx.draws, gfx.external == 1 ? ": an external card (Thunderbolt or USB4)."
+                     : gfx.external == 0 ? ": inside this PC." : ".",
+                     gfx.by_system ? " With DirectX 12, Windows chooses it (its high-performance card); GPU, below, "
+                                     "does not." : "");
+        if (!gfx.by_system && s->gpu[0] && name_in(gpu_names, gpu_n, s->gpu) < 0 && SDL_strcasecmp(gfx.draws, s->gpu)) {
+            size_t at = SDL_strlen(buf);
+            SDL_snprintf(buf + at, n - at, " It draws in place of %s, which is not connected.", s->gpu);
+        }
     } else if (o == OPT_GFX_SHOWS) {
         if (!gfx.known)
             SDL_strlcpy(buf, "The system does not say which card the screen is plugged into.", n);
@@ -641,8 +656,15 @@ const char *option_note(const settings *s, int o, char *buf, size_t n)
             SDL_snprintf(buf, n, "%s.", gfx.shows);
     } else if (o == OPT_GFX_ADVICE) {
         int across = s->renderer == RENDERER_GPU ? gfx_across() : -1;
-        if (across < 0)
-            return NULL;
+        if (across < 0) {       /* section 168: why there is nothing to advise */
+            SDL_strlcpy(buf, s->renderer != RENDERER_GPU
+                                 ? "The Software renderer draws on the processor: no card's picture is handed over."
+                             : !gfx.draws || !gfx.draws[0]
+                                 ? "Which card draws the game is not known here (Draws the game, above, says why)."
+                                 : "Which card drives the screen is not known here (Drives the screen, above, says "
+                                   "why).", n);
+            return buf;
+        }
         if (!across) {
             SDL_strlcpy(buf, "The card that draws the game drives the screen too: no picture crosses between "
                         "cards.", n);
@@ -690,7 +712,15 @@ const char *option_note(const settings *s, int o, char *buf, size_t n)
         else
             return NULL;
     } else if (o == OPT_GPU && s->gpu[0])
-        SDL_snprintf(buf, n, name_in(gpu_names, gpu_n, s->gpu) >= 0 ? "%s." : "%s: not found.", s->gpu);
+    {
+        /* section 168: a chosen card that is not here, and what draws meanwhile */
+        if (name_in(gpu_names, gpu_n, s->gpu) >= 0)
+            SDL_snprintf(buf, n, "%s.", s->gpu);
+        else if (gfx.draws && gfx.draws[0] && !gfx.by_system && SDL_strcasecmp(gfx.draws, s->gpu))
+            SDL_snprintf(buf, n, "%s is not connected. Until it is, the game draws on %s.", s->gpu, gfx.draws);
+        else
+            SDL_snprintf(buf, n, "%s is not connected.", s->gpu);
+    }
     else if (o == OPT_DISPLAY && s->display[0])
         SDL_snprintf(buf, n, name_in(display_names, display_n, s->display) >= 0 ? "%s." : "%s: not connected.",
                      s->display);

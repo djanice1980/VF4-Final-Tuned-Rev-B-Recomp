@@ -33,6 +33,11 @@ int gpus_list(gpu_info *out, int max, char *why, size_t n);
 /* the GPU of that name in list (n of them), or NULL */
 const gpu_info *gpus_find(const gpu_info *list, int n, const char *name);
 
+/* The card Windows gives a program that draws through DirectX 12 as the game's renderer asks for
+ * one (docs/design.md section 168): its name as DXGI has it (n bytes) and its PCI ids. 1: told;
+ * 0: nothing to ask (not a Windows program) or no adapter. It asks the system and opens no device */
+int gpus_directx(char *name, size_t n, Uint32 *vendor, Uint32 *device);
+
 /* Which GPU a display hangs off, and what each GPU is plugged into (docs/design.md section 162):
  * what the system says, where it says it (Linux's files, read through Wine's Z: drive by the
  * Windows game under Wine; Windows' own list of display devices). Each array goes with the list
