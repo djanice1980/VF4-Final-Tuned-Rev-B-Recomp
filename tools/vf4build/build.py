@@ -68,6 +68,7 @@ def units(gen_dirs, tables_cs, tc, version):
         out.append((R("host", s), hflags))
     if tc.target == "windows":      # the ray tracing through DirectX 12 (toolchain.py links Windows' d3d12 and dxgi)
         out.append((R("host", "rt_dx12.c"), hflags))
+        out.append((R("host", "dxshare.c"), hflags))    # section 173
     # the music decoders as they came (runtime/audio/ORIGIN.md), their warnings off
     out.append((R("audio", "decoders.c"), ["-O3", "-DNDEBUG", "-std=gnu11", "-w", "-msse2", "-I" + R("audio")]))
     for s in ("monocypher.c", "monocypher-ed25519.c"):    # the two-PC game's cryptography (runtime/crypto, ORIGIN.md)

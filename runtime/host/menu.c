@@ -1015,8 +1015,8 @@ static void about_of(int id, const char **title, const char **text, const char *
             *note = "The Software renderer does not use it.";
         else if (id == OPT_UPSCALER && (un = option_note(s, id, up_note, sizeof up_note)) != NULL)
             *note = un;     /* section 171: why the row is not what was saved */
-        else if (id == OPT_UPSCALER && s->upscaler != UPSCALER_OFF && run.d3d12_now && *run.d3d12_now)
-            *note = "The game draws through DirectX 12 now: the upscalers work with Vulkan (Renderer).";
+        else if (id == OPT_UPSCALER && UPSCALER_IS_DLSS(s->upscaler) && run.d3d12_now && *run.d3d12_now)
+            *note = "The game draws through DirectX 12 now: DLSS works with Vulkan (Renderer).";
         else if ((id == OPT_RENDERER || id == OPT_GPU || id == OPT_SCALE) && s->renderer == RENDERER_GPU &&
                  !(run.gpu_now && run.gpu_now[0]))
             *note = "The GPU renderer could not start on any GPU: the game is drawn with Software for now. The "

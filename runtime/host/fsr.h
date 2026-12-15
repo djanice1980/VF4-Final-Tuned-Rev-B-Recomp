@@ -21,6 +21,11 @@
 
 /* libs: the folder with AMD's two libraries. data is not used (AMD's library writes no files of its own) */
 int fsr_start(const vkshare_dev *dev, const char *libs, const char *data, char *why, size_t n);
+/* Section 173, the DirectX 12 renderer's: on SDL's Direct3D 12 device and queue (dxshare.h), with AMD's two
+ * libraries for DirectX 12 from the same folder (amd_fidelityfx_loader_dx12.dll and
+ * amd_fidelityfx_upscaler_dx12.dll). One of the two starts in a run; fsr_frame's pictures are then
+ * dxshare_image's and the rest of the calls mean the same */
+int fsr_start_dx(void *device, void *queue, const char *libs, char *why, size_t n);
 int fsr_ready(void);
 
 /* dlss.h's dlss_frame: the same pictures in the same layouts, the same numbers. level: 2 quality, 1

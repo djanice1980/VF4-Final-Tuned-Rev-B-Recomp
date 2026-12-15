@@ -67,6 +67,7 @@
 #endif
 #include "rt.h"
 #include "vkshare.h"
+#include "dxshare.h"
 #include "dlss.h"
 #include "fsr.h"
 
@@ -597,6 +598,11 @@ static int rt_first;
  * SDL's alone, and that frame's results go through the processor's memory as on a device of the
  * tracer's own). t_remake: the targets are made anew whatever their size (a slot's image went) */
 static vkshare_dev share;
+/* section 173: the DirectX 12 renderer's device and queue (dxshare.h), where they were seen */
+static int dx_ok;
+static void *dx_dev, *dx_queue;
+static SDL_GPUTexture *us_texture(SDL_GPUDevice *g, const SDL_GPUTextureCreateInfo *ti, int *slot);
+static Uint64 us_image(int slot);
 static int share_ok, rt_on_share, t_shared_made, t_remake;
 static int t_slot[3] = { -1, -1, -1 };  /* the light's, the reflections', the reach's */
 
@@ -620,6 +626,16 @@ static int us_start(const vkshare_dev *d, const char *m, const char *data, char 
 static int us_ready(void) { return us_kind ? fsr_ready() : dlss_ready(); }
 static void us_forget(void) { if (us_kind) fsr_forget(); else dlss_forget(); }
 static void us_stop(void) { fsr_stop(); dlss_stop(); }
+static int shader_dxil;
+/* section 173: a picture the upscaler works on, and what is behind it: by the renderer's device */
+static SDL_GPUTexture *us_texture(SDL_GPUDevice *g, const SDL_GPUTextureCreateInfo *ti, int *slot)
+{
+    return shader_dxil ? dxshare_texture(g, ti, slot) : vkshare_texture(g, ti, slot);
+}
+static Uint64 us_image(int slot)
+{
+    return shader_dxil ? dxshare_image(slot) : vkshare_image(slot);
+}
 static int dl_slot[DL_SLOTS] = { -1, -1, -1, -1, -1 };
 static SDL_GPUTexture *t_dlss;
 static SDL_GPUCommandBuffer *dl_own;
@@ -1104,9 +1120,17 @@ int gpu_render_init(SDL_GPUDevice *dev, int scale_)
      * 126): is this one to be had as Vulkan knows it? */
     char why[200];
     share_ok = 0;
-    if (shader_dxil)
+    dx_ok = 0;
+    if (shader_dxil) {
+        /* section 173: SDL's Direct3D 12 device and queue, for an upscaler's commands */
+        char dwhy[200];
+        dx_ok = dxshare_open(&dx_dev, &dx_queue, dwhy, sizeof dwhy);
+        if (dx_ok)
+            SDL_Log("gpu_render: SDL's Direct3D 12 device and queue were seen as they were made: an upscaler can run on them");
+        else
+            SDL_Log("gpu_render: SDL's Direct3D 12 device is not known to the game (%s): no upscaler", dwhy);
         SDL_snprintf(why, sizeof why, "this device is Direct3D 12's");
-    else
+    } else
         share_ok = vkshare_open(gpu, &share, why, sizeof why);
     if (share_ok)
         SDL_Log("gpu_render: this device can be the ray tracing's too: the pass-through found it and a write of our own "
@@ -1381,7 +1405,7 @@ static int out_targets(Uint32 w, Uint32 h, int dl)
          * whose image the game writes is never a pass's target: vkshare.h) */
         ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
-        t_dlss = vkshare_texture(gpu, &ti, &dl_slot[DL_OUT]);
+        t_dlss = us_texture(gpu, &ti, &dl_slot[DL_OUT]);
     }
     t_dlo_made = dl;
     t_ow = w;
@@ -1479,7 +1503,7 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl, int ah, i
         us_forget();          /* (section 121: its views of the images that go now) */
     dl_slot[DL_COLOR] = dl_slot[DL_COLOR2] = dl_slot[DL_MOTION] = dl_slot[DL_DEPTH] = -1;
     /* section 121: with the upscaler, a picture it reads is a texture whose image is known */
-#define DL_TEXTURE(which) (dl ? vkshare_texture(gpu, &ti, &dl_slot[which]) : SDL_CreateGPUTexture(gpu, &ti))
+#define DL_TEXTURE(which) (dl ? us_texture(gpu, &ti, &dl_slot[which]) : SDL_CreateGPUTexture(gpu, &ti))
     if (t_motion)
         SDL_ReleaseGPUTexture(gpu, t_motion);
     if (t_mdepth)
@@ -3422,8 +3446,8 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
          * shown size's target in the plain one's place. A frame it cannot do is brought up the plain way */
         SDL_GPUTexture *shown = t_final;
         if (cmd != late) {
-            Uint64 ic = dl ? vkshare_image(dl_slot[t_final == t_color2 ? DL_COLOR2 : DL_COLOR]) : 0, im = dl ? vkshare_image(dl_slot[DL_MOTION]) : 0,
-                   id = dl ? vkshare_image(dl_slot[DL_DEPTH]) : 0, io = dl ? vkshare_image(dl_slot[DL_OUT]) : 0;
+            Uint64 ic = dl ? us_image(dl_slot[t_final == t_color2 ? DL_COLOR2 : DL_COLOR]) : 0, im = dl ? us_image(dl_slot[DL_MOTION]) : 0,
+                   id = dl ? us_image(dl_slot[DL_DEPTH]) : 0, io = dl ? us_image(dl_slot[DL_OUT]) : 0;
             SDL_SubmitGPUCommandBuffer(cmd);
             dl_own = NULL;
             cmd = late;
@@ -3486,11 +3510,19 @@ static void dl_settle(const view_gpu_frame *f)
     if (dl_want && !dl_tried) {
         char why[240];
         dl_tried = 1;
-        if (!share_ok)
-            SDL_snprintf(why, sizeof why, shader_dxil ? "the renderer draws through DirectX 12: the upscaler is the Vulkan renderer's"
-                                                      : "the renderer's device is not shared: the pass-through is not in place");
         us_kind = dl_kind;
-        dl_on = share_ok && us_start(&share, dl_models, dl_data, why, sizeof why);
+        if (shader_dxil) {
+            /* section 173: AMD's upscaler on SDL's Direct3D 12 device; NVIDIA's is not written for it yet */
+            if (!dx_ok)
+                SDL_snprintf(why, sizeof why, "SDL's Direct3D 12 device is not known to the game");
+            else if (!us_kind)
+                SDL_snprintf(why, sizeof why, "the renderer draws through DirectX 12: NVIDIA's upscaler is the Vulkan renderer's");
+            dl_on = dx_ok && us_kind && fsr_start_dx(dx_dev, dx_queue, dl_models, why, sizeof why);
+        } else {
+            if (!share_ok)
+                SDL_snprintf(why, sizeof why, "the renderer's device is not shared: the pass-through is not in place");
+            dl_on = share_ok && us_start(&share, dl_models, dl_data, why, sizeof why);
+        }
         if (dl_on)
             SDL_Log("gpu_render: %s started on the renderer's device; its %s from %s", us_name(), us_kind ? "libraries" : "model", dl_models);
         else

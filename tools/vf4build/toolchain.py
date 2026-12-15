@@ -83,6 +83,23 @@ FILES = {
          "version": AMD_FSR_SDK_VER,
          "repo": "github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK",
          "license": "Kits/FidelityFX/docs/license.md in that repository (release v%s)" % AMD_FSR_SDK_VER}),
+    # the DirectX 12 renderer's pair (docs/design.md section 173), from the same release
+    "amd-fsr-loader-dx12-windows": (
+        _AMD_FSR_URL + "amd_fidelityfx_loader_dx12.dll",
+        "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb", 39184,
+        "amd_fidelityfx_loader_dx12.dll",
+        {"owner": "Advanced Micro Devices, Inc.",
+         "version": AMD_FSR_SDK_VER,
+         "repo": "github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK",
+         "license": "Kits/FidelityFX/docs/license.md in that repository (release v%s)" % AMD_FSR_SDK_VER}),
+    "amd-fsr-upscaler-dx12-windows": (
+        _AMD_FSR_URL + "amd_fidelityfx_upscaler_dx12.dll",
+        "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace", 57664272,
+        "amd_fidelityfx_upscaler_dx12.dll",
+        {"owner": "Advanced Micro Devices, Inc.",
+         "version": AMD_FSR_SDK_VER,
+         "repo": "github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK",
+         "license": "Kits/FidelityFX/docs/license.md in that repository (release v%s)" % AMD_FSR_SDK_VER}),
     "amd-fsr-upscaler-windows": (
         _AMD_FSR_URL + "amd_fidelityfx_upscaler_vk.dll",
         "4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7", 36135696,

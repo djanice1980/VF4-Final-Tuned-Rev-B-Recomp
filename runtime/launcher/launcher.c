@@ -1720,7 +1720,7 @@ static void window_icon(void)
  * fetched it), or not there. ---- */
 typedef struct upf_facts {
     int ok;                         /* the tool said them */
-    char file[96], version[32], sha[80], repo[96], license[200];
+    char file[200], version[32], sha[80], repo[96], license[200];
     long long size;
 } upf_facts;
 static upf_facts ufk[2];
@@ -1898,16 +1898,16 @@ static const char *upf_ask_text(int newer)
                "fetched. launcher.log has more.";
     if (upk) {      /* section 128. (AMD and FSR are AMD's names: said as plain words, no mark of theirs) */
         snprintf(t, sizeof t,
-                 "%s AMD's libraries for FSR, from AMD's FSR SDK %s (%s, %lld MB).\n"
+                 "%s AMD's libraries for FSR, from AMD's FSR SDK %s (four files, %lld MB).\n"
                  "Download fetches them from AMD's own repository, %s, checks them, and puts them into the game's "
                  "folder (amd-fsr)%s. Nothing else is fetched and nothing is sent.\n"
                  "They are AMD's software under AMD's license, which you accept by using them: %s\n"
                  "FSR is AMD's technology. AMD and FidelityFX are trademarks of Advanced Micro Devices, Inc. This "
                  "project is not AMD's and is not endorsed by AMD.",
                  newer ? "This release was made with newer files of AMD's than the ones in the game's folder:"
-                       : "FSR needs two files that are AMD's and no part of this project:",
-                 uf.version, uf.file, (uf.size + 500000) / 1000000, uf.repo,
-                 newer ? ", in the older ones' place. FSR goes on working with the older files if you do not" : "",
+                       : "FSR needs four files that are AMD's and no part of this project:",
+                 uf.version, (uf.size + 500000) / 1000000, uf.repo,
+                 newer ? ", in the older ones' place. FSR goes on working with the older files if you do not, where they have what the renderer needs" : "",
                  uf.license);
         return t;
     }
@@ -4794,14 +4794,14 @@ static void draw_pop(void)
         } else if (upf == UF_RUNNING) {
             t = upk ? "Fetching AMD's files" : "Fetching NVIDIA's file";
             if (upf_pct >= 0)
-                snprintf(line, sizeof line, "%s from %s: %d%%", uf.file, uf.repo, upf_pct);
+                snprintf(line, sizeof line, "%s from %s: %d%%", upk ? "AMD's files" : uf.file, uf.repo, upf_pct);
             else
-                snprintf(line, sizeof line, "%s from %s", uf.file, uf.repo);
+                snprintf(line, sizeof line, "%s from %s", upk ? "AMD's files" : uf.file, uf.repo);
             text = line;
             wake_at(SDL_MS_TO_NS(draw_t0 / 1000000 + 200));     /* the number moves */
         } else if (upf == UF_DONE) {
             t = upk ? "AMD's files are in place" : "NVIDIA's file is in place";
-            text = upk ? "FSR is used the next time the game starts, when it draws through Vulkan (Graphics). AMD's library "
+            text = upk ? "FSR is used the next time the game starts. AMD's library "
                          "chooses the upscaler for the graphics chip. Where it cannot run, the picture is drawn as with "
                          "Off, and vf4ft.log says why."
                  : upf_main ? "Upscaler is set to DLSS Quality (Settings, Picture). The game uses it from its next start, on an "

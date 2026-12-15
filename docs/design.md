@@ -15413,3 +15413,77 @@ where few neighbors are left; High changed by the smoothing's share only; nothin
 looks different. The Windows game under Proton at Medium: DirectX 12's picture is Vulkan's, and Vulkan's
 is the Linux game's. **Not checked:** the snow stage and the three places of the maintainer's picture;
 with an upscaler; an NVIDIA card.
+
+## 173. AMD's upscaler in the DirectX 12 renderer (2026-12-15)
+
+Until here the upscalers were the Vulkan renderer's alone: the game's
+own commands need SDL's device, its queue and the images behind its
+textures, and for Vulkan the pass-through library (section 114) notes
+them. SDL's Direct3D 12 side hands out none of the three either, and
+there is no library to put in front of it.
+
+What is done instead (`runtime/host/dxshare.c`, the Windows game
+only):
+
+- Direct3D 12 keeps one device per graphics chip in a program. Before
+  SDL makes its device the game makes one itself, on the chip SDL will
+  choose (the strongest, as Windows names it; feature level 11_0, as
+  SDL asks), and keeps it. SDL's device is then that same object. The
+  log says so if it ever is not.
+- Two entries of that device's table of functions are replaced by
+  functions of the game's that call the real ones and look at the
+  result: the one that makes a command queue (the next queue for
+  drawing after `dxshare_arm` is SDL's) and the one that makes a
+  texture's memory (`dxshare_texture` watches the one call SDL makes
+  for the texture it was asked for, by size and thread). The table is
+  in read-only memory; the two entries are made writable for the
+  moment of the change. Nothing else of Direct3D or SDL is touched,
+  and no code of SDL's is in the game: its source was read to learn
+  the order of its calls and the state it keeps a texture in at rest.
+- A noted resource is held with a count of the game's own, so the
+  pointer stays good; a slot is free again when only that count is
+  left.
+
+`fsr.c` then has a second way in (`fsr_start_dx`): AMD's two
+libraries for DirectX 12 (`amd_fidelityfx_loader_dx12.dll`,
+`amd_fidelityfx_upscaler_dx12.dll`) from the same folder, the device
+given in a record of kind 2 (found in AMD's library: it compares a
+record's kind with 2, where the Vulkan one compares with 0x1000003),
+a command list of the game's own with a ring of four allocators, and
+a fence. A frame is as on Vulkan: SDL's commands for the scene are
+sent, the upscaler's follow on the same queue, the rest of SDL's come
+after. SDL keeps a sampled texture in "all shader resource" at rest;
+the output is moved to "unordered access" and back around AMD's
+commands.
+
+Checked under Proton on a Radeon 8060S (vkd3d-proton), the attract
+sequence to frame 4400, scale 2: FSR 3.1.6 took every frame at
+Quality and Performance and with ray tracing Medium, clean exits.
+The picture is the Vulkan renderer's FSR picture (mean difference
+0.009 and 0.011 of 255 on two frames; no pixel off by more than 16),
+and with the upscaler off DirectX 12 and Vulkan are the same as
+before. One run of the DirectX 12 case differed from the next (mean
+2.6): that run had dropped a frame, which the log names, and the
+upscaler gathers over frames.
+
+As a setting. The Upscaler row offers FSR with DirectX 12 chosen
+(`options.c`: `up_dx`); DLSS is not offered there, and a saved DLSS
+choice stays saved with the note "DLSS works with GPU (Vulkan)
+only." The launcher's fetch for FSR is now four files of one AMD
+release (the Vulkan pair and the DirectX 12 pair, 94 MB;
+`tools/vf4build/toolchain.py`, `tools/fetch_upscaler.py`), all in
+`amd-fsr`; the folder's mark is the last file's sum, so a folder
+with the older pair alone reads as "newer files" and FSR with Vulkan
+goes on working from it. Checked: the fetch tool against local
+copies of the four files (sums and sizes as pinned); the Windows
+launcher under Proton (the row with DLSS saved, with FSR saved, and
+the question it asks); the Windows game under Proton with the
+setting alone and the four files beside it, at scale 2 and at scale
+3 with ray tracing Medium, FSR Balanced and SSAO; DLSS asked for
+with DirectX 12 is drawn as without, byte for byte.
+
+Not done: the chip's own time is not measured on this path;
+NVIDIA's upscaler has no DirectX 12 way in yet; the game's own menu
+was not pictured (it shares the row's code with the launcher);
+nothing of this has run on Windows itself, where the device's table
+lies in Microsoft's library and not vkd3d-proton's.

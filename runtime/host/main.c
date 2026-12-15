@@ -231,6 +231,7 @@
 #include "updates.h"
 #include "view.h"
 #include "vkshare.h"
+#include "dxshare.h"
 #include "vsync.h"
 
 #define VF4FT_TITLE "Virtua Fighter 4 Final Tuned"
@@ -2655,6 +2656,14 @@ static void gpus_need(void)
         logf_("GPUs: none listed (%s)", why);
 }
 
+/* section 173: before SDL makes a Direct3D 12 device, the game's watch on it (dxshare.h) */
+static void d3d12_watch(void)
+{
+    char why[200];
+    if (!dxshare_arm(why, sizeof why))
+        logf_("Direct3D 12: the game's watch on SDL's device is not in place (%s): no upscaler there", why);
+}
+
 /* SDL_GPU's Vulkan device, with low power preferred or not */
 static SDL_GPUDevice *gpu_open(int lowpower)
 {
@@ -3064,7 +3073,7 @@ static int video_open(void)
         if (!d && no_direct3d12)
             SDL_SetError("--no-direct3d12");
         else if (!d)
-            d = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_DXIL, false, "direct3d12");
+            d = (d3d12_watch(), SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_DXIL, false, "direct3d12"));
         if (!d) {
             logf_("GPU: no Direct3D 12 device (%s): Vulkan instead (the setting is kept)", SDL_GetError());
             run_d3d12 = 0;
@@ -3178,8 +3187,11 @@ static int video_open(void)
     if (!gpu) {
         SDL_GPUDevice *d = held_take(DEV_ANY, NULL);
         int old = d != NULL;
-        if (!d)
+        if (!d) {
+            if (gpu_driver && !SDL_strcasecmp(gpu_driver, "direct3d12"))
+                d3d12_watch();
             d = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL, false, gpu_driver);
+        }
         if (!d)
             logf_("SDL_CreateGPUDevice(%s) failed: %s", gpu_driver ? gpu_driver : "any", SDL_GetError());
         else if (!video_claim(d)) {
@@ -5237,7 +5249,7 @@ static void upscaler_apply(void)
         return;
     }
     /* (NVIDIA's numbers for the levels: 2 quality, 1 balanced, 0 performance). AMD's FSR (section 128): its
-     * two libraries are in amd-fsr beside the game */
+     * libraries are in amd-fsr beside the game (the Vulkan pair and, section 173, the DirectX 12 pair) */
     int fsr = UPSCALER_IS_FSR(cfg_.upscaler);
     int level = cfg_.upscaler == UPSCALER_DLSS_QUALITY || cfg_.upscaler == UPSCALER_FSR_QUALITY ? 2
                 : cfg_.upscaler == UPSCALER_DLSS_BALANCED || cfg_.upscaler == UPSCALER_FSR_BALANCED ? 1 : 0;

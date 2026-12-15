@@ -11,6 +11,14 @@ int fsr_start(const vkshare_dev *dev, const char *libs, const char *data, char *
     SDL_snprintf(why, n, "AMD has no FSR library for the Linux game");
     return 0;
 }
+int fsr_start_dx(void *device, void *queue, const char *libs, char *why, size_t n)
+{
+    (void)device;
+    (void)queue;
+    (void)libs;
+    SDL_snprintf(why, n, "AMD has no FSR library for the Linux game");
+    return 0;
+}
 int fsr_ready(void)
 {
     return 0;
@@ -44,6 +52,11 @@ const char *fsr_which(void)
 }
 
 #else
+
+#define COBJMACROS
+#include <windows.h>
+
+#include <d3d12.h>
 
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
@@ -87,6 +100,10 @@ typedef struct ffx_make_vulkan {
     VkPhysicalDevice physical;
     PFN_vkGetDeviceProcAddr gdpa;
 } ffx_make_vulkan;
+typedef struct ffx_make_dx12 {
+    ffx_head head;                      /* 2 (section 173: AMD's library for DirectX 12 knows its device's record by that) */
+    ID3D12Device *device;
+} ffx_make_dx12;
 typedef struct ffx_make_version {
     ffx_head head;                      /* FFX_UPSCALE | 0x0b */
     Uint32 version;
@@ -154,6 +171,17 @@ static unsigned ring_at;
 static VkQueryPool qpool;
 static double ts_ms, chip_sum, chip_most;
 static unsigned chip_n;
+
+/* section 173: the DirectX 12 renderer's (on_dx), on SDL's device and queue: a command list of our own
+ * with a ring of the memory its commands lie in, and a fence that says how far the queue has come */
+static int on_dx;
+static ffx_make_dx12 mk_dx;
+static ID3D12Device *dx_dev;
+static ID3D12CommandQueue *dx_queue;
+static ID3D12CommandAllocator *dx_alloc[RING];
+static ID3D12GraphicsCommandList *dx_list;
+static ID3D12Fence *dx_fence;
+static UINT64 dx_value, dx_sent[RING];
 
 static PFN_vkCreateCommandPool vkCreateCommandPool;
 static PFN_vkDestroyCommandPool vkDestroyCommandPool;
@@ -226,6 +254,62 @@ const char *fsr_which(void)
     return which;
 }
 
+/* the loader, by its whole path; it finds the upscaler's library beside itself */
+static int load(const char *libs, const char *file, char *why, size_t n)
+{
+    char path[1200];
+    size_t len = SDL_strlen(libs);
+    SDL_snprintf(path, sizeof path, "%s%s%s", libs, len && (libs[len - 1] == '\\' || libs[len - 1] == '/') ? "" : "\\", file);
+    lib = SDL_LoadObject(path);
+    if (!lib)
+        return SDL_snprintf(why, n, "AMD's library did not load (%s in %s)", file, libs), 0;
+    ffx_create = (Uint32 (*)(void **, ffx_head *, const void *))SDL_LoadFunction(lib, "ffxCreateContext");
+    ffx_destroy = (Uint32 (*)(void **, const void *))SDL_LoadFunction(lib, "ffxDestroyContext");
+    ffx_query = (Uint32 (*)(void **, ffx_head *))SDL_LoadFunction(lib, "ffxQuery");
+    ffx_dispatch = (Uint32 (*)(void **, const ffx_head *))SDL_LoadFunction(lib, "ffxDispatch");
+    if (!ffx_create || !ffx_destroy || !ffx_query || !ffx_dispatch)
+        return SDL_snprintf(why, n, "AMD's library lacks a function this was written for"), 0;
+    return 1;
+}
+
+/* section 173 */
+int fsr_start_dx(void *device, void *queue, const char *libs, char *why, size_t n)
+{
+    why[0] = 0;
+    if (ready)
+        return 1;
+    if (lib)
+        return SDL_snprintf(why, n, "it could not be started before"), 0;
+    if (!device || !queue)
+        return SDL_snprintf(why, n, "the renderer's device is not known"), 0;
+    if (!load(libs, "amd_fidelityfx_loader_dx12.dll", why, n))
+        return 0;
+    dx_dev = (ID3D12Device *)device;
+    dx_queue = (ID3D12CommandQueue *)queue;
+    HRESULT hr = S_OK;
+    for (int i = 0; i < RING && SUCCEEDED(hr); i++)
+        hr = ID3D12Device_CreateCommandAllocator(dx_dev, D3D12_COMMAND_LIST_TYPE_DIRECT, &IID_ID3D12CommandAllocator, (void **)&dx_alloc[i]);
+    if (SUCCEEDED(hr))
+        hr = ID3D12Device_CreateCommandList(dx_dev, 0, D3D12_COMMAND_LIST_TYPE_DIRECT, dx_alloc[0], NULL, &IID_ID3D12GraphicsCommandList,
+                                            (void **)&dx_list);
+    if (SUCCEEDED(hr))
+        hr = ID3D12GraphicsCommandList_Close(dx_list);      /* (it is made open) */
+    if (SUCCEEDED(hr))
+        hr = ID3D12Device_CreateFence(dx_dev, 0, D3D12_FENCE_FLAG_NONE, &IID_ID3D12Fence, (void **)&dx_fence);
+    if (FAILED(hr))
+        return SDL_snprintf(why, n, "no command list of our own on the device (Direct3D's answer 0x%08lx)", (unsigned long)hr), 0;
+    on_dx = 1;
+    ready = 1;
+    return 1;
+}
+
+/* the queue has come as far as value (SDL's commands sent before it too) */
+static void dx_wait(UINT64 value)
+{
+    if (ID3D12Fence_GetCompletedValue(dx_fence) < value)
+        ID3D12Fence_SetEventOnCompletion(dx_fence, value, NULL);    /* (no event: it comes back when the queue is there) */
+}
+
 int fsr_start(const vkshare_dev *on, const char *libs, const char *data, char *why, size_t n)
 {
     (void)data;
@@ -236,19 +320,8 @@ int fsr_start(const vkshare_dev *on, const char *libs, const char *data, char *w
         return SDL_snprintf(why, n, "it could not be started before"), 0;
     if (!on || !on->device || !on->physical || !on->queue || !on->gdpa || !on->gipa)
         return SDL_snprintf(why, n, "the renderer's device is not known"), 0;
-    /* the loader, by its whole path; it finds the upscaler's library beside itself */
-    char path[1200];
-    size_t len = SDL_strlen(libs);
-    SDL_snprintf(path, sizeof path, "%s%samd_fidelityfx_loader_vk.dll", libs, len && (libs[len - 1] == '\\' || libs[len - 1] == '/') ? "" : "\\");
-    lib = SDL_LoadObject(path);
-    if (!lib)
-        return SDL_snprintf(why, n, "AMD's library did not load (amd_fidelityfx_loader_vk.dll in %s)", libs), 0;
-    ffx_create = (Uint32 (*)(void **, ffx_head *, const void *))SDL_LoadFunction(lib, "ffxCreateContext");
-    ffx_destroy = (Uint32 (*)(void **, const void *))SDL_LoadFunction(lib, "ffxDestroyContext");
-    ffx_query = (Uint32 (*)(void **, ffx_head *))SDL_LoadFunction(lib, "ffxQuery");
-    ffx_dispatch = (Uint32 (*)(void **, const ffx_head *))SDL_LoadFunction(lib, "ffxDispatch");
-    if (!ffx_create || !ffx_destroy || !ffx_query || !ffx_dispatch)
-        return SDL_snprintf(why, n, "AMD's library lacks a function this was written for"), 0;
+    if (!load(libs, "amd_fidelityfx_loader_vk.dll", why, n))
+        return 0;
 
     dev = (VkDevice)on->device;
     physical = (VkPhysicalDevice)on->physical;
@@ -308,6 +381,19 @@ static void idle(void)
 
 void fsr_forget(void)
 {
+    if (on_dx) {
+        if (!dx_fence)
+            return;
+        /* everything sent to the queue so far is done: our own commands and SDL's, which may use its pictures */
+        if (SUCCEEDED(ID3D12CommandQueue_Signal(dx_queue, dx_fence, ++dx_value)))
+            dx_wait(dx_value);
+        SDL_zeroa(dx_sent);
+        if (context) {
+            ffx_destroy(&context, NULL);
+            context = NULL;
+        }
+        return;
+    }
     if (!dev || !pool)
         return;
     idle();
@@ -320,6 +406,21 @@ void fsr_forget(void)
 
 void fsr_stop(void)
 {
+    if (on_dx) {
+        if (!dx_fence)
+            return;
+        fsr_forget();
+        ID3D12GraphicsCommandList_Release(dx_list);
+        for (int i = 0; i < RING; i++)
+            if (dx_alloc[i])
+                ID3D12CommandAllocator_Release(dx_alloc[i]);
+        ID3D12Fence_Release(dx_fence);
+        dx_list = NULL;
+        dx_fence = NULL;
+        SDL_zeroa(dx_alloc);
+        ready = 0;
+        return;
+    }
     if (!dev || !pool)
         return;
     fsr_forget();
@@ -362,6 +463,91 @@ static void layout(VkCommandBuffer cmd, Uint64 image, VkImageLayout from, VkImag
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 1, &b);
 }
 
+/* what one frame asks of the upscaler; commands: where its commands go (a Vulkan command buffer or a
+ * Direct3D 12 command list) */
+static void wishes(ffx_run_upscale *run, void *commands, Uint64 color, Uint64 depth, Uint64 motion, Uint64 out,
+                   Uint32 rw, Uint32 rh, Uint32 ow, Uint32 oh, float jx, float jy, float mv_x, float mv_y, int reset)
+{
+    SDL_zerop(run);
+    run->head.type = FFX_UPSCALE | 1;
+    run->commands = commands;
+    run->color = picture(color, FFX_FORMAT_RGBA8, rw, rh, 0);
+    run->depth = picture(depth, FFX_FORMAT_R32F, rw, rh, 0);
+    run->motion = picture(motion, FFX_FORMAT_RGBA16F, rw, rh, 0);
+    run->output = picture(out, FFX_FORMAT_RGBA8, ow, oh, 1);
+    run->jitter = (ffx_xy){ jx, jy };
+    run->motion_scale = (ffx_xy){ mv_x, mv_y };
+    run->drawn = (ffx_size){ rw, rh };
+    run->shown = (ffx_size){ ow, oh };
+    run->sharpen = false;
+    run->frame_ms = 1000.0f / 60.0f;    /* the game's own pace */
+    run->pre_exposure = 1.0f;
+    run->reset = reset;
+    /* the renderer's depth is 0.05 over the distance (gpu_render.c, MO_DEPTH_NEAR), in the game's own
+     * units; the game tells no angle of view: a middling one */
+    run->camera_near = 0.05f;
+    run->camera_far = FLT_MAX;
+    run->camera_fov = 0.87f;
+    run->to_meters = 1.0f;
+    run->flags = FFX_RUN_COLOR_SRGB;
+}
+
+/* section 173: the upscaler's picture between "a shader reads it" (how SDL keeps it at rest) and "a
+ * compute shader writes it" */
+static void dx_state(ID3D12Resource *r, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to)
+{
+    D3D12_RESOURCE_BARRIER b;
+    SDL_zero(b);
+    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    b.Transition.pResource = r;
+    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b.Transition.StateBefore = from;
+    b.Transition.StateAfter = to;
+    ID3D12GraphicsCommandList_ResourceBarrier(dx_list, 1, &b);
+}
+
+/* section 173: one frame through the DirectX 12 renderer's queue. SDL has sent what it drew (its commands
+ * are on the queue already); ours follow them there, and SDL's next come after ours */
+static int frame_dx(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw, Uint32 rh, Uint32 ow, Uint32 oh,
+                    float jx, float jy, float mv_x, float mv_y, int reset, char *why, size_t n)
+{
+    unsigned at = ring_at++ % RING;
+    if (dx_sent[at])
+        dx_wait(dx_sent[at]);
+    dx_sent[at] = 0;
+    HRESULT hr = ID3D12CommandAllocator_Reset(dx_alloc[at]);
+    if (SUCCEEDED(hr))
+        hr = ID3D12GraphicsCommandList_Reset(dx_list, dx_alloc[at], NULL);
+    if (FAILED(hr)) {
+        ready = 0;
+        return SDL_snprintf(why, n, "the command list of our own did not open (Direct3D's answer 0x%08lx)", (unsigned long)hr), 0;
+    }
+    static ffx_run_upscale run;
+    wishes(&run, dx_list, color, depth, motion, out, rw, rh, ow, oh, jx, jy, mv_x, mv_y, reset);
+    ID3D12Resource *to = (ID3D12Resource *)(uintptr_t)out;
+    dx_state(to, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    Uint32 r = ffx_dispatch(&context, &run.head);
+    dx_state(to, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    hr = ID3D12GraphicsCommandList_Close(dx_list);
+    if (SUCCEEDED(hr)) {
+        ID3D12CommandList *lists[1] = { (ID3D12CommandList *)dx_list };
+        ID3D12CommandQueue_ExecuteCommandLists(dx_queue, 1, lists);
+        hr = ID3D12CommandQueue_Signal(dx_queue, dx_fence, ++dx_value);
+        if (SUCCEEDED(hr))
+            dx_sent[at] = dx_value;
+    }
+    if (FAILED(hr) || r != 0) {
+        ready = 0;
+        if (FAILED(hr))
+            SDL_snprintf(why, n, "our own commands did not go to the device (Direct3D's answer 0x%08lx)", (unsigned long)hr);
+        else
+            SDL_snprintf(why, n, "the upscaler did not run (AMD's library's answer %u)", r);
+        return 0;
+    }
+    stat_frames++;
+    return 1;
+}
+
 int fsr_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw, Uint32 rh, Uint32 ow, Uint32 oh,
               int level, float jx, float jy, float mv_x, float mv_y, int reset, char *why, size_t n)
 {
@@ -379,7 +565,11 @@ int fsr_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw, 
         SDL_zero(mk_vk);
         SDL_zero(mk_ver);
         mk_up.head.type = FFX_UPSCALE | 0;
-        mk_up.head.next = &mk_vk.head;
+        mk_up.head.next = on_dx ? &mk_dx.head : &mk_vk.head;
+        SDL_zero(mk_dx);
+        mk_dx.head.type = 2;
+        mk_dx.head.next = &mk_ver.head;
+        mk_dx.device = dx_dev;
         /* the depth is the renderer's "near over the distance": 1 at the nearest, toward 0 without end; the
          * picture's colors are a screen's; the game has no exposure to tell */
         mk_up.flags = FFX_DEPTH_INVERTED | FFX_DEPTH_INFINITE | FFX_AUTO_EXPOSURE | FFX_COLOR_NOT_LINEAR;
@@ -414,6 +604,8 @@ int fsr_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw, 
             SDL_snprintf(which, sizeof which, "FSR, version not told");
         SDL_Log("fsr: the upscaler made for %u x %u to %u x %u: %s", rw, rh, ow, oh, which);
     }
+    if (on_dx)
+        return frame_dx(color, depth, motion, out, rw, rh, ow, oh, jx, jy, mv_x, mv_y, reset || fresh, why, n);
     unsigned at = ring_at++ % RING;
     VkCommandBuffer cmd = ring_cmd[at];
     if (ring_sent[at]) {
@@ -434,28 +626,7 @@ int fsr_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw, 
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, qpool, at * 2);
     }
     static ffx_run_upscale run;
-    SDL_zero(run);
-    run.head.type = FFX_UPSCALE | 1;
-    run.commands = cmd;
-    run.color = picture(color, FFX_FORMAT_RGBA8, rw, rh, 0);
-    run.depth = picture(depth, FFX_FORMAT_R32F, rw, rh, 0);
-    run.motion = picture(motion, FFX_FORMAT_RGBA16F, rw, rh, 0);
-    run.output = picture(out, FFX_FORMAT_RGBA8, ow, oh, 1);
-    run.jitter = (ffx_xy){ jx, jy };
-    run.motion_scale = (ffx_xy){ mv_x, mv_y };
-    run.drawn = (ffx_size){ rw, rh };
-    run.shown = (ffx_size){ ow, oh };
-    run.sharpen = false;
-    run.frame_ms = 1000.0f / 60.0f;     /* the game's own pace */
-    run.pre_exposure = 1.0f;
-    run.reset = reset || fresh;
-    /* the renderer's depth is 0.05 over the distance (gpu_render.c, MO_DEPTH_NEAR), in the game's own
-     * units; the game tells no angle of view: a middling one */
-    run.camera_near = 0.05f;
-    run.camera_far = FLT_MAX;
-    run.camera_fov = 0.87f;
-    run.to_meters = 1.0f;
-    run.flags = FFX_RUN_COLOR_SRGB;
+    wishes(&run, cmd, color, depth, motion, out, rw, rh, ow, oh, jx, jy, mv_x, mv_y, reset || fresh);
     layout(cmd, out, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
     Uint32 r = ffx_dispatch(&context, &run.head);
     layout(cmd, out, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);

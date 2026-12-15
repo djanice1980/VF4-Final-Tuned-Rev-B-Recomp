@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fetches an upscaler's files for a built game (docs/design.md, sections 122, 127
-and 128): NVIDIA's model for DLSS Super Resolution, or AMD's two libraries for FSR.
+and 128): NVIDIA's model for DLSS Super Resolution, or AMD's libraries for FSR (the Vulkan renderer's two and the DirectX 12 renderer's two).
 The files are their makers', under their makers' licenses, and no part of this
 project or of its releases: they are downloaded from the maker's own repository,
 and only when the player has asked for them after being told what they are. The
@@ -48,7 +48,9 @@ WINDOWS = os.name == "nt"       # which game this builder builds (also under Win
 # and what an older version's files start with
 KINDS = {
     "dlss": ("nvidia-dlss", ["nvidia-dlss-windows" if WINDOWS else "nvidia-dlss-linux"], ("libnvidia-ngx-dlss.so", "nvngx_dlss")),
-    "fsr": ("amd-fsr", ["amd-fsr-loader-windows", "amd-fsr-upscaler-windows"], ("amd_fidelityfx_",)),
+    # (section 173: the Vulkan renderer's pair and the DirectX 12 renderer's; the folder's mark is the last one's)
+    "fsr": ("amd-fsr", ["amd-fsr-loader-windows", "amd-fsr-upscaler-windows", "amd-fsr-loader-dx12-windows",
+                        "amd-fsr-upscaler-dx12-windows"], ("amd_fidelityfx_",)),
 }
 
 
