@@ -43,8 +43,8 @@ Texture2D<float4> t_solid : register(t4, space2);
 Texture2D<float4> t_peel : register(t5, space2);
 SamplerState s_solid : register(s4, space2);
 SamplerState s_peel : register(s5, space2);
-ByteAddressBuffer st_buf : register(t6, space2);
-ByteAddressBuffer tx_buf : register(t7, space2);
+ByteAddressBuffer st_buf : register(t8, space2);     /* after FS_SAMPLERS (8) textures: gpu_render.c, section 170 */
+ByteAddressBuffer tx_buf : register(t9, space2);
 
 cbuffer FU : register(b0, space3) {
     float4 fu_p0;           // render scale, alpha reference, fog density, list (0 opaque, 1 punch-through, 2 translucent)

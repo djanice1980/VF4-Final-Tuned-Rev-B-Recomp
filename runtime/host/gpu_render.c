@@ -657,6 +657,30 @@ static SDL_GPUShader *sh_ao_f, *sh_ao_blur_f, *sh_ao_apply_f;
 static SDL_GPUGraphicsPipeline *pl_ao, *pl_ao_blur, *pl_ao_apply;
 static SDL_GPUTexture *t_ao, *t_ao_smooth;
 static SDL_GPUSampler *smp_texel;
+
+/* Section 170: every fragment shader that samples declares FS_SAMPLERS samplers, and every bind fills them all
+ * (the ones a shader does not read with t_none). SDL's Direct3D 12 renderer copies a pipeline's whole sampler
+ * table into a heap of 2048 at each draw whose table changed, and takes a new heap only when the old one is
+ * full to the last entry before the copy: a table whose size does not divide 2048 is, sooner or later, copied
+ * across the heap's end. Six samplers (section 166's two more) did that in a frame with many draws, and the
+ * Windows game fell over on DirectX 12. With one size that divides 2048 for every table the heap is always
+ * left exactly full. Direct3D 12 only: with Vulkan nothing overruns, and SDL numbers a shader's storage buffers
+ * after its samplers there, so a wider table would move the buffers the compiled shaders name. */
+#define FS_SAMPLERS 8
+static int shader_dxil;
+static void fs_bind(SDL_GPURenderPass *rp, const SDL_GPUTextureSamplerBinding *b, int n)
+{
+    SDL_GPUTextureSamplerBinding all[FS_SAMPLERS];
+    for (int i = 0; i < FS_SAMPLERS; i++) {
+        if (i < n)
+            all[i] = b[i];
+        else {
+            all[i].texture = t_none;
+            all[i].sampler = smp_texel;
+        }
+    }
+    SDL_BindGPUFragmentSamplers(rp, 0, all, shader_dxil ? FS_SAMPLERS : (Uint32)n);
+}
 #define AO_RADIUS 0.45f         /* in the scene's units: a fighter is about 1.7 tall */
 #define AO_STRENGTH 1.0f
 
@@ -835,7 +859,7 @@ static SDL_GPUShader *shader(const unsigned char *spv, size_t spv_n, const unsig
     ci.entrypoint = "main";
     ci.format = shader_dxil ? SDL_GPU_SHADERFORMAT_DXIL : SDL_GPU_SHADERFORMAT_SPIRV;
     ci.stage = stage;
-    ci.num_samplers = samplers;
+    ci.num_samplers = samplers && shader_dxil ? FS_SAMPLERS : samplers;      /* section 170 (fs_bind) */
     ci.num_storage_buffers = storage;
     ci.num_uniform_buffers = uniforms;
     return SDL_CreateGPUShader(gpu, &ci);
@@ -2228,7 +2252,7 @@ static void scene_lists(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *rp, const 
         if (pl != bound) {
             SDL_BindGPUGraphicsPipeline(rp, pl);
             SDL_BindGPUVertexBuffers(rp, 0, &vbind, 1);
-            SDL_BindGPUFragmentSamplers(rp, 0, b->pass, VIEW_GPU_TARGETS + 2);
+            fs_bind(rp, b->pass, VIEW_GPU_TARGETS + 2);
             SDL_BindGPUFragmentStorageBuffers(rp, 0, storage, 2);
             SDL_BindGPUVertexStorageBuffers(rp, 0, vstorage, 2);
             bound = pl;
@@ -3212,7 +3236,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
                 SDL_GPUBufferBinding two[2] = { { b_vert, 0 }, { b_ahead, 0 } };
                 SDL_BindGPUVertexBuffers(rp, 0, two, 2);
                 SDL_GPUTextureSamplerBinding depth = { t_ds, smp_texel };
-                SDL_BindGPUFragmentSamplers(rp, 0, &depth, 1);
+                fs_bind(rp, &depth, 1);
                 SDL_PushGPUVertexUniformData(cmd, 0, vu, sizeof vu);
                 float mu[4] = { zs, 0.0f, MO_DEPTH_NEAR, 1.0f };
                 SDL_PushGPUFragmentUniformData(cmd, 0, mu, sizeof mu);
@@ -3251,7 +3275,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
                  * back where bit 3 is not set. */
                 rp = SDL_BeginGPURenderPass(cmd, &ct, 1, NULL);
                 SDL_BindGPUGraphicsPipeline(rp, pl_rt_fill);
-                SDL_BindGPUFragmentSamplers(rp, 0, five, 6);
+                fs_bind(rp, five, 6);
                 float fu[24] = { jproj[0], jproj[1], jproj[2], jproj[3], ds, zs, (float)rw / (float)tw,
                                  (float)rh / (float)th, ahead ? 1.0f : 0.0f, cam_ok ? 1.0f : 0.0f, 0, 0 };
                 SDL_memcpy(fu + 12, cam, sizeof cam);
@@ -3262,18 +3286,18 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
                 rp = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
                 SDL_BindGPUGraphicsPipeline(rp, pl_copy_flat);
                 SDL_SetGPUStencilReference(rp, 0);
-                SDL_BindGPUFragmentSamplers(rp, 0, five, 1);
+                fs_bind(rp, five, 1);
                 rect(cmd, rp, 0, 0, (float)f->w, (float)f->h, f);
             } else {
                 rp = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
                 SDL_BindGPUGraphicsPipeline(rp, pl_copy);
-                SDL_BindGPUFragmentSamplers(rp, 0, five, 1);
+                fs_bind(rp, five, 1);
                 rect(cmd, rp, 0, 0, (float)f->w, (float)f->h, f);
                 SDL_BindGPUGraphicsPipeline(rp, pl_rt_apply);
                 SDL_SetGPUStencilReference(rp, 8);
                 SDL_GPUTextureSamplerBinding four[5] = { five[0], five[1], five[2], five[5],
                                                          { cam_ok ? t_reach : t_color, smp_texel } };
-                SDL_BindGPUFragmentSamplers(rp, 0, four, 5);
+                fs_bind(rp, four, 5);
                 float au[20] = { ahead ? ds : 0.0f, cam_ok ? 1.0f : 0.0f, 0, 0, jproj[0], jproj[1], jproj[2], jproj[3] };
                 SDL_memcpy(au + 8, cam, sizeof cam);
                 SDL_PushGPUFragmentUniformData(cmd, 0, au, sizeof au);
@@ -3293,7 +3317,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
             rp = SDL_BeginGPURenderPass(cmd, &at, 1, NULL);
             SDL_BindGPUGraphicsPipeline(rp, pl_ao);
             SDL_GPUTextureSamplerBinding depth = { t_ds, smp_texel };
-            SDL_BindGPUFragmentSamplers(rp, 0, &depth, 1);
+            fs_bind(rp, &depth, 1);
             float au[8] = { jproj[0], jproj[1], jproj[2], jproj[3], ds, zs, AO_RADIUS, AO_STRENGTH };
             SDL_PushGPUFragmentUniformData(cmd, 0, au, sizeof au);
             rect(cmd, rp, 0, 0, (float)f->w, (float)f->h, f);
@@ -3302,7 +3326,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
             rp = SDL_BeginGPURenderPass(cmd, &at, 1, NULL);
             SDL_BindGPUGraphicsPipeline(rp, pl_ao_blur);
             SDL_GPUTextureSamplerBinding two[2] = { { t_ao, smp_texel }, { t_ds, smp_texel } };
-            SDL_BindGPUFragmentSamplers(rp, 0, two, 2);
+            fs_bind(rp, two, 2);
             rect(cmd, rp, 0, 0, (float)f->w, (float)f->h, f);
             SDL_EndGPURenderPass(rp);
             ct.load_op = SDL_GPU_LOADOP_LOAD;
@@ -3314,7 +3338,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
             SDL_BindGPUGraphicsPipeline(rp, pl_ao_apply);
             SDL_SetGPUStencilReference(rp, 8);
             SDL_GPUTextureSamplerBinding smooth = { t_ao_smooth, smp_texel };
-            SDL_BindGPUFragmentSamplers(rp, 0, &smooth, 1);
+            fs_bind(rp, &smooth, 1);
             rect(cmd, rp, 0, 0, (float)f->w, (float)f->h, f);
         }
     }
@@ -3340,7 +3364,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
         SDL_GPUBufferBinding two[2] = { { b_vert, 0 }, { b_mv, 0 } };
         SDL_BindGPUVertexBuffers(rp, 0, two, 2);
         SDL_GPUTextureSamplerBinding depth = { t_ds, smp_texel };
-        SDL_BindGPUFragmentSamplers(rp, 0, &depth, 1);
+        fs_bind(rp, &depth, 1);
         SDL_PushGPUVertexUniformData(cmd, 0, vu, sizeof vu);
         float mu[4] = { zs, mo == 2 ? MO_SHOW_STEPS : mo == 3 ? -1.0f : 0.0f, MO_DEPTH_NEAR, 0 };
         SDL_PushGPUFragmentUniformData(cmd, 0, mu, sizeof mu);
@@ -3418,7 +3442,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
         rp = SDL_BeginGPURenderPass(cmd, &ot, 1, NULL);
         SDL_BindGPUGraphicsPipeline(rp, pl_up);
         SDL_GPUTextureSamplerBinding from = { shown, shown == t_dlss ? smp_texel : smp_linear };
-        SDL_BindGPUFragmentSamplers(rp, 0, &from, 1);
+        fs_bind(rp, &from, 1);
         float uu[4] = { 1.0f / (float)ow, 1.0f / (float)oh, 0, 0 };
         SDL_PushGPUFragmentUniformData(cmd, 0, uu, sizeof uu);
         rect(cmd, rp, 0, 0, (float)f->w, (float)f->h, f);

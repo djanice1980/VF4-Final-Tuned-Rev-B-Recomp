@@ -15288,3 +15288,52 @@ nothing with them and the hosts act on them. The bottom hint reads Back in the p
 **Checks.** The Linux launcher and the Linux game on a hidden screen: into the page, down its rows,
 Esc back onto the Pipeline row, E from the page to Sound, Q back to Graphics. The README's two pictures
 are new. Not run: the mouse; a gamepad; the Windows programs (they build).
+
+## 170. DirectX 12 fell over: a sampler table across the heap's end (2026-12-15)
+
+**What was seen.** The maintainer's Windows game, 0.5.52 under Proton with DirectX 12: "The game ended with
+an error (code -1073741819)", an access violation, some fifteen seconds in, during the attract fight. The
+log just stops.
+
+**Where.** It came again on a hidden screen, with ray tracing off too. 0.5.50's game: five runs of five
+clean. 0.5.51 and 0.5.52: two of three fell over. Wine's trace (`WINEDEBUG=+seh`): a write past the end of
+mapped memory inside `d3d12core.dll`, called from SDL, called from `SDL_DrawGPUPrimitives` in `scene_lists`.
+And it followed section 166's layers (`--pixel-sort`): none, 5 of 5 clean; 4 layers, 3 of 3 clean; 8 (the
+release), about 2 of 3 fell over; 32, 3 of 3.
+
+**Why.** SDL's Direct3D 12 renderer (3.4.20, `D3D12_INTERNAL_WriteGPUDescriptors`) copies a pipeline's whole
+sampler table into a heap of 2048 samplers at every draw whose table changed, and takes a new heap only
+when the old one is full to the last entry before the copy; that a copy fits is not looked at (its own
+comment: "FIXME: need to error on overflow"). A table whose size divides 2048 leaves the heap exactly full,
+and the next copy takes a new one. To 0.5.50 the scene's fragment shader had four samplers. Section 166
+gave it two more: six does not divide 2048, so the 342nd copy in one command buffer starts at entry 2046
+and writes four entries past the heap. A plain frame does not make 342 copies; the layers' passes draw the
+translucent list again twice a layer, and a frame with much of it does.
+
+**The fix.** On Direct3D 12 every fragment shader that samples declares `FS_SAMPLERS` (8) samplers, and
+`fs_bind` fills them all, the ones a shader does not read with the empty texture: every copy is eight, and
+the heap is always left exactly full. SDL numbers a fragment shader's storage buffers after its samplers,
+so scene.frag.hlsl's two buffers moved from t6 and t7 to t8 and t9 (the one DXIL array rebuilt). Vulkan is
+as it was: nothing overruns there, and its compiled shaders name the buffers after six samplers.
+
+Two things this does not do. It does not make SDL check: a table of another size, from any other user of
+the same command buffer before the scene, would bring the fault back (SDL's own blit uses one sampler; the
+game blits after the scene, and a command buffer draws one scene). And SDL's other heap, 65536 views, has
+the same check: a scene's draw takes at most 12 there, and both heaps are changed together each 256
+copies, so it is never near its end.
+
+**The first try was wrong, and how it showed.** With the wider table and the shaders as they were, nothing
+fell over and every picture was wrong: white, without textures, on DirectX 12 (and noise on Vulkan, before
+Vulkan was left alone), because the buffers were where the shaders did not look. Only the pictures showed
+it.
+
+**Checks.** The Windows game under Proton on a hidden screen, on the Radeon: DirectX 12 at 8 layers five
+runs, at 32 layers three runs, and with the maintainer's settings (four times the size, ray tracing,
+SSAO, 16:9): none fell over. Its pictures at two moments of the attract fight are Vulkan's (one pixel's
+one step apart), the same in every run and at 8 and 32 layers; the Windows game's Vulkan pictures are the
+Linux game's to the pixel. Not run: Windows itself; an NVIDIA card.
+
+**Why the release check let it through.** It ran the DirectX 12 game once a release, and that run passed
+three times (0.5.51 once, 0.5.52 twice). The released 0.5.52 game run again the same way fell over in two
+runs of four: which frames are drawn depends on timing, and with them whether one has 342 copies. One run
+was not a check of this. The DirectX 12 case is to run several times, and once with 32 layers.
