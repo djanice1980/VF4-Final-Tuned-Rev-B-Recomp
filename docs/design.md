@@ -15642,3 +15642,54 @@ traced frame (9.51 before) and High 6.69 (16.01 before), with no frame left out 
 0 or 1 of 600 in the last three 10 s lines); Vulkan in the same session 3.49 and 7.18. By the chip's
 clock DirectX 12 builds the ray structures in 1.05 ms where Vulkan takes 0.44, and traces High's rays
 in 3.60 ms where Vulkan takes 4.54. No pictures were compared on this card.
+
+## 178. Rows that rest: one rule for a setting that does nothing now (2026-12-16)
+
+**What was wrong.** A row whose setting did nothing with the others as they were was greyed in some cases
+and not in others, and what a greyed row did differed between the two menus. Ray tracing quality stayed
+bright and changed with Ray tracing off. The game's menu left a greyed row alone on Left and Right; the
+launcher's Settings changed it all the same (Internal resolution with the Software renderer, Screen mode
+outside Exclusive, Volume with the sound off, GPU with DirectX 12). And each menu had its own list of which
+rows the Software renderer leaves out, for the note.
+
+**The rule.** `option_rests(settings, option)` in `options.c` says why a row does nothing now, in a sentence,
+or NULL. `option_row` greys such a row; both menus leave a greyed row alone on Left, Right and a click, and
+show the sentence as the row's note:
+
+- Internal resolution, Upscaler, Ambient occlusion, Ray tracing, Ray tracing quality, Lighting, GPU: the
+  Software renderer does not use them.
+- Ray tracing quality: Ray tracing is off (new).
+- GPU: with DirectX 12 the system chooses the card.
+- Screen mode: only Fullscreen Exclusive uses it.
+- Volume, Custom music volume: the sound is off.
+- VRR: in a window (new). Picture handed over: in a window (new), with Fullscreen Exclusive, with Software,
+  and where it cannot be done at all. A key takes the game's window to fullscreen without the Fullscreen
+  setting changing, so the game tells the rule what its window is now (`options_gfx.full_now`); the
+  launcher, which has no game window, goes by the setting. VRR's text lost three lines so that the note
+  fits under it in the launcher's panel.
+
+The game's menu knows more than the settings for three rows and goes by that (`menu.c`'s `rests`): the two
+volumes by the sound this run started with (Sound is read at the start), GPU by the graphics API the run
+draws through, and, new, Player 1 card and Player 2 card rest while Card units are off, unless Card units
+was turned off in this menu and the running units still read cards. The launcher goes by the row itself
+(`option_row`'s `off`), which also holds an Upscaler row with nothing to choose from.
+
+**Left bright on purpose.** Ambient occlusion with Ray tracing on: a traced frame leaves the occlusion out
+(the rays bring their own), but a card that cannot trace still draws it, and the settings cannot tell which
+card that is. The row says so in its note instead ("Not used while ray tracing draws..."). Frame limiter's 90 to
+240 without interpolation, and interpolation with Frame skip: these are values of a row, not rows, and
+their notes say what is used instead.
+
+**Checked.** The launcher drawn off screen, a home and a stand-in game of its own a case
+(`work/sync-kit/s178rests.sh`): Ray tracing quality with Ray tracing off is grey and stays Medium after
+Right Right, with its note; with Ray tracing on, Right takes it to High. With Software: Internal
+resolution, Ray tracing and Ray tracing quality grey and unmoved; GPU grey on the Pipeline page. Screen
+mode in a window grey and unmoved; Volume with the sound off unmoved, with the sound on 50 to 70 after two
+steps; Ambient occlusion with Ray tracing on bright, its note there, and Right changes it. The Linux game on
+a Radeon 8060S under a hidden screen (`s178menu.sh`): the same quality row grey and unmoved, alive in the
+same menu once Ray tracing is turned on, and Right moves it; with Card units off the two card rows grey,
+unmoved, with their note; and in a window VRR grey and unmoved with its note, alive once Fullscreen is taken
+to Borderless in the same menu, and Right turns it on. The launcher: VRR grey and unmoved with Fullscreen
+Off, On after Right with Fullscreen on. Not run: the Windows programs (they build), a mouse click on a
+greyed row, and Picture handed over where it can be used (the Linux game on Wayland; both test screens
+show its "Not used here" case only).

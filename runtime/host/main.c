@@ -3876,6 +3876,7 @@ static void place_look(void)
         g.handover_can = handover_can();
         g.handover_now = handover_is;
         g.by_system = d3d12_now;        /* section 168 */
+        g.full_now = window_full;       /* section 178 */
         options_gfx_set(&g);
     }
     if (!place_is.known)

@@ -3357,6 +3357,14 @@ static void st_change(int o, int d)
             pipe_open();    /* a click on either half of the row too */
         return;
     }
+    /* section 178: a greyed row never changes (a row that rests, and an upscaler row with nothing to choose) */
+    {
+        ui_row r;
+        char v[160];
+        option_row(&st, o, &r, v, sizeof v);
+        if (r.off)
+            return;
+    }
     int up_before = st.upscaler;     /* section 171: a row that offers nothing asks nothing */
     option_change(&st, o, d);
     if (o == OPT_DISPLAY)
@@ -4631,12 +4639,10 @@ static void draw_settings(void)
         int o = tab_rows[st_tab][st_row];
         const char *note = NULL;
         static char whole[2 * GPU_NAME_MAX + DISPLAY_NAME_MAX + 500];
-        if ((o == OPT_GPU || o == OPT_SCALE || o == OPT_OCCLUSION || o == OPT_RAYTRACING || o == OPT_RAYQUALITY ||
-             o == OPT_UPSCALER || o == OPT_LIGHTING) &&
-            st.renderer != RENDERER_GPU)
-            note = "The Software renderer does not use it.";     /* as the game's menu says */
-        else if (o == OPT_SCREENMODE && st.fullscreen != FULLSCREEN_EXCLUSIVE)
-            note = "Only Fullscreen Exclusive uses it.";
+        /* section 178: why a greyed row rests, as the game's menu says (GPU with DirectX 12: renderer_note
+         * below names the card) */
+        if (option_rests(&st, o) && !(o == OPT_GPU && st.renderer == RENDERER_GPU && renderer_note(o, whole, sizeof whole)))
+            note = option_rests(&st, o);
         else if (o == OPT_SCREENMODE && st.fullscreen == FULLSCREEN_EXCLUSIVE)
             note = "The game's alone: the launcher stays borderless.";
         else if (renderer_note(o, whole, sizeof whole))

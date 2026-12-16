@@ -230,6 +230,24 @@ static int wrap(int v, int d, int n)
 }
 
 /* Left/Right (d -1, +1) on an option; MENU_LIVE when it applies at once */
+static int later(int id);
+
+/* Section 178: why the row does nothing now, or NULL: options.h's rule, and what this run knows past the
+ * settings. Such a row is greyed, Left and Right leave it alone, and its note says this */
+static const char *rests(int id)
+{
+    if (id >= OPT_COUNT)
+        return NULL;
+    if (id == OPT_VOLUME || id == OPT_MUSICVOLUME)      /* the sound this run started with, not the next one's */
+        return run.sound ? NULL : "Sound is off: turn it on below, for the next start.";
+    if (id == OPT_GPU && s->renderer == RENDERER_GPU)   /* DirectX 12 draws: the chip is Windows' choice (section 103) */
+        return run.d3d12_now && *run.d3d12_now ? "With DirectX 12, Windows chooses the graphics chip." : NULL;
+    /* the units this run started with read the cards: a change of Card units waits for the next start */
+    if ((id == OPT_CARD1 || id == OPT_CARD2) && !s->cards && !later(OPT_CARDS))
+        return "Card units are off (below): the game uses no card.";
+    return option_rests(s, id);
+}
+
 static int change(int d)
 {
     int id = row_id(row);
@@ -244,16 +262,8 @@ static int change(int d)
         gu_press();
     if (id >= OPT_COUNT)
         return MENU_STAY;
-    if ((id == OPT_VOLUME || id == OPT_MUSICVOLUME) && !run.sound)
-        return MENU_STAY;
-    if ((id == OPT_SCALE || id == OPT_GPU || id == OPT_OCCLUSION || id == OPT_RAYTRACING || id == OPT_RAYQUALITY ||
-         id == OPT_UPSCALER || id == OPT_LIGHTING) &&
-        s->renderer != RENDERER_GPU)
-        return MENU_STAY;
-    if (id == OPT_GPU && run.d3d12_now && *run.d3d12_now)
-        return MENU_STAY;           /* DirectX 12 draws: the chip is Windows' choice (section 103) */
-    if (id == OPT_SCREENMODE && s->fullscreen != FULLSCREEN_EXCLUSIVE)
-        return MENU_STAY;           /* Exclusive's alone (section 86) */
+    if (rests(id))
+        return MENU_STAY;           /* section 178 */
     option_change(s, id, d);
     return id == OPT_PICTURE || id == OPT_FILTER || id == OPT_FULLSCREEN || id == OPT_WINDOW || id == OPT_VOLUME || id == OPT_MUSICVOLUME ||
                    id == OPT_SCREENMODE || id == OPT_STATS ||
@@ -1007,12 +1017,9 @@ static void about_of(int id, const char **title, const char **text, const char *
         else if ((id == OPT_VOLUME || id == OPT_MUSICVOLUME) && run.no_device)
             *note = "No sound: no audio device could be opened when the game started. Check the PC's sound "
                     "output, then quit and start the game again.";
-        else if ((id == OPT_VOLUME || id == OPT_MUSICVOLUME) && !run.sound)
-            *note = "Sound is off: turn it on below, for the next start.";
-        else if ((id == OPT_SCALE || id == OPT_GPU || id == OPT_OCCLUSION || id == OPT_RAYTRACING || id == OPT_RAYQUALITY ||
-                  id == OPT_UPSCALER || id == OPT_LIGHTING) &&
-                 s->renderer != RENDERER_GPU)
-            *note = "The Software renderer does not use it.";
+        /* section 178 (GPU with DirectX 12: its own note below names the chip) */
+        else if (rests(id) && !(id == OPT_GPU && s->renderer == RENDERER_GPU))
+            *note = rests(id);
         else if (id == OPT_UPSCALER && (un = option_note(s, id, up_note, sizeof up_note)) != NULL)
             *note = un;     /* section 171: why the row is not what was saved */
         else if ((id == OPT_RENDERER || id == OPT_GPU || id == OPT_SCALE) && s->renderer == RENDERER_GPU &&
@@ -1062,13 +1069,11 @@ static void about_of(int id, const char **title, const char **text, const char *
             if (mn[0])
                 *note = mn;
         }
-        else if (id == OPT_SCALE || id == OPT_RAYQUALITY || id == OPT_PROFILE) {
+        else if (id == OPT_SCALE || id == OPT_RAYQUALITY || id == OPT_PROFILE || id == OPT_OCCLUSION) {
             /* what a profile sets; the size that ray tracing traces (docs/design.md section 107) */
             static char pn[200];
             *note = option_note(s, id, pn, sizeof pn);
         }
-        else if (id == OPT_SCREENMODE && s->fullscreen != FULLSCREEN_EXCLUSIVE)
-            *note = "Only Fullscreen Exclusive uses it.";
         else if (id == OPT_FULLSCREEN && refresh_text())
             *note = refresh_text();
         else if (options[id].at_start)
@@ -1350,9 +1355,11 @@ void menu_draw(SDL_Renderer *r, int pw, int ph, SDL_Texture *backdrop)
                 w->later = options[id].at_start && later(id);
                 if (id == OPT_CREDITS || id == OPT_NETWORK || id == OPT_REGION || id == OPT_RENDERER)
                     w->later = later(id);
-                if (id == OPT_GPU)      /* off while Windows chooses the chip: the run draws through DirectX 12 */
-                    w->off = s->renderer != RENDERER_GPU || (run.d3d12_now && *run.d3d12_now);
-                if ((id == OPT_VOLUME || id == OPT_MUSICVOLUME) && !run.sound)
+                /* section 178. (These three by what the run knows: rests. The others keep what option_row
+                 * greyed besides: an upscaler row with nothing to choose from) */
+                if (id == OPT_GPU || id == OPT_VOLUME || id == OPT_MUSICVOLUME)
+                    w->off = rests(id) != NULL;
+                else if (rests(id))
                     w->off = 1;
                 continue;
             }

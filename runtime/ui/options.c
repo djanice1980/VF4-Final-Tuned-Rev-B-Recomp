@@ -131,12 +131,12 @@ const option_info options[OPT_COUNT] = {
                       "evener where pictures reach the screen slowly. Auto: Off; 60 with VRR in use, or "
                       "where another graphics card drives the screen. 90 to 240: with interpolation, that "
                       "many a second on a faster screen; else as 60.", 0 },
+    /* nine lines in the launcher's panel at most, for the note under it (section 178: why it rests) */
     [OPT_VRR] = { "VRR",
                   "Turn this on when the screen's variable refresh rate (G-Sync, FreeSync, HDMI VRR) is on in "
-                  "the system for fullscreen windows: the game cannot ask. Each frame is then handed over "
-                  "once, at the game's own 60 a second, and the screen follows: no frame is passed over or "
-                  "shown again. Fullscreen only. A screen whose top rate is under 63 Hz has no room for it: "
-                  "Frame pacing is used there.", 0 },
+                  "the system: the game cannot ask. Each frame is then handed over once, 60 a second, and "
+                  "the screen follows. Fullscreen only. A screen that "
+                  "tops out under 63 Hz has no room for it.", 0 },
     [OPT_SKIP] = { "Frame skip",
                    "Off: every picture is drawn, 60 a second. Every other frame: the game keeps its full speed "
                    "and its timing, and every second picture is drawn, 30 a second. Try it if the game runs in "
@@ -319,7 +319,7 @@ void options_display_names(const char *const *names, int n)
     display_n = n;
 }
 
-static options_gfx gfx = { NULL, NULL, 0, -1, 0, 0, 0, 0.0f, 0, NULL, 0 };
+static options_gfx gfx = { NULL, NULL, 0, -1, 0, 0, 0, 0.0f, 0, NULL, 0, NULL };
 
 void options_gfx_set(const options_gfx *g)
 {
@@ -455,6 +455,46 @@ static int profile_of(const settings *s)
     return t.profile;
 }
 
+/* the game is, or will be, in a window (options_gfx's full_now) */
+static int in_window(const settings *s)
+{
+    return gfx.full_now ? !gfx.full_now() : !settings_fullscreen_wanted(s);
+}
+
+const char *option_rests(const settings *s, int o)
+{
+    static const char soft[] = "The Software renderer does not use it.";
+    int gpu = s->renderer == RENDERER_GPU;
+    switch (o) {
+    case OPT_SCALE:
+    case OPT_LIGHTING:
+    case OPT_UPSCALER:
+    case OPT_OCCLUSION:     /* (not by Ray tracing: a card that cannot trace still draws it. option_note says) */
+    case OPT_RAYTRACING:
+        return gpu ? NULL : soft;
+    case OPT_RAYQUALITY:
+        return !gpu ? soft : s->raytracing == RAYTRACING_OFF ? "Ray tracing is off: turn it on to choose its quality." : NULL;
+    case OPT_GPU:           /* with DirectX 12 the chip is Windows' choice (section 103) */
+        return !gpu ? soft
+               : directx_offered && s->graphics == GRAPHICS_DIRECTX ? "With DirectX 12 the system chooses the graphics card."
+               : NULL;
+    case OPT_SCREENMODE:
+        return s->fullscreen == FULLSCREEN_EXCLUSIVE ? NULL : "Only Fullscreen Exclusive uses it.";
+    case OPT_VOLUME:
+    case OPT_MUSICVOLUME:
+        return s->sound ? NULL : "Sound is off: turn it on to set the volume.";
+    case OPT_VRR:
+        return in_window(s) ? "Fullscreen only: a window does not use it." : NULL;
+    case OPT_HANDOVER:
+        return !gfx.handover_can ? "Not used here: only the Linux game on Wayland can do it."
+               : !gpu ? soft
+               : s->fullscreen == FULLSCREEN_EXCLUSIVE ? "Not used: Fullscreen Exclusive hands over its Screen mode."
+               : in_window(s) ? "Borderless fullscreen only: a window does not use it."
+               : NULL;
+    }
+    return NULL;
+}
+
 void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
 {
     static const char *const fs[] = { "Auto", "Off", "Borderless window", "Exclusive" };
@@ -488,7 +528,6 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
     case OPT_LIGHTING: {
         static const char *const lt[LIGHTINGS] = { "CPU", "GPU" };
         SDL_strlcpy(buf, lt[s->lighting], n);
-        row->off = s->renderer != RENDERER_GPU;     /* (the Software renderer does not use it) */
         break;
     }
     case OPT_STATS: {
@@ -509,7 +548,6 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
     case OPT_OCCLUSION: {
         static const char *const oc[OCCLUSIONS] = { "Off", "SSAO" };
         SDL_strlcpy(buf, oc[s->occlusion], n);
-        row->off = s->renderer != RENDERER_GPU;     /* (the Software renderer does not use it) */
         break;
     }
     case OPT_UPSCALER: {
@@ -517,20 +555,18 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
                                                    "FSR Quality", "FSR Balanced", "FSR Performance" };
         /* section 171: one the drawing card cannot run is not shown (it stays saved) */
         SDL_strlcpy(buf, up[up_offered(s, s->upscaler) ? s->upscaler : UPSCALER_OFF], n);
-        row->off = s->renderer != RENDERER_GPU || !up_any(s);   /* (Software does not use it) */
+        row->off = !up_any(s);      /* (nothing to choose from here; Software: option_rests) */
         break;
     }
     case OPT_RAYTRACING: {
         static const char *const rt[RAYTRACINGS] = { "Off", "On" };
         /* DirectX 12 where it is not offered: the game draws without (the hosts set it to off on reading) */
         SDL_strlcpy(buf, rt[s->raytracing], n);
-        row->off = s->renderer != RENDERER_GPU;     /* (the Software renderer does not use it) */
         break;
     }
     case OPT_RAYQUALITY: {
         static const char *const rq[RAYQUALITIES] = { "Low", "Medium", "High" };
         SDL_strlcpy(buf, rq[s->rayquality], n);
-        row->off = s->renderer != RENDERER_GPU;     /* (the Software renderer does not use it) */
         break;
     }
     case OPT_CARD1:
@@ -551,7 +587,6 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
         else        /* one the display does not list: its nearest is taken, and the row says so */
             SDL_snprintf(buf, n, "%d x %d, %s Hz%s", w, h, at + 1,
                          !mode_n || name_in(mode_names, mode_n, s->screenmode) >= 0 ? "" : " (nearest)");
-        row->off = s->fullscreen != FULLSCREEN_EXCLUSIVE;
         break;
     }
     case OPT_WINDOW: {
@@ -581,7 +616,6 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
         break;
     case OPT_SCALE:
         SDL_snprintf(buf, n, "%d x %d", settings_picture_width(s->picture) * s->scale, 480 * s->scale);
-        row->off = s->renderer != RENDERER_GPU;
         break;
     case OPT_GFX_DRAWS:
         row->kind = UI_ROW_TEXT;
@@ -608,7 +642,6 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
     case OPT_HANDOVER: {
         static const char *const ho[HANDOVERS] = { "Auto", "The screen's size", "The internal size" };
         SDL_strlcpy(buf, ho[s->handover], n);
-        row->off = !gfx.handover_can || s->renderer != RENDERER_GPU;
         break;
     }
     case OPT_GPU:
@@ -616,8 +649,6 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
             SDL_strlcpy(buf, "Auto", n);    /* which GPU that is: option_note */
         else
             SDL_snprintf(buf, n, name_in(gpu_names, gpu_n, s->gpu) >= 0 ? "%s" : "Not connected: %s", s->gpu);
-        /* with DirectX 12 the chip is Windows' choice (section 103) */
-        row->off = s->renderer != RENDERER_GPU || (directx_offered && s->graphics == GRAPHICS_DIRECTX);
         break;
     case OPT_DISPLAY:
         if (!s->display[0])
@@ -630,15 +661,15 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
     case OPT_VOLUME:
         row->kind = UI_ROW_SLIDER;
         row->level = s->volume;
-        row->off = !s->sound;
         break;
     case OPT_MUSICVOLUME:
         row->kind = UI_ROW_SLIDER;
         row->level = s->music_volume;
-        row->off = !s->sound;
         break;
     case OPT_PROFILE: SDL_strlcpy(buf, settings_profile_text[profile_of(s)], n); break;
     }
+    if (option_rests(s, o))     /* section 178 */
+        row->off = 1;
 }
 
 /* ray tracing as the game will take it: on with the GPU renderer, and not DirectX 12's where that
@@ -677,6 +708,14 @@ const char *option_note(const settings *s, int o, char *buf, size_t n)
             SDL_snprintf(buf, n, "DLSS needs an NVIDIA RTX card. %s stays saved.", kept[s->upscaler]);
         else
             SDL_snprintf(buf, n, "%s is not this game's to run.", kept[s->upscaler]);
+        return buf;
+    }
+    if (o == OPT_OCCLUSION) {
+        /* section 178 (gpu_render.c: the occlusion out of the depth buffer is left out of a traced frame) */
+        if (!tracing(s) || s->occlusion == OCCLUSION_OFF)
+            return NULL;
+        SDL_strlcpy(buf, "Not used while ray tracing draws: its rays bring their own. A card that cannot trace "
+                    "still uses it.", n);
         return buf;
     }
     if (o == OPT_GFX_DRAWS) {
@@ -746,12 +785,8 @@ const char *option_note(const settings *s, int o, char *buf, size_t n)
         SDL_snprintf(buf, n, "Every picture crosses from one card to the other.%s%s", pictures, size);
     } else if (o == OPT_HANDOVER) {
         int w = 0, h = 0;
-        if (!gfx.handover_can)
-            SDL_strlcpy(buf, "Not used here: only the Linux game on Wayland can do it.", n);
-        else if (s->renderer != RENDERER_GPU)
-            SDL_strlcpy(buf, "The Software renderer does not use it.", n);
-        else if (s->fullscreen == FULLSCREEN_EXCLUSIVE)
-            SDL_strlcpy(buf, "Not used: Fullscreen Exclusive hands over its Screen mode.", n);
+        if (option_rests(s, o))     /* (section 178: the hosts show that sentence) */
+            return NULL;
         else if (gfx.handover_now && SDL_sscanf(gfx.handover_now, "%dx%d", &w, &h) == 2)
             SDL_snprintf(buf, n, "In use: %d x %d is handed over, and the system brings it up to the screen.", w, h);
         else if (s->handover == HANDOVER_AUTO && gfx_across() == 0)

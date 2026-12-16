@@ -32,6 +32,12 @@ extern const option_info options[OPT_COUNT];
 /* the row of option o in s: buf (n bytes) holds its value's text */
 void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n);
 
+/* Section 178: why option o does nothing with the settings as they are (a sentence for the description
+ * panel's note), or NULL when it does something. option_row greys such a row, and the hosts leave it alone
+ * on Left and Right: a greyed row never changes. (The game's menu knows more than the settings for a few
+ * rows, the sound and the graphics API the run started with: menu.c's rests) */
+const char *option_rests(const settings *s, int o);
+
 /* Left (d -1) or Right (+1) on option o */
 void option_change(settings *s, int o, int d);
 
@@ -91,6 +97,8 @@ typedef struct options_gfx {
     const char *handover_now;   /* the game: the size handed over now, "WxH"; "" the screen's own; NULL: not said (the launcher) */
     int by_system;          /* section 168: DirectX 12: the system chooses the drawing card, the GPU row does not.
                              * With draws not known: it is chosen when the game starts and cannot be asked here */
+    int (*full_now)(void);  /* section 178: the game: 1 while its window is fullscreen (a key can take it there
+                             * without the Fullscreen setting changing). NULL (the launcher): by that setting */
 } options_gfx;
 void options_gfx_set(const options_gfx *g);
 
