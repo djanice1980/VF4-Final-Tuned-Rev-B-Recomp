@@ -450,7 +450,13 @@ the game's 60 frames a second meet the screen's refresh.
   game's menu says why. It rests on a PC that does not keep up: when
   the game's frames reach the screen at a rate under 30 a second (over
   the last 120 of them), no pictures are drawn between, until the rate
-  without them shows that 30 would be kept with them. With Frame limiter at 90, 120, 144, 180 or 240 it
+  without them shows that 30 would be kept with them. Where fewer
+  pictures reach the screen than it refreshes (heavy settings, or an
+  external graphics card whose pictures cross to the screen's own chip
+  too slowly), each picture has the scene as far on as the time that
+  went by since the one before, so the motion stays even at whatever
+  rate the pictures come
+  ([design.md s181](docs/design.md#181-interpolations-step-by-the-clock-2026-12-16)). With Frame limiter at 90, 120, 144, 180 or 240 it
   draws that many pictures a second and no more (below). The fighters'
   shadows and the 2D layer (bars, names, flares) are drawn between the
   two frames as well. With ray tracing the rays are sent once a frame of
@@ -852,7 +858,7 @@ renderer and the same picture through Windows' DirectX 12 in place of
 Vulkan, for a PC whose graphics driver gives trouble with Vulkan. It is
 never chosen for you. Between Vulkan and DirectX 12 the game chooses as it
 starts, so that change is marked for the next start; with DirectX 12
-Windows chooses the graphics chip, and the GPU row rests
+a change of the GPU row waits for the next start too
 ([design.md s103](docs/design.md#103-the-gpu-renderer-through-directx-12-the-players-choice-2026-11-27)). A GPU
 the game has drawn on stays open in the game until it quits, also after
 you choose another
@@ -1095,7 +1101,13 @@ menu or the launcher; `--gpu direct3d12` for one run). It is the same
 renderer with the same shaders in DirectX's language, and its picture is
 Vulkan's to the pixel where it was compared. The game takes it as it
 starts and keeps it for the run: the software picture is then shown
-through DirectX 12 too, and Windows chooses the graphics chip. If
+through DirectX 12 too. The graphics card is the one the GPU row names
+where DirectX can be given it: Windows offers a program its
+high-performance card and its low-power one, not a card by name, so on a
+PC with two cards either can be had, and with three the middle one
+cannot (Vulkan takes any). Under Proton the card is had by its name.
+With GPU on Auto, or a card that cannot be had, Windows chooses (its
+high-performance card), and the GPU row's note says so. If
 DirectX 12 cannot start, the run draws through Vulkan and the menu says
 so; the setting is kept. Vulkan is the default, and nothing but your
 choice turns DirectX 12 on.

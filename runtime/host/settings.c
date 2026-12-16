@@ -969,7 +969,8 @@ int settings_save(const settings *s, const char *path)
         settings_rayquality_name[s->rayquality]);
     PUT("graphics = %s         # vulkan | directx: what the GPU renderer draws through. directx is DirectX 12\n"
         "                       # (Direct3D 12), for a PC whose graphics driver gives trouble with Vulkan:\n"
-        "                       # the picture is the same, and Windows chooses the graphics chip. It is the\n"
+        "                       # the picture is the same. The card is gpu's where DirectX can be given it (the\n"
+        "                       # system's fast card or its low-power one), else the system's choice. It is the\n"
         "                       # Windows game's alone (the native Linux game takes it as vulkan), and\n"
         "                       # nothing chooses it by itself\n",
         settings_graphics_name[s->graphics]);

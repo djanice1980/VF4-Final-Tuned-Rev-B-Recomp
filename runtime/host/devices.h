@@ -38,6 +38,18 @@ const gpu_info *gpus_find(const gpu_info *list, int n, const char *name);
  * 0: nothing to ask (not a Windows program) or no adapter. It asks the system and opens no device */
 int gpus_directx(char *name, size_t n, Uint32 *vendor, Uint32 *device);
 
+/* How DirectX 12 can be given the card g, one of gpus_list's (docs/design.md section 180). DXGI takes no
+ * card by name: it has a first card by "high performance" and one by "minimum power", and SDL's renderer
+ * opens the one or the other. So g is had where it is one of those two (told by its PCI ids), and under
+ * Wine or Proton, whose DirectX is DXVK's, where DXVK lists that card alone when told its name
+ * (gpus_directx_for sets that for this program; keep: it stays set, for the device to be opened with
+ * GPUS_DX_HIGH, until gpus_directx_filter_off). name (n bytes): the card as DXGI names it, with
+ * GPUS_DX_SYSTEM the one the system gives instead ("" none).
+ * GPUS_DX_LATER: not a Windows program, nothing to ask; the game asks when it starts (name: g's own). */
+enum { GPUS_DX_SYSTEM = -1, GPUS_DX_HIGH, GPUS_DX_LOW, GPUS_DX_FILTER, GPUS_DX_LATER };
+int gpus_directx_for(const gpu_info *g, int keep, char *name, size_t n);
+void gpus_directx_filter_off(void);
+
 /* How many graphics cards the system has now, counted cheaply (no Vulkan, no device opened: /sys/class/drm's
  * cards on Linux, DXGI's adapters on Windows), to notice one plugged in or out (docs/design.md section 171).
  * -1: cannot say */

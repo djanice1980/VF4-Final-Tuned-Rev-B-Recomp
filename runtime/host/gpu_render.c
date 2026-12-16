@@ -1752,7 +1752,7 @@ static float tw_step = 0.5f, tw_pos = 1.0f, tw_last = 1.0f;
 
 void gpu_render_tween_step(float step)
 {
-    tw_step = step < 0.05f ? 0.05f : step > 1.0f ? 1.0f : step;
+    tw_step = step < 0.05f ? 0.05f : step > 4.0f ? 4.0f : step;     /* (over 1: section 181) */
 }
 
 int gpu_render_tween_ready(void)
@@ -3604,9 +3604,16 @@ SDL_GPUTexture *gpu_render_frame(SDL_GPUCommandBuffer *cmd, Uint32 *w, Uint32 *h
             t_now = tw_pos < 1.0f - TW_NEAR ? tw_pos : 1.0f;
             t_prev = tw_last;
         } else if (got >= 0) {
-            t_now = tw_hold >= 0 ? tw_pos - 1.0f : tw_step;
+            /* (tw_pos is 1 where no frame is in hand: what is over is the step.) Section 181: a step can be
+             * longer than a frame now. Past the next frame's own place too, with two waiting, the newest is
+             * taken at what is over that; with one, the place stops at that frame as it is */
+            t_now = tw_pos - 1.0f;
+            if (t_now > 1.0f + TW_NEAR && got > 0)
+                t_now -= 1.0f;
             if (!(t_now < 1.0f - TW_NEAR))
                 t_now = 1.0f;
+            if (t_now < 0.05f)
+                t_now = 0.05f;
             t_prev = tw_hold >= 0 ? tw_last - 1.0f : 0.0f;
             tw_hold = -1;
         }

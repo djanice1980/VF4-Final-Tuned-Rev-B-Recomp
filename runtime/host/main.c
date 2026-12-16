@@ -2636,6 +2636,7 @@ static const char *gpu_names[GPUS_MAX];
 static int gpus_n = -1;                 /* -1: not listed yet */
 static char gpu_now[GPU_NAME_MAX];      /* the GPU the GPU renderer draws on ("": none, Software) */
 static int d3d12_now;                   /* it draws through Direct3D 12 (section 103) */
+static int d3d12_system;                /* and on the system's choice of card, not the GPU setting's (section 180) */
 static const rt_backend *raytracing_wanted(void);
 
 /* Vulkan's GPUs, listed once (at the start for a GPU chosen by name, else
@@ -2728,6 +2729,42 @@ static SDL_GPUDevice *gpu_open_named(const gpu_info *g)
 
 static const char *gpu_driver;          /* --gpu: SDL_GPU's driver (NULL: Vulkan, else SDL's choice) */
 static int no_direct3d12;               /* --no-direct3d12 */
+
+/* Section 180: the Direct3D 12 device of the player's choice, on the card the GPU setting named as the game
+ * started where DirectX can be given it (gpus_directx_for: as its high-performance card, its low-power
+ * one, or under Proton the only one listed), else on the system's choice, as with Auto. It is the run's:
+ * dx_way says how it was had, GPUS_DX_SYSTEM where it is the system's choice. */
+static int dx_way = GPUS_DX_SYSTEM;
+static SDL_GPUDevice *d3d12_open(void)
+{
+    char dxname[GPU_NAME_MAX] = "";
+    dx_way = GPUS_DX_SYSTEM;
+    if (start_cfg.gpu[0]) {
+        gpus_need();
+        const gpu_info *g = gpus_find(gpus, gpus_n, start_cfg.gpu);
+        if (!g)
+            logf_("settings: GPU \"%s\" is not here: DirectX 12 on the system's choice (the setting is kept)",
+                  start_cfg.gpu);
+        else if ((dx_way = gpus_directx_for(g, 1, dxname, sizeof dxname)) == GPUS_DX_SYSTEM)
+            logf_("GPU: DirectX 12 cannot be given %s: it is neither the system's high-performance card nor its "
+                  "low-power one. The system's choice instead (%s); with Vulkan the GPU setting chooses any card",
+                  g->name, dxname[0] ? dxname : "no card");
+        else
+            logf_("GPU: DirectX 12 on the card chosen, %s: %s", g->name,
+                  dx_way == GPUS_DX_HIGH ? "the system's high-performance card"
+                  : dx_way == GPUS_DX_LOW ? "the system's low-power card"
+                                          : "the only card its DirectX lists when told that name (DXVK's filter)");
+    }
+    d3d12_watch();
+    SDL_PropertiesID p = SDL_CreateProperties();
+    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL_BOOLEAN, true);
+    SDL_SetStringProperty(p, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "direct3d12");
+    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_PREFERLOWPOWER_BOOLEAN, dx_way == GPUS_DX_LOW);
+    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false);
+    SDL_GPUDevice *d = SDL_CreateGPUDeviceWithProperties(p);
+    SDL_DestroyProperties(p);
+    return d;
+}
 static SDL_GPUDevice *gpu;              /* the window's device */
 /* The screen's hold, told from the graphics chip's (docs/design.md section 109). The swapchain makes
  * the window's thread wait for two things that look the same from outside: for the screen's next
@@ -3073,7 +3110,7 @@ static int video_open(void)
         if (!d && no_direct3d12)
             SDL_SetError("--no-direct3d12");
         else if (!d)
-            d = (d3d12_watch(), SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_DXIL, false, "direct3d12"));
+            d = d3d12_open();
         if (!d) {
             logf_("GPU: no Direct3D 12 device (%s): Vulkan instead (the setting is kept)", SDL_GetError());
             run_d3d12 = 0;
@@ -3089,7 +3126,8 @@ static int video_open(void)
             gpu = d;
             gpu_how = DEV_D3D12;
             use_gpu = 1;
-            why = " (DirectX 12, the player's choice)";
+            why = dx_way == GPUS_DX_SYSTEM ? " (DirectX 12, the player's choice; the card is the system's)"
+                                           : " (DirectX 12, the player's choice; the GPU chosen)";
         } else if (old) {
             /* it drew before in this run (an internal resolution that does not fit now): the software
              * picture through it, as with Vulkan when the GPU renderer starts on no GPU */
@@ -3216,6 +3254,7 @@ static int video_open(void)
         return -1;
     logf_("GPU driver: %s", SDL_GetGPUDeviceDriver(gpu));
     d3d12_now = use_gpu && !SDL_strcasecmp(SDL_GetGPUDeviceDriver(gpu), "direct3d12");
+    d3d12_system = d3d12_now && dx_way == GPUS_DX_SYSTEM;
     gpu_render_raytracing(raytracing_wanted(), cfg_.rayquality);     /* (the tracer of this way of drawing) */
     {
         /* which graphics driver, and its version: a fault of one driver's shows only on its PCs (section 83) */
@@ -3355,7 +3394,9 @@ static int video_changed(void)
     if (cfg_.renderer != video_for.renderer)
         return 1;
     /* (Vulkan or DirectX 12, settings' graphics, is the run's from its start: section 103) */
-    return cfg_.renderer == RENDERER_GPU && (cfg_.scale != video_for.scale || SDL_strcasecmp(cfg_.gpu, video_for.gpu));
+    /* (and with DirectX 12 so is the card: section 180) */
+    return cfg_.renderer == RENDERER_GPU &&
+           (cfg_.scale != video_for.scale || (!d3d12_now && SDL_strcasecmp(cfg_.gpu, video_for.gpu)));
 }
 
 /* the displays as last listed: their names and ids, for the menu's Display
@@ -3875,7 +3916,7 @@ static void place_look(void)
         g.hz = m ? m->refresh_rate : 0.0f;
         g.handover_can = handover_can();
         g.handover_now = handover_is;
-        g.by_system = d3d12_now;        /* section 168 */
+        g.by_system = d3d12_now && dx_way == GPUS_DX_SYSTEM;       /* sections 168 and 180 */
         g.full_now = window_full;       /* section 178 */
         options_gfx_set(&g);
     }
@@ -4049,6 +4090,9 @@ static void limit_note(int vrr, char *buf, size_t n)
 enum { SMOOTH_ON, SMOOTH_NOT_CHOSEN, SMOOTH_SOFTWARE, SMOOTH_SESSION, SMOOTH_LIMIT, SMOOTH_SKIP, SMOOTH_RAYS, SMOOTH_RATE,
        SMOOTH_SLOW };
 static float smooth_hz;
+static double step_even;        /* section 181: the step of a picture at every refresh (smooth_why); 0: none yet */
+static int step_fixed;          /* --tween-fixed */
+static unsigned step_timed;     /* pictures whose step was by the clock, not the even one */
 static int smooth_is = SMOOTH_NOT_CHOSEN, smooth_said = -1;
 static Uint64 smooth_looked;
 
@@ -4155,11 +4199,54 @@ static int smooth_why(void)
             double step = 1e9 / (double)frame_ns / (double)smooth_hz, n = SDL_round(1.0 / step);
             if (n >= 1 && SDL_fabs(step * n - 1.0) < 0.01)
                 step = 1.0 / n;
-            gpu_render_tween_step((float)step);
+            if (step_even != step || step_fixed)
+                gpu_render_tween_step((float)step);     /* (smooth_step goes on from it) */
+            step_even = step;
         }
     }
     smooth_is = why;
     return why;
+}
+
+/* Section 181: the step of the picture about to be drawn, by the clock. step_even above is right while a
+ * picture goes out at every refresh (or at each of the limiter's times). Where fewer do (the pictures
+ * cross to another card slower than the screen refreshes, or the drawing takes longer than a refresh), a
+ * fixed step has the scene fall behind the game, a frame is passed over to catch up, and that one picture
+ * jumps a whole frame further than the others: measured, 17 to 29 times a second. So the step is the time
+ * since the picture before, in frames of the game: the scene moves as far as the time that went by.
+ * The times between pictures are uneven where pictures miss refreshes (one refresh, then two), and a
+ * picture drawn now is shown about when the next is drawn, so the step is their average (step_avg), and
+ * what that leaves over or short of the time gone by (step_owed) is made up a tenth each picture. While
+ * the average is within 4% of the even step and no more than a quarter of a frame is owed, the even step
+ * is given unchanged: a PC that keeps up draws exactly what it drew before. --tween-fixed: the even step
+ * always, to compare. */
+static void smooth_step(void)
+{
+    static Uint64 last;
+    static double avg, owed;
+    Uint64 now = SDL_GetTicksNS();
+    if (smooth_is != SMOOTH_ON || step_fixed || !(step_even > 0)) {
+        last = 0;
+        return;
+    }
+    if (!last || now - last > 250000000ull) {       /* the first, or after a stop: from the even step again */
+        avg = step_even;
+        owed = 0;
+        last = now;
+        gpu_render_tween_step((float)step_even);
+        return;
+    }
+    double raw = (double)(now - last) / (double)frame_ns;
+    last = now;
+    avg += (raw - avg) * 0.1;
+    owed += raw;
+    double base = SDL_fabs(avg - step_even) < 0.04 * step_even ? step_even : avg;
+    double give = base == step_even && SDL_fabs(owed - step_even) < 0.25 ? step_even : base + 0.1 * (owed - base);
+    give = SDL_clamp(give, 0.05, 4.0);
+    owed -= give;
+    if (give != step_even)
+        step_timed++;
+    gpu_render_tween_step((float)give);
 }
 
 static void smooth_text(int why, char *buf, size_t n)
@@ -4276,6 +4363,7 @@ static void menu_show_as(int notice)
     r.refresh = screen_rate(NULL, NULL, NULL, &r.refresh_own);
     r.gpu_now = gpu_now;                /* as it is now: video_switch changes it while the menu is open */
     r.d3d12_now = &d3d12_now;
+    r.d3d12_system = &d3d12_system;
     r.deck = settings_steam_deck();
     r.session = in_session;
     r.join_code = in_session && session_role() == SESSION_HOST ? session_code : NULL;    /* the same values */
@@ -5311,6 +5399,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--motion") && v) motion_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween") && v) tween_test = (float)atof(argv[++i]);
         else if (!strcmp(a, "--tween-pace")) tween_pace_test = 1;
+        else if (!strcmp(a, "--tween-fixed")) step_fixed = 1;     /* section 181 */
         else if (!strcmp(a, "--tween-step") && v) gpu_render_tween_step((float)SDL_atof(argv[++i]));
         else if (!strcmp(a, "--tween-light") && v) tween_light_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween-shadows") && v) tween_vol_test = atoi(argv[++i]);
@@ -6708,6 +6797,7 @@ int main(int argc, char **argv)
                 show_pts = waiting ? wait_pts[waiting - 1] : 0;     /* the newest, at its own time */
             else if (!limit && last_sc && pacing == PACING_GAME)
                 upto = vsync_pick(wait_frame, wait_pts, waiting, 1);
+            smooth_step();
             pre_tex = gpu_render_frame(cmd, &pre_w, &pre_h, &pre_frame, upto);
             win_at(WIN_EARLIER);
             pre_ns = SDL_GetTicksNS() - t0;
@@ -6800,6 +6890,7 @@ int main(int argc, char **argv)
                     waiting = gpu_render_waiting(wait_frame, wait_pts);
                     upto = vsync_pick(wait_frame, wait_pts, waiting, 0);
                 }
+                smooth_step();
                 t = gpu_render_frame(cmd, &src_w, &src_h, &gf, upto);
             }
             if (sync_log && sc && t)
@@ -6998,6 +7089,9 @@ int main(int argc, char **argv)
                   "vertices were moved", (double)tween_test, twf, twc, twv ? 100.0 * (double)twm / (double)twv : 0.0);
         unsigned th, tf, tw, tmv;
         gpu_render_tween_pace_stats(&th, &tf, &tw, &tmv);
+        if (step_timed || step_fixed)     /* section 181 */
+            logf_("frame pacing: %u pictures between frames took their step from the clock, the others the even step%s",
+                  step_timed, step_fixed ? " (--tween-fixed: always the even step)" : "");
         if (tween_pace_test)    /* section 145, a test's */
             logf_("tween pace: %u frames drawn halfway, %u of them then as they are; %u frames drawn once (cuts, no "
                   "3D scene); %u second pictures' vectors point back to the halfway places", th, tf, tw, tmv);

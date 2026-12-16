@@ -15693,3 +15693,88 @@ to Borderless in the same menu, and Right turns it on. The launcher: VRR gray an
 Off, On after Right with Fullscreen on. Not run: the Windows programs (they build), a mouse click on a
 grayed row, and Picture handed over where it can be used (the Linux game on Wayland; both test screens
 show its "Not used here" case only).
+
+## 180. The GPU row with DirectX 12 (2026-12-16)
+
+**What was asked.** "I cannot change which card renders the game. I am forced to use nvidia": with
+Renderer at GPU (DirectX 12) the GPU row rested (sections 103, 168 and 178), the card was the system's
+high-performance one, and on a PC with an external card nothing else could be tried through DirectX.
+
+**What DirectX offers.** DXGI gives a program no card by name. It has a first card by "high performance"
+and a first by "minimum power" (`EnumAdapterByGpuPreference`), and SDL's Direct3D 12 renderer opens the one
+or the other (its low-power property). So a card can be had where it is one of those two.
+
+**Now.** `gpus_directx_for` (devices.c) asks DXGI for both and compares their PCI ids with the card the GPU
+setting names (one of Vulkan's list, as before). The game's Direct3D 12 device (`d3d12_open`, main.c) is
+opened with low power preferred or not accordingly. Under Wine or Proton, where DirectX is DXVK's, a card
+that is neither is tried a third way: DXVK lists one card alone when told its name
+(`DXVK_FILTER_DEVICE_NAME`, set for the game's own process and kept for the run; never over a filter
+somebody set already). With GPU on Auto, a card that is not connected, or one that cannot be had any of
+these ways (the middle one of three on Windows itself), the system chooses as before, and the log and the
+GPU row's note say so.
+
+The card is the run's from its start, as Vulkan or DirectX 12 is: a change of the GPU row in the game's menu
+is marked for the next start while DirectX 12 draws (a second Direct3D 12 device in one run was not tried).
+The row no longer rests (`option_rests`, `menu.c`'s `rests`). `options_gfx.by_system` now means that the
+system chose: Auto, or a card that could not be had. The launcher asks the same question on Windows; a
+launcher that is a Linux program, with a Windows game's settings, cannot ask and shows the named card as
+the one that draws (Proton's DirectX took it in the test below).
+
+**Checked** (`work/sync-kit/s180g.sh`, `s180l.sh`). The Windows game under Proton Experimental on a hidden
+screen, GPU naming the Radeon 8060S with an RTX 5070 Ti connected: "DirectX 12 on the card chosen ...: the
+system's low-power card", SDL's adapter is the Radeon, and the picture at vertical blank 2500 is Vulkan's on
+the same card byte for byte. The Linux launcher's Pipeline page, off screen: with the Radeon named the GPU
+row is bright and Draws the game names it; with Auto it reads "Chosen when the game starts" as before.
+Not run: the RTX card named (the high-performance way), the filter's way (no PC here needs it), Windows
+itself, the Windows launcher's rows, and the game's menu with the row changed during a run.
+
+## 181. Interpolation's step by the clock (2026-12-16)
+
+**Reported.** "Hitching on large sweeps, such as the scenery fly-in when a stage starts", with interpolation,
+at 70 to 90 pictures a second on a 120 Hz screen: the Windows game under Proton through DirectX 12 on an
+external RTX 5070 Ti, 4x, DLSS Quality, ray tracing High, the screen on the laptop's own Radeon. His log:
+"the presents come at 101.68 Hz; the screen refreshes at 120.00 Hz, so it is not the screen that holds
+them" (section 110's link), on the boot screens already.
+
+**Cause.** Section 149's step is the share of a frame that one refresh is (1/2 at 120 Hz), added at each
+call whatever time went by. That is right while a picture goes out at every refresh. Where fewer do, the
+scene's time runs slower than the game's, frames pile up, the newest is taken and the one before it is
+passed over: that one picture has the scene a frame and a half on, the others half a frame.
+
+**Measured** (`work/sync-kit/s180.sh`, `s180.py`: his settings, asked for by him on that card, a hidden
+3840 x 2160 screen at 120 Hz with its compositor on the Radeon; every present's frame and place from
+`--sync-log`; a fight nobody plays on stage 21):
+
+| where | pictures a second | frames of the game passed over a second | pictures over 1.2 frames from the one before, a second |
+|---|---|---|---|
+| attract sequence | 85 | 17.6 | 17.6 |
+| the stage's fly-in (vertical blanks 5393 to 5992) | 61 to 66 | 27 to 30 | 26 to 29 |
+| the fight | 50 to 57 | 11 to 28 | 11 to 26 |
+
+The camera's cuts were not it: 4 in the fly-in; the log's other 624 "cuts" were frames whose frame before
+was not drawn. With Frame limiter at 90 the attract sequence had 3.8 such pictures a second (84 came of
+the 90) and the fight as many as without (54 came).
+
+**The fix.** `smooth_step` (main.c), before each draw: the step is the time since the picture before, in
+frames of the game, so the scene moves as far as the time that went by. Not that time raw: where pictures
+miss refreshes the times alternate (one refresh, two), and a picture drawn now is on the screen about when
+the next is drawn. So the step is the average of the times (a tenth of each new one), and what that leaves
+over or short of the time gone by is made up a tenth a picture, so the scene's time cannot drift from the
+game's. While the average is within 4% of the even step and under a quarter of a frame is owed, the even
+step is given unchanged, and a PC that keeps up draws what it drew before. After a stop of a quarter second
+it starts from the even step again. `--tween-fixed` keeps the even step always, to compare.
+
+A step can now be longer than a frame (under 60 pictures a second; `gpu_render_tween_step` took 1 at most).
+In `gpu_render_frame`, past the next frame's own place with two frames waiting, the newest is drawn at
+what is over that; with one waiting the place stops at that frame as it is. With two waiting and the place
+short of the next frame's, the newest is taken as before: the scene was a frame behind, and that is
+caught up in one picture. Under 60 pictures a second frames are still passed over, as they must be.
+
+**Checked.** The Linux game on the Radeon, hidden screen at 120 Hz, 2x (`s181.sh`): 120 pictures a second,
+8 of 7,300 pictures between frames took their step from the clock, the steps all half a frame. The RTX
+run again, the same script: over its first 29 seconds, at 84.5 pictures a second, no frame of the game was
+passed over (before: 17.6 a second), every step about 0.71 of a frame, 2 pictures of 2,460 over 1.2
+frames. Then the external card's link went down (30 s in, on the mode select screen; the same script had
+run 166 s without that an hour before), so **the fly-in and the fight are not measured with the fix**, nor
+is anything on the maintainer's own screen. The Radeon at 4x with ray tracing High (`s181.sh`'s slow
+case) says little: 15 frames a second in the fight, interpolation resting most of the time.

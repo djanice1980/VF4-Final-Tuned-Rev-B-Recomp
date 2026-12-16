@@ -474,10 +474,8 @@ const char *option_rests(const settings *s, int o)
         return gpu ? NULL : soft;
     case OPT_RAYQUALITY:
         return !gpu ? soft : s->raytracing == RAYTRACING_OFF ? "Ray tracing is off: turn it on to choose its quality." : NULL;
-    case OPT_GPU:           /* with DirectX 12 the chip is Windows' choice (section 103) */
-        return !gpu ? soft
-               : directx_offered && s->graphics == GRAPHICS_DIRECTX ? "With DirectX 12 the system chooses the graphics card."
-               : NULL;
+    case OPT_GPU:           /* (with DirectX 12 too: section 180) */
+        return gpu ? NULL : soft;
     case OPT_SCREENMODE:
         return s->fullscreen == FULLSCREEN_EXCLUSIVE ? NULL : "Only Fullscreen Exclusive uses it.";
     case OPT_VOLUME:
@@ -731,8 +729,11 @@ const char *option_note(const settings *s, int o, char *buf, size_t n)
         }
         SDL_snprintf(buf, n, "%s%s%s", gfx.draws, gfx.external == 1 ? ": an external card (Thunderbolt or USB4)."
                      : gfx.external == 0 ? ": inside this PC." : ".",
-                     gfx.by_system ? " With DirectX 12, Windows chooses it (its high-performance card); GPU, below, "
-                                     "does not." : "");
+                     !gfx.by_system ? ""
+                     : s->gpu[0] ? " With DirectX 12, Windows chose it (its high-performance card): DirectX 12 "
+                                   "cannot be given the card that GPU, below, names."
+                                 : " With DirectX 12 and GPU, below, on Auto, Windows chooses it (its "
+                                   "high-performance card).");
         if (!gfx.by_system && s->gpu[0] && name_in(gpu_names, gpu_n, s->gpu) < 0 && SDL_strcasecmp(gfx.draws, s->gpu)) {
             size_t at = SDL_strlen(buf);
             SDL_snprintf(buf + at, n - at, " It draws in place of %s, which is not connected.", s->gpu);

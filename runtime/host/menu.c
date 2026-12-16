@@ -240,8 +240,6 @@ static const char *rests(int id)
         return NULL;
     if (id == OPT_VOLUME || id == OPT_MUSICVOLUME)      /* the sound this run started with, not the next one's */
         return run.sound ? NULL : "Sound is off: turn it on below, for the next start.";
-    if (id == OPT_GPU && s->renderer == RENDERER_GPU)   /* DirectX 12 draws: the chip is Windows' choice (section 103) */
-        return run.d3d12_now && *run.d3d12_now ? "With DirectX 12, Windows chooses the graphics chip." : NULL;
     /* the units this run started with read the cards: a change of Card units waits for the next start */
     if ((id == OPT_CARD1 || id == OPT_CARD2) && !s->cards && !later(OPT_CARDS))
         return "Card units are off (below): the game uses no card.";
@@ -969,6 +967,9 @@ static int later(int id)
     case OPT_SOUND: return s->sound != run.start.sound;
     /* Vulkan or DirectX 12 is the run's from its start (docs/design.md section 103); GPU or Software applies at once */
     case OPT_RENDERER: return s->renderer == RENDERER_GPU && s->graphics != run.start.graphics;
+    /* and with DirectX 12 so is the card it draws on (section 180) */
+    case OPT_GPU:
+        return s->renderer == RENDERER_GPU && run.d3d12_now && *run.d3d12_now && SDL_strcasecmp(s->gpu, run.start.gpu);
     }
     return 0;
 }
@@ -1033,9 +1034,19 @@ static void about_of(int id, const char **title, const char **text, const char *
             *note = "DirectX 12 could not start: the game is drawn through Vulkan for now. The game's log "
                     "(vf4ft.log) says why.";
         else if (id == OPT_GPU && run.d3d12_now && *run.d3d12_now) {
-            static char dn[GPU_NAME_MAX + 100];
-            SDL_snprintf(dn, sizeof dn, "With DirectX 12, Windows chooses the graphics chip: drawing on %s.",
-                         run.gpu_now);
+            /* section 180: the card is the run's from its start, the GPU setting's where DirectX can be given it */
+            static char dn[2 * GPU_NAME_MAX + 200];
+            if (later(id))
+                SDL_snprintf(dn, sizeof dn, "Changed: with DirectX 12 the card is taken the next time the game "
+                             "starts. Drawing on %s now.", run.gpu_now);
+            else if (!s->gpu[0])
+                SDL_snprintf(dn, sizeof dn, "Auto: with DirectX 12, Windows chooses the card. Drawing on %s.",
+                             run.gpu_now);
+            else if (run.d3d12_system && *run.d3d12_system)
+                SDL_snprintf(dn, sizeof dn, "DirectX 12 could not be given %s: drawing on Windows' choice, %s. "
+                             "GPU (Vulkan) can use any card.", s->gpu, run.gpu_now);
+            else
+                SDL_snprintf(dn, sizeof dn, "Drawing on %s now.", run.gpu_now);
             *note = dn;
         } else if (id == OPT_GPU) {
             /* the whole names: the row cuts a long one short (section 53: as it is now) */
@@ -1353,7 +1364,7 @@ void menu_draw(SDL_Renderer *r, int pw, int ph, SDL_Texture *backdrop)
             if (id < OPT_COUNT) {
                 option_row(s, id, w, vals[i], sizeof vals[i]);
                 w->later = options[id].at_start && later(id);
-                if (id == OPT_CREDITS || id == OPT_NETWORK || id == OPT_REGION || id == OPT_RENDERER)
+                if (id == OPT_CREDITS || id == OPT_NETWORK || id == OPT_REGION || id == OPT_RENDERER || id == OPT_GPU)
                     w->later = later(id);
                 /* section 178. (These three by what the run knows: rests. The others keep what option_row
                  * grayed besides: an upscaler row with nothing to choose from) */

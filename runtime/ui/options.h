@@ -95,7 +95,8 @@ typedef struct options_gfx {
     float hz;               /* and its rate */
     int handover_can;       /* Picture handed over can do something here: the Linux game on Wayland (section 163) */
     const char *handover_now;   /* the game: the size handed over now, "WxH"; "" the screen's own; NULL: not said (the launcher) */
-    int by_system;          /* section 168: DirectX 12: the system chooses the drawing card, the GPU row does not.
+    int by_system;          /* sections 168 and 180: DirectX 12, and the system chooses the drawing card: GPU is Auto,
+                             * or names a card DirectX 12 cannot be given.
                              * With draws not known: it is chosen when the game starts and cannot be asked here */
     int (*full_now)(void);  /* section 178: the game: 1 while its window is fullscreen (a key can take it there
                              * without the Fullscreen setting changing). NULL (the launcher): by that setting */

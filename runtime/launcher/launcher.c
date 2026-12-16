@@ -3299,9 +3299,13 @@ static const char *renderer_note(int o, char *buf, size_t n)
     if (ren_soft)
         SDL_snprintf(buf, n, "No GPU can draw the launcher's window: it uses Software for now (launcher.log says "
                      "why).");
-    else if (o == OPT_GPU && st.graphics == GRAPHICS_DIRECTX && directx_here())
-        SDL_snprintf(buf, n, dx_draws[0] ? "With DirectX 12, Windows chooses the game's graphics card: %s."
-                                         : "With DirectX 12, Windows chooses the game's graphics card.", dx_draws);
+    else if (o == OPT_GPU && st.graphics == GRAPHICS_DIRECTX && directx_here() && !st.gpu[0])
+        SDL_snprintf(buf, n, dx_draws[0] ? "Auto: with DirectX 12, Windows chooses the game's graphics card: %s."
+                                         : "Auto: with DirectX 12, Windows chooses the game's graphics card.", dx_draws);
+    else if (o == OPT_GPU && st.graphics == GRAPHICS_DIRECTX && directx_here() && dx_draws[0] && !gpu_gone)
+        /* section 180: a card DirectX 12 cannot be given */
+        SDL_snprintf(buf, n, "DirectX 12 cannot be given %s: the game would draw on Windows' choice, %s. GPU "
+                     "(Vulkan) can use any card.", st.gpu, dx_draws);
     else if (o == OPT_GPU && gpu_gone)
         return NULL;    /* section 168: not connected: the row's own note says so, and what draws meanwhile */
     else if (o != OPT_GPU || !ren_gpu[0])
@@ -4543,6 +4547,14 @@ static void devices_for_options(void)
             static char dx_name[GPU_NAME_MAX];
             int by_system = st.renderer == RENDERER_GPU && st.graphics == GRAPHICS_DIRECTX && directx_here();
             dx_name[0] = 0;
+            /* section 180: unless GPU names a card DirectX 12 can be given (asked the same way; a Linux
+             * launcher takes it that Proton's can, by the card's name) */
+            const gpu_info *named = by_system && st.gpu[0] ? gpus_find(gpus, gpu_n, st.gpu) : NULL;
+            char dx_got[GPU_NAME_MAX];
+            if (named && gpus_directx_for(named, 0, dx_got, sizeof dx_got) != GPUS_DX_SYSTEM) {
+                draws = named;
+                by_system = 0;
+            }
             if (by_system) {
                 Uint32 dv = 0, dd = 0;
                 draws = NULL;

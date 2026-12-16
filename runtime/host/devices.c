@@ -668,7 +668,9 @@ void gpus_place(const gpu_info *list, int n, SDL_DisplayID d, gpu_place *out)
 #define COBJMACROS
 #include <dxgi1_6.h>
 
-int gpus_directx(char *name, size_t n, Uint32 *vendor, Uint32 *device)
+/* the first adapter by "high performance", or by "minimum power" (lowpower): what SDL's renderer opens
+ * with low power preferred or not */
+static int dx_first(int lowpower, char *name, size_t n, Uint32 *vendor, Uint32 *device)
 {
     IDXGIFactory1 *f1 = NULL;
     IDXGIFactory6 *f6 = NULL;
@@ -677,7 +679,8 @@ int gpus_directx(char *name, size_t n, Uint32 *vendor, Uint32 *device)
     if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&f1)) || !f1)
         return 0;
     if (SUCCEEDED(IDXGIFactory1_QueryInterface(f1, &IID_IDXGIFactory6, (void **)&f6)) && f6) {
-        if (FAILED(IDXGIFactory6_EnumAdapterByGpuPreference(f6, 0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+        if (FAILED(IDXGIFactory6_EnumAdapterByGpuPreference(f6, 0, lowpower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
+                                                                             : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
                                                             &IID_IDXGIAdapter1, (void **)&a)))
             a = NULL;
         IDXGIFactory6_Release(f6);
@@ -700,6 +703,51 @@ int gpus_directx(char *name, size_t n, Uint32 *vendor, Uint32 *device)
     return ok;
 }
 
+int gpus_directx(char *name, size_t n, Uint32 *vendor, Uint32 *device)
+{
+    return dx_first(0, name, n, vendor, device);
+}
+
+/* Section 180. DXVK_FILTER_DEVICE_NAME is DXVK's own setting, read from the environment when a DXGI
+ * factory is made: only the cards whose Vulkan name holds that text are listed. */
+static int dx_filtered;
+
+void gpus_directx_filter_off(void)
+{
+    if (dx_filtered)
+        SetEnvironmentVariableA("DXVK_FILTER_DEVICE_NAME", NULL);
+    dx_filtered = 0;
+}
+
+int gpus_directx_for(const gpu_info *g, int keep, char *name, size_t n)
+{
+    Uint32 v = 0, d = 0;
+    char got[GPU_NAME_MAX];
+    if (!g)
+        return GPUS_DX_SYSTEM;
+    for (int low = 0; low < 2; low++)
+        if (dx_first(low, got, sizeof got, &v, &d) && v == g->vendor && d == g->device) {
+            SDL_strlcpy(name, got, n);
+            return low ? GPUS_DX_LOW : GPUS_DX_HIGH;
+        }
+    /* under Wine or Proton with somebody's filter in place already, that one stands */
+    if (settings_wine() && !GetEnvironmentVariableA("DXVK_FILTER_DEVICE_NAME", got, sizeof got) &&
+        GetLastError() == ERROR_ENVVAR_NOT_FOUND) {
+        SetEnvironmentVariableA("DXVK_FILTER_DEVICE_NAME", g->name);
+        dx_filtered = 1;
+        int ok = dx_first(0, got, sizeof got, &v, &d) && v == g->vendor && d == g->device;
+        if (ok)
+            SDL_strlcpy(name, got, n);
+        if (!ok || !keep)
+            gpus_directx_filter_off();
+        if (ok)
+            return GPUS_DX_FILTER;
+    }
+    if (!dx_first(0, name, n, &v, &d) && n)
+        name[0] = 0;
+    return GPUS_DX_SYSTEM;
+}
+
 int gpus_census(void)
 {
     IDXGIFactory1 *f1 = NULL;
@@ -720,6 +768,20 @@ int gpus_directx(char *name, size_t n, Uint32 *vendor, Uint32 *device)
 {
     (void)name; (void)n; (void)vendor; (void)device;
     return 0;
+}
+
+void gpus_directx_filter_off(void)
+{
+}
+
+/* a Linux program has no DirectX to ask: the game it starts under Proton asks for itself */
+int gpus_directx_for(const gpu_info *g, int keep, char *name, size_t n)
+{
+    (void)keep;
+    if (!g)
+        return GPUS_DX_SYSTEM;
+    SDL_strlcpy(name, g->name, n);
+    return GPUS_DX_LATER;
 }
 
 int gpus_census(void)
