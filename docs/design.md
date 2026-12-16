@@ -15564,3 +15564,34 @@ both are the same byte for byte as before; with both off the RTX card's pictures
 byte. The release check has an ambient occlusion case now. Picture: work/try163/pics.
 
 In releases 0.5.51 to 0.5.54. Not noticed before: no NVIDIA card was connected for their checks.
+
+## 176. The upscaler's shift follows the frame count: a run draws the same picture each time (2026-12-15)
+
+**What was thought.** Sections 173 and 174 say the DirectX 12 runs on the RTX card drop one to three
+frames in 4400 and the Vulkan runs none. That was a misreading. No run drops a frame at the game's own
+pace, with either renderer (each 10 s line of the log: 0 never shown). The totals differ from run to run
+with both, and only in a test's first two seconds, where the machine runs unpaced to skip ahead and the
+renderer's two waiting places pass over a number of frames that depends on timing.
+
+**Why the pictures differed.** The shift of the 3D scene within a pixel (section 118) took the next of
+16 places for each frame drawn. A run that drew three frames more at its start was three places on for
+every frame after. Of the day's compared pairs, every one with the same count of frames matched (0.02 to
+0.2 of 255) and every one with different counts was about 2 apart, whichever renderer drew it.
+
+**The change.** gpu_render.c: each frame from the machine carries its count from the start, and the
+place is that count's. With pictures in between (interpolation) a frame is drawn more than once and the
+places go on one by one as before.
+
+**Checked.** The Windows game under Proton, FSR Quality with Vulkan on a Radeon, five runs: one drew
+1924 frames and four 1926, and frames 3700 and 4300 are the same byte for byte in all five.
+
+On an RTX 5070 Ti, scale 2, no ray tracing, eleven runs, none stopped:
+
+- DLSS Quality, the Linux game twice (1901 and 1902 frames) and the Windows game with Vulkan (1886): the
+  same byte for byte, all three.
+- DLSS Quality with DirectX 12 twice: the same byte for byte; against Vulkan (1887 frames to 1886) 0.02.
+- FSR Quality with DirectX 12 twice: the same byte for byte; against Vulkan (1924 frames to 1926) 0.2 and
+  0.09, where runs with different counts were 2.3 apart before. Against the Radeon's FSR: 0.18 and 0.11.
+- Interpolation at 120 Hz with DLSS (Linux; DirectX 12) and with FSR (DirectX 12): every picture went
+  through the upscaler (3404 to 3442 of them), and frame 3700 looks right in each. These run on the real
+  clock, so no two runs are compared.

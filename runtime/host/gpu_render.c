@@ -118,6 +118,7 @@ typedef struct packet {
     size_t flat_cap;
     Uint64 pts;         /* when it is to be shown, by the game's clock (0: as it comes) */
     size_t up_end;      /* the texel uploads up to here are this frame's and those before it */
+    unsigned serial;    /* which of the machine's frames this is, counted from the start (section 176) */
     struct held *pass;  /* the passes into textures made for it (section 78), in their order: VIEW_GPU_TARGETS */
     int npass;
     int cut;            /* section 120: the picture before is no history for this one (cut_ask) */
@@ -515,6 +516,7 @@ void gpu_render_submit_at(const view_gpu_frame *f, Uint64 pts)
     p->f.arena = NULL;
     p->pts = pts;
     p->up_end = up_n;
+    p->serial = stat_submitted;
     p->pass = pk_pass[w];
     for (int i = 0; i < npend; i++) {
         held t = p->pass[i];
@@ -3604,7 +3606,10 @@ SDL_GPUTexture *gpu_render_frame(SDL_GPUCommandBuffer *cmd, Uint32 *w, Uint32 *h
          * sequence's places within a pixel of the picture (Halton's, bases 2 and 3), or a test's own */
         float j[2] = { 0, 0 };
         if (jit_mode == 1) {
-            unsigned n = jit_n++ % JIT_PHASES + 1;
+            /* section 176: the place follows the machine's count of frames, so a frame passed over undrawn does
+             * not move every later frame's place (a run is then the same picture each time); with pictures
+             * in between (tw_pace) a frame is drawn more than once, each time at the next place */
+            unsigned n = (tw_pace ? jit_n++ : (jit_n = pk[r].serial + 1u) - 1u) % JIT_PHASES + 1;
             float a = 0, b = 0, fa = 0.5f, fb = 1.0f / 3.0f;
             for (unsigned k = n; k; k /= 2, fa *= 0.5f)
                 a += fa * (float)(k % 2);
