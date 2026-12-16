@@ -15595,3 +15595,50 @@ On an RTX 5070 Ti, scale 2, no ray tracing, eleven runs, none stopped:
 - Interpolation at 120 Hz with DLSS (Linux; DirectX 12) and with FSR (DirectX 12): every picture went
   through the upscaler (3404 to 3442 of them), and frame 3700 looks right in each. These run on the real
   clock, so no two runs are compared.
+
+## 177. The DirectX 12 ray tracing on the renderer's own device (2026-12-16)
+
+**What was slow.** With Renderer on GPU (DirectX 12) the ray tracing was still section 75's: a device
+of its own, every triangle sent every frame, the call waiting for the graphics chip, and the results
+read back into the processor's memory and uploaded again. Measured on an RTX 5070 Ti in an external
+enclosure (the Windows game under Proton, scale 4 at 16:9, DLSS Quality, the harbor's fight at the
+game's own pace on a 60 Hz screen): Medium 9.51 ms a traced frame and 139 to 141 of 600 frames never
+shown in each 10 s; High 16.01 ms and 289 of 600. Vulkan on the same card and settings: 3.48 and
+7.23 ms, and no frame left out.
+
+**The change.** `rt_dx12.c` is now `rt_vk.c`'s twin in all three things Vulkan had ahead:
+
+- It starts on SDL's Direct3D 12 device and queue (`start_on`, given what `dxshare.h` saw as SDL
+  made them: section 173), and asks that device itself whether it has ray queries. A frame's command
+  list goes to SDL's queue before SDL's own commands for the frame.
+- The results go straight into the renderer's three textures (`trace_into`), whose resources
+  `dxshare_texture` notes: each is taken from "every shader reads it" (how SDL keeps a sampled texture
+  at rest) to "copied into" and back around one copy. Direct3D copies rows into a texture from places
+  256 bytes apart, so the five pictures the two shaders work in have rows of the next 64 pixels up
+  from the width (`rt_consts.counts[2]`, read by `rt_light.hlsl` and `rt_filter.hlsl`; 0: the width).
+  The call no longer waits: a fence is signaled after the list, and whatever the next frame
+  overwrites waits for it first (`settle`), as on Vulkan.
+- It keeps meshes on the card (section 116; `keeps` 1): `rt_light.hlsl` got `inst[]`, the two pools
+  and the accessors `rt_light.comp` has, a group's structure is built of parts (the frame's own
+  triangles and each kept record from the pools through its matrix, Direct3D's `Transform3x4`), and a
+  hit is found by its geometry's number. A buffer bound as a root descriptor has no end, so each
+  accessor reads `tri[]` or the pools on its own side of an `if`, never both.
+
+The steps are timed by the chip's timestamps as on Vulkan, so the log's lines are the same for both.
+The old way stays as the fallback (a device of its own, results through the processor's memory),
+now with kept meshes too; `--no-share` asks for it in a test, for both renderers.
+
+**Checked** on a Radeon 8060S (the Windows game under Proton with the Radeon's Vulkan driver alone, so
+vkd3d-proton's DirectX 12 is on it; scale 2 at 16:9, the harbor's fight, a fixed clock, two pictures a
+run; `work/sync-kit/s179.sh`). Every run ended cleanly. Against Vulkan at Low, Medium and High: mean
+difference 0.000 of 255 in all six pictures. Against DirectX 12 Medium: kept meshes off, a kept-mesh
+fault forced at the 100th frame (the log says so and every triangle is sent from then on), a device
+of its own, and that with kept meshes off: 0.000 each. A traced frame, DirectX 12 against Vulkan: Low
+3.72 ms to 4.27, Medium 6.64 to 6.71, High 19.32 to 17.53; on a device of its own 7.77.
+
+On the RTX 5070 Ti at the settings of the first measurement (scale 4 at 16:9, DLSS Quality, the game's
+own pace at 60 Hz, 2003 to 2006 traced frames a run, no network, no link drop): DirectX 12 Medium 3.83 ms a
+traced frame (9.51 before) and High 6.69 (16.01 before), with no frame left out in the fight (0, 0 and
+0 or 1 of 600 in the last three 10 s lines); Vulkan in the same session 3.49 and 7.18. By the chip's
+clock DirectX 12 builds the ray structures in 1.05 ms where Vulkan takes 0.44, and traces High's rays
+in 3.60 ms where Vulkan takes 4.54. No pictures were compared on this card.

@@ -26,13 +26,14 @@ cbuffer P : register(b0) {
     float4 p_misc;          // near z, picture pixels a game pixel, alpha reference, the game's shadow scale (of 1)
     float4 p_shadow_dir;    // the way the game's shadow light travels; w 1: known
     int4 p_size;            // picture w, h; ambient rays; shadow rays a light
-    int4 p_base;            // the first triangle of each instance
+    int4 p_base;            // the first part of each group in inst[]
     float4 p_dist;          // ambient rays' reach, shadow rays' reach, the sun's radius, a bulb's radius
     float4 p_tune;          // eps, baked surfaces' share of the occlusion, the most a pixel is brightened, the glass's gain
     int4 p_opt;             // reflection rays, bounce on, point lights' shadows on, seed
     float4 p_tune2;         // the glass's roughness; how much of its angle's share the water's mirror takes
                             // over the game's picture (1: all of it; section 90); 0, 0
-    int4 p_counts;          // texels; the filter's neighborhood (rt_filter.hlsl)
+    int4 p_counts;          // texels; the filter's neighborhood (rt_filter.hlsl); a row's length in the three
+                            // pictures, in pixels (0: the picture's width)
     float4 p_mirror;        // the water's plane: its normal towards the eye; w: 0 no water, 1 the mirror in the
                             // place of the game's picture, 2 over that picture (which the renderer has drawn)
     float4 p_mirror_bg;     // what a mirror's ray that leaves the scene shows; w: the plane's place (normal . point)
@@ -49,6 +50,17 @@ RWStructuredBuffer<uint> reflpix : register(u1);     // the mirrored color times
 RWStructuredBuffer<float2> depthpix : register(u2);  // how far the eye's ray went; 0: it met nothing
 // (section 156) and, where the pixel shows the water's mirror, how far the mirrored point lies before the eye
 // along the same ray (the two rays' lengths; WATER_VFAR when the mirror's ray left the scene); 0: no mirror
+// Kept meshes (docs/design.md section 116), as rt_light.comp has them. Each of the four groups' structures is
+// built of parts (its geometries): the group's own triangles of the frame, if it has any (kind 0: base is their
+// first record in tri[]), then the kept strip records in it (kind 1: base is the record's first triangle in the
+// pools; m and n take a corner and a normal as the model has them to the game's view space, and the structure
+// was built with the corners through m; job and flags are what a record of tri[] has for itself). inst[] has
+// all groups' parts one after the other, and p_base says where each group's begin.
+struct Inst { float4 m0, m1, m2; float4 n0, n1, n2; uint base, job, flags, kind; };
+struct MTri { uint n0, n1, n2, c0, c1, c2, ofs; float u0, v0, u1, v1, u2, v2; };
+StructuredBuffer<Inst> inst : register(t6);
+StructuredBuffer<float> kpos : register(t7);         // nine floats a triangle
+StructuredBuffer<MTri> ktri : register(t8);
 
 static const uint ALL = 3, FIGHTERS = 1;
 // water (a triangle with flag 64: the game gives it its reflection picture; here the rays mirror
@@ -136,14 +148,90 @@ uint texel(uint s, float2 uv)
     return at < uint(p_counts.x) ? tx[at] : 0xffffffffu;
 }
 
+// A triangle's number says where it is: below 2^31 a record of tri[], as ever; with bit 31 set one of a kept
+// strip record: bits 18 to 30 its part (inst[]), the rest its number in the record. (Each buffer is read only
+// on its own side of an if: a root descriptor has no end, and a read past it is anything.)
+bool kept(uint ti) { return (ti & 0x80000000u) != 0u; }
+uint kinst(uint ti) { return ti >> 18 & 0x1fffu; }
+uint kat(uint ti) { return inst[kinst(ti)].base + (ti & 0x3ffffu); }
+
+uint tflags(uint ti)
+{
+    if (kept(ti))
+        return inst[kinst(ti)].flags;
+    return tri[ti].flags;
+}
+
+uint tjob(uint ti)
+{
+    if (kept(ti))
+        return inst[kinst(ti)].job;
+    return tri[ti].job;
+}
+
+// corner k, in the game's view space
+float3 tp(uint ti, int k)
+{
+    if (!kept(ti)) {
+        if (k == 0)
+            return tri[ti].p0.xyz;
+        if (k == 1)
+            return tri[ti].p1.xyz;
+        return tri[ti].p2.xyz;
+    }
+    uint ii = kinst(ti), a = kat(ti) * 9u + uint(k) * 3u;
+    float3 m = float3(kpos[a], kpos[a + 1u], kpos[a + 2u]);
+    return float3(dot(inst[ii].m0.xyz, m) + inst[ii].m0.w, dot(inst[ii].m1.xyz, m) + inst[ii].m1.w,
+                  dot(inst[ii].m2.xyz, m) + inst[ii].m2.w);
+}
+
+// corner k's normal, of length 1, in the game's view space
+float3 tn(uint ti, int k)
+{
+    if (!kept(ti)) {
+        if (k == 0)
+            return tri[ti].n0.xyz;
+        if (k == 1)
+            return tri[ti].n1.xyz;
+        return tri[ti].n2.xyz;
+    }
+    uint ii = kinst(ti), a = kat(ti);
+    uint w = k == 0 ? ktri[a].n0 : k == 1 ? ktri[a].n1 : ktri[a].n2;
+    float3 b = float3(float(int(w << 24) >> 24), float(int(w << 16) >> 24), float(int(w << 8) >> 24));
+    return safe_norm(float3(dot(inst[ii].n0.xyz, b), dot(inst[ii].n1.xyz, b), dot(inst[ii].n2.xyz, b)));
+}
+
+float2 tuv(uint ti, int k)
+{
+    if (!kept(ti)) {
+        if (k == 0)
+            return tri[ti].uv01.xy;
+        if (k == 1)
+            return tri[ti].uv01.zw;
+        return tri[ti].uv2;
+    }
+    uint a = kat(ti);
+    return k == 0 ? float2(ktri[a].u0, ktri[a].v0) : k == 1 ? float2(ktri[a].u1, ktri[a].v1) : float2(ktri[a].u2, ktri[a].v2);
+}
+
+// the corners' own colors, and what a mirror's polygons add
+uint4 tcol(uint ti)
+{
+    if (!kept(ti))
+        return tri[ti].col;
+    uint a = kat(ti);
+    return uint4(ktri[a].c0, ktri[a].c1, ktri[a].c2, (inst[kinst(ti)].flags & 64u) != 0u ? ktri[a].ofs : 0u);
+}
+
 float3 normal_at(uint ti, float2 b)
 {
-    return safe_norm(tri[ti].n0.xyz * (1.0 - b.x - b.y) + tri[ti].n1.xyz * b.x + tri[ti].n2.xyz * b.y);
+    return safe_norm(tn(ti, 0) * (1.0 - b.x - b.y) + tn(ti, 1) * b.x + tn(ti, 2) * b.y);
 }
 
 float3 face_normal(uint ti)
 {
-    return safe_norm(cross(tri[ti].p1.xyz - tri[ti].p0.xyz, tri[ti].p2.xyz - tri[ti].p0.xyz));
+    float3 a = tp(ti, 0);
+    return safe_norm(cross(tp(ti, 1) - a, tp(ti, 2) - a));
 }
 
 struct Light { float3 col; int flags; float3 dir; float ka; float3 pos; float kb; float ck, cb; int dmode, route; };
@@ -227,12 +315,12 @@ float4 unpack(uint c)
 // a point of a triangle: its color before the lights (0..1) and its alpha (0..255)
 void surface(uint ti, float2 b, float3 P, out float3 rgb, out float alpha)
 {
-    uint ji = tri[ti].job;
+    uint ji = tjob(ti);
     uint s = job[ji].st;
     float w = 1.0 - b.x - b.y;
     float3 c;
     float a;
-    uint4 col = tri[ti].col;
+    uint4 col = tcol(ti);
     if ((col.x | col.y | col.z) != 0u) {
         float4 cc = unpack(col.x) * w + unpack(col.y) * b.x + unpack(col.z) * b.y;
         c = cc.rgb;
@@ -246,7 +334,7 @@ void surface(uint ti, float2 b, float3 P, out float3 rgb, out float alpha)
     uint tsp = st[s].tsp;
     float ia = (tsp >> 20 & 1u) != 0u ? a : 255.0;
     if (st[s].tex_w != 0u) {
-        float2 uv = tri[ti].uv01.xy * w + tri[ti].uv01.zw * b.x + tri[ti].uv2 * b.y;
+        float2 uv = tuv(ti, 0) * w + tuv(ti, 1) * b.x + tuv(ti, 2) * b.y;
         uint t = texel(s, uv);
         float3 tc = float3(float(t >> 16 & 255u), float(t >> 8 & 255u), float(t & 255u));
         float ta = (tsp >> 19 & 1u) != 0u ? 255.0 : float(t >> 24);
@@ -268,7 +356,7 @@ void surface(uint ti, float2 b, float3 P, out float3 rgb, out float alpha)
 
 float opacity(uint ti, float2 b, float3 P)
 {
-    uint blend = tri[ti].flags & 3u;
+    uint blend = tflags(ti) & 3u;
     if (blend == 0u)
         return 1.0;
     float3 c;
@@ -279,10 +367,14 @@ float opacity(uint ti, float2 b, float3 P)
     return a / 255.0;
 }
 
-// the first triangle of an instance (a constant vector is not indexed by a variable: DXC fails on it for DXIL)
-uint base_of(uint g)
+// the triangle a ray met: in group g's structure, its part's number there and the triangle's in the part
+// (a constant vector is not indexed by a variable: DXC fails on it for DXIL)
+uint tri_at(uint g, uint part, uint prim)
 {
-    return uint(g == 0u ? p_base.x : g == 1u ? p_base.y : g == 2u ? p_base.z : p_base.w);
+    uint r = uint(g == 0u ? p_base.x : g == 1u ? p_base.y : g == 2u ? p_base.z : p_base.w) + part;
+    if (inst[r].kind == 0u)
+        return inst[r].base + prim;
+    return 0x80000000u | r << 18 | prim;
 }
 
 struct Hit { bool ok; float t; float2 b; uint tri; };
@@ -308,10 +400,10 @@ Hit closest(float3 o, float3 d, float tmin, float tmax, int mode, uint mask)
     while (q.Proceed()) {
         if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE)
             continue;
-        uint ti = base_of(q.CandidateInstanceID()) + q.CandidatePrimitiveIndex();
+        uint ti = tri_at(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex());
         float2 b = q.CandidateTriangleBarycentrics();
         float t = q.CandidateTriangleRayT();
-        uint fl = tri[ti].flags;
+        uint fl = tflags(ti);
         if (mode == 1 && (fl & 3u) == 1u)
             continue;       // the translucent list is drawn over the picture afterwards
         if (mode == 3 && (fl & 64u) != 0u)
@@ -322,7 +414,7 @@ Hit closest(float3 o, float3 d, float tmin, float tmax, int mode, uint mask)
                 continue;
         }
         if (mode == 2) {
-            uint ji = tri[ti].job;
+            uint ji = tjob(ti);
             if ((fl & 3u) != 1u || (fl & 12u) != 0u || (job[ji].flags & 0x80u) == 0u || !(job[ji].spec.w > 0.0) ||
                 !(job[ji].spec.x + job[ji].spec.y + job[ji].spec.z > 0.0) || opacity(ti, b, o + d * t) >= 0.5)
                 continue;
@@ -338,7 +430,7 @@ Hit closest(float3 o, float3 d, float tmin, float tmax, int mode, uint mask)
     if (h.ok) {
         h.t = q.CommittedRayT();
         h.b = q.CommittedTriangleBarycentrics();
-        h.tri = base_of(q.CommittedInstanceID()) + q.CommittedPrimitiveIndex();
+        h.tri = tri_at(q.CommittedInstanceID(), q.CommittedGeometryIndex(), q.CommittedPrimitiveIndex());
     }
     return h;
 }
@@ -352,7 +444,7 @@ float transmit(float3 o, float3 d, float tmin, float tmax)
     while (q.Proceed()) {
         if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE)
             continue;
-        uint ti = base_of(q.CandidateInstanceID()) + q.CandidatePrimitiveIndex();
+        uint ti = tri_at(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex());
         T *= 1.0 - opacity(ti, q.CandidateTriangleBarycentrics(), o + d * q.CandidateTriangleRayT());
         if (T < 0.01)
             q.CommitNonOpaqueTriangleHit();
@@ -435,10 +527,10 @@ float3 lights_sum(uint ls, float3 P, float3 N, float3 nf, float3 O, int n, float
 float3 ray_origin(uint ti, float2 b, float3 P, float3 nf)
 {
     float w = 1.0 - b.x - b.y;
-    float3 n0 = tri[ti].n0.xyz, n1 = tri[ti].n1.xyz, n2 = tri[ti].n2.xyz;
+    float3 n0 = tn(ti, 0), n1 = tn(ti, 1), n2 = tn(ti, 2);
     if (dot(n0, nf) > 0.0 && dot(n1, nf) > 0.0 && dot(n2, nf) > 0.0) {
-        float d0 = min(dot(P - tri[ti].p0.xyz, n0), 0.0), d1 = min(dot(P - tri[ti].p1.xyz, n1), 0.0),
-              d2 = min(dot(P - tri[ti].p2.xyz, n2), 0.0);
+        float d0 = min(dot(P - tp(ti, 0), n0), 0.0), d1 = min(dot(P - tp(ti, 1), n1), 0.0),
+              d2 = min(dot(P - tp(ti, 2), n2), 0.0);
         P -= n0 * (w * d0) + n1 * (b.x * d1) + n2 * (b.y * d2);
     }
     return P + nf * p_tune.x;
@@ -450,7 +542,7 @@ float3 ray_origin(uint ti, float2 b, float3 P, float3 nf)
 float3 water_fog(float3 c, uint ti, float away)
 {
     uint at = uint(p_mirror_fog.x);
-    if (at == 0u || lf[at + 133u] == 0.0 || (st[job[tri[ti].job].st].tsp >> 22 & 3u) != 0u || !(away > 0.0))
+    if (at == 0u || lf[at + 133u] == 0.0 || (st[job[tjob(ti)].st].tsp >> 22 & 3u) != 0u || !(away > 0.0))
         return c;
     float s = clamp(lf[at + 132u] / away, 1.0, 255.9999);
     uint b = asuint(s);
@@ -474,9 +566,9 @@ float3 water_seen(float3 P, float3 d)
     float3 Q = O + R * q.t, c;
     float a;
     surface(q.tri, q.b, Q, c, a);
-    if ((tri[q.tri].flags & 4u) != 0u)
+    if ((tflags(q.tri) & 4u) != 0u)
         return c;
-    uint ls = job[tri[q.tri].job].ls;
+    uint ls = job[tjob(q.tri)].ls;
     // the product held to full, not the sum (docs/design.md section 98), as the picture's own light
     return min(c * lights_sum(ls, Q, normal_at(q.tri, q.b), float3(0, 0, 0), Q, 0, ambient_of(ls)), float3(1, 1, 1));
 }
@@ -486,15 +578,15 @@ float3 radiance(Hit h, float3 o, float3 d)
 {
     float3 P = o + d * h.t, c;
     float a;
-    if ((tri[h.tri].flags & 64u) != 0u)
+    if ((tflags(h.tri) & 64u) != 0u)
         return water_seen(P, d);    // its own picture is not drawn
     surface(h.tri, h.b, P, c, a);
-    if ((tri[h.tri].flags & 4u) != 0u)
+    if ((tflags(h.tri) & 4u) != 0u)
         return c;
     float3 N = normal_at(h.tri, h.b), ng = face_normal(h.tri);
     float3 nf = dot(ng, d) < 0.0 ? ng : -ng;
     float3 O = ray_origin(h.tri, h.b, P, nf);
-    uint ls = job[tri[h.tri].job].ls;
+    uint ls = job[tjob(h.tri)].ls;
     int was = ray_use0;
     ray_use0 = 32 + 16 * bounces++;
     float3 sum = lights_sum(ls, P, N, nf, O, 1, ambient_of(ls));
@@ -508,7 +600,7 @@ void main(uint3 id : SV_DispatchThreadID)
     int2 px = int2(id.xy);
     if (px.x >= p_size.x || px.y >= p_size.y)
         return;
-    uint at = uint(px.y * p_size.x + px.x);
+    uint at = uint(px.y * (p_counts.z > 0 ? p_counts.z : p_size.x) + px.x);
     // p_opt.w: the frame's number among those whose rays differ (1: the same rays every frame)
     float2 pq = float2(px) + 5.588238 * float(p_opt.w - 1);
     pix_shift = float2(ign(pq), ign(pq.yx + float2(47.0, 17.0)));
@@ -521,8 +613,8 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 ratio = float3(1, 1, 1), T = float3(0, 0, 0);     // T: the traced sum, for the ratio
     Hit h = closest(o0, d, tnear, 1e9, 1, ALL);
     if (h.ok) {
-        uint ti = h.tri, ji = tri[ti].job, s = job[ji].st, ls = job[ji].ls;
-        uint fl = tri[ti].flags;
+        uint ti = h.tri, ji = tjob(ti), s = job[ji].st, ls = job[ji].ls;
+        uint fl = tflags(ti);
         float3 P = o0 + d * h.t, N = normal_at(ti, h.b), ng = face_normal(ti);
         float3 nf = dot(ng, d) < 0.0 ? ng : -ng;
         float3 O = ray_origin(ti, h.b, P, nf);
@@ -548,7 +640,7 @@ void main(uint3 id : SV_DispatchThreadID)
                         L = radiance(q, O, rd);
                     amb += w * L + (1.0 - w) * la;
                 }
-                open += (tri[q.tri].flags & 8u) != 0u || !baked ? 1.0 - w : 1.0;
+                open += (tflags(q.tri) & 8u) != 0u || !baked ? 1.0 - w : 1.0;
             } else {
                 amb += la;
                 open += 1.0;
@@ -585,14 +677,14 @@ void main(uint3 id : SV_DispatchThreadID)
     float wF = 0.0, wV = 0.0;
     // Section 131 (rt_light.comp says why): what the eye sees through the water's plane, past the game's
     // grid, is water too
-    bool wgrid = h.ok && p_mirror.w != 0.0 && (tri[h.tri].flags & 64u) != 0u;
+    bool wgrid = h.ok && p_mirror.w != 0.0 && (tflags(h.tri) & 64u) != 0u;
     float wover0 = dot(p_mirror.xyz, o0) - p_mirror_bg.w, walong0 = dot(p_mirror.xyz, d);
     float wt = wover0 > 0.0 && walong0 < -1e-4 ? -wover0 / walong0 : -1.0;
     bool wfar = !wgrid && p_mirror.w != 0.0 && wt > tnear && wt < (h.ok ? h.t - WATER_FAR_UNDER : 1e9);
-    if (wfar && h.ok && (tri[h.tri].flags & 8u) != 0u)
+    if (wfar && h.ok && (tflags(h.tri) & 8u) != 0u)
         wfar = false;
     bool wshore = false;
-    if (!wgrid && !wfar && h.ok && p_mirror.w != 0.0 && (tri[h.tri].flags & 11u) == 0u) {
+    if (!wgrid && !wfar && h.ok && p_mirror.w != 0.0 && (tflags(h.tri) & 11u) == 0u) {
         float3 Ph = o0 + d * h.t;
         wshore = abs(dot(p_mirror.xyz, Ph) - p_mirror_bg.w) < WATER_FAR_UNDER && abs(dot(face_normal(h.tri), p_mirror.xyz)) > 0.98;
     }
@@ -618,8 +710,8 @@ void main(uint3 id : SV_DispatchThreadID)
         uint4 wc = uint4(0, 0, 0, 0);
         float3 tint = float3(1, 1, 1), add = float3(0, 0, 0);
         if (wgrid) {
-            wc = tri[h.tri].col;
-            tint = job[tri[h.tri].job].base.rgb / 255.0;
+            wc = tcol(h.tri);
+            tint = job[tjob(h.tri)].base.rgb / 255.0;
         }
         if ((wc.x | wc.y | wc.z) != 0u) {
             float w0 = 1.0 - h.b.x - h.b.y;
@@ -666,7 +758,7 @@ void main(uint3 id : SV_DispatchThreadID)
         }
     }
     // section 172: the low eight bits of the length hold which surface the eye met (its state), for rt_filter.hlsl
-    depthpix[at] = float2(h.ok ? asfloat((asuint(h.t) & 0xffffff00u) | (job[tri[h.tri].job].st & 255u)) : 0.0, wV);
+    depthpix[at] = float2(h.ok ? asfloat((asuint(h.t) & 0xffffff00u) | (job[tjob(h.tri)].st & 255u)) : 0.0, wV);
     uint3 l = uint3(clamp(ratio * 0.25, 0.0, 1.0) * 1023.0 + 0.5);
     lightpix[at] = l.x | l.y << 10 | l.z << 20 | 0xc0000000u;
     // the water behind a pane of glass keeps what the glass leaves of it

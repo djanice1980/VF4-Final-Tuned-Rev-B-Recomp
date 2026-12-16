@@ -1128,13 +1128,16 @@ int gpu_render_init(SDL_GPUDevice *dev, int scale_)
         char dwhy[200];
         dx_ok = dxshare_open(&dx_dev, &dx_queue, dwhy, sizeof dwhy);
         if (dx_ok)
-            SDL_Log("gpu_render: SDL's Direct3D 12 device and queue were seen as they were made: an upscaler can run on them");
+            SDL_Log("gpu_render: SDL's Direct3D 12 device and queue were seen as they were made: an upscaler and the ray "
+                    "tracing can run on them");
         else
             SDL_Log("gpu_render: SDL's Direct3D 12 device is not known to the game (%s): no upscaler", dwhy);
-        SDL_snprintf(why, sizeof why, "this device is Direct3D 12's");
+        SDL_snprintf(why, sizeof why, "SDL's Direct3D 12 device is not known to the game");
     } else
         share_ok = vkshare_open(gpu, &share, why, sizeof why);
-    if (share_ok)
+    if (dx_ok)
+        ;       /* (section 177: said above; whether the device traces, the tracer asks as it starts) */
+    else if (share_ok)
         SDL_Log("gpu_render: this device can be the ray tracing's too: the pass-through found it and a write of our own "
                 "reached a texture of SDL's (%s)", share.rays ? "made with ray queries" : "this graphics chip has no ray queries");
     else
@@ -1581,12 +1584,12 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl, int ah, i
         ti.height = (h + (Uint32)rt - 1) / (Uint32)rt;
         /* the traced pictures: with the tracer on this device, textures whose images it writes itself
          * (vkshare.h; a slot that could not be had leaves a texture of SDL's alone) */
-        t_refl = rt_on_share ? vkshare_texture(gpu, &ti, &t_slot[1]) : SDL_CreateGPUTexture(gpu, &ti);
+        t_refl = rt_on_share ? us_texture(gpu, &ti, &t_slot[1]) : SDL_CreateGPUTexture(gpu, &ti);
         ti.format = SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM;
-        t_light = rt_on_share ? vkshare_texture(gpu, &ti, &t_slot[0]) : SDL_CreateGPUTexture(gpu, &ti);
+        t_light = rt_on_share ? us_texture(gpu, &ti, &t_slot[0]) : SDL_CreateGPUTexture(gpu, &ti);
         if (rt > 1 || ah) {     /* section 156: two floats, and for a picture between two frames at every size */
             ti.format = SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT;
-            t_reach = rt_on_share ? vkshare_texture(gpu, &ti, &t_slot[2]) : SDL_CreateGPUTexture(gpu, &ti);
+            t_reach = rt_on_share ? us_texture(gpu, &ti, &t_slot[2]) : SDL_CreateGPUTexture(gpu, &ti);
         }
     }
 #undef DL_TEXTURE
@@ -1599,6 +1602,13 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl, int ah, i
     t_mo_made = mo;
     return t_color && t_ds && (!ao || (t_ao && t_ao_smooth)) && (!rt || (t_color2 && t_light && t_refl)) && (!rt || !(rt > 1 || ah) || t_reach) &&
            (!mo || t_motion) && (mo != 1 || t_mdepth) ? 0 : -1;
+}
+
+/* gpu_render.h (a test's): the tracer on a device of its own even where the renderer's could be had */
+static int rt_own_test;
+void gpu_render_rt_own_device(int on)
+{
+    rt_own_test = on != 0;
 }
 
 void gpu_render_raytracing(const rt_backend *backend, int quality)
@@ -1674,8 +1684,18 @@ static void rt_follow(void)
               SDL_GPUTextureSupportsFormat(gpu, ds_format, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
     /* on this device where it can be had (section 114); else, or should that fail, on one of the tracer's own */
     rt_on_share = 0;
-    if (can && share_ok && share.rays && rt_want->start_on && rt_want->trace_into) {
-        if (rt_want->start_on(&share) == 0)
+    /* (section 177: a Direct3D 12 device has the same place: its device and queue as dxshare.h saw them,
+     * and the DirectX tracer asks the device itself whether it traces) */
+    vkshare_dev dxs;
+    SDL_zero(dxs);
+    dxs.device = dx_dev;
+    dxs.queue = dx_queue;
+    dxs.rays = 1;
+    const vkshare_dev *on = shader_dxil ? (dx_ok ? &dxs : NULL) : share_ok && share.rays ? &share : NULL;
+    if (rt_own_test)
+        on = NULL;
+    if (can && on && rt_want->start_on && rt_want->trace_into) {
+        if (rt_want->start_on(on) == 0)
             rt_on_share = 1;
         else
             SDL_Log("gpu_render: ray tracing (%s) did not start on the renderer's device (%s); on one of its own, then",
@@ -2971,7 +2991,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
      * SDL moving one is followed (vkshare.h); one gone is not foreseen, and the targets are made anew */
     if (rdiv && t_shared_made && rdiv == (Uint32)t_rt_made)
         for (int i = 0; i < (reach_want ? 3 : 2); i++)
-            if (t_slot[i] >= 0 && !vkshare_image(t_slot[i])) {
+            if (t_slot[i] >= 0 && !us_image(t_slot[i])) {
                 t_remake = 1;
                 if (!stat_share_lost++)
                     SDL_Log("gpu_render: a traced picture's texture lost its image (vertical blank %u): the targets are "
@@ -3001,7 +3021,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
     }
     int rt_some = fr->rt_tris ? fr->nrt_tris != 0 : fr->rt_jobs && fr->nrt_strips;   /* something for the rays */
     for (int i = 0; into && i < (reach_want ? 3 : 2); i++)
-        if (!(img[i] = vkshare_image(t_slot[i])))
+        if (!(img[i] = us_image(t_slot[i])))
             into = 0;
     /* ray tracing: the frame's scene traced now. On a device of the tracer's own its pictures are uploaded;
      * on this one they are written into the textures */

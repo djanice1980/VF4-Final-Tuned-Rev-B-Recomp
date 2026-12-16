@@ -732,6 +732,9 @@ does not change from frame to frame, most of a stage and the fighters'
 rigid pieces, on the graphics chip, where every triangle went up every
 frame before
 ([design.md s116](docs/design.md#116-the-scenes-unchanging-part-kept-on-the-card-2026-11-28)).
+Since 0.5.57 DirectX 12's ray tracing does both of these as well; before,
+it was two to three times slower than Vulkan's on such a card
+([design.md s177](docs/design.md#177-the-directx-12-ray-tracing-on-the-renderers-own-device-2026-12-16)).
 Ray tracing quality
 says how much work that is: High traces every pixel of the picture, Medium
 (the default) a quarter of them and fills the picture in, which looks

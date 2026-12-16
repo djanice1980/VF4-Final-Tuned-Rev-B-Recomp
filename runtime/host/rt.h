@@ -4,7 +4,7 @@
  * into its own after the solid lists: the light's ratio and the glass's reflections.
  *
  * rt_scene.c packs a frame's scene as the tracing shader reads it, whatever the API; a backend
- * (rt_vk.c: Vulkan) owns the device, the acceleration structures and the shader. */
+ * (rt_vk.c: Vulkan; rt_dx12.c: DirectX 12) owns the acceleration structures and the shader. */
 #ifndef VF4FT_RT_H
 #define VF4FT_RT_H
 
@@ -163,13 +163,16 @@ typedef struct rt_backend {
      * NULL in a backend that does not measure it. It may be called after stop (docs/design.md
      * section 113) */
     void (*times)(char *buf, size_t n);
-    /* The renderer's own device in the place of one of the tracer's (docs/design.md section 114; NULL in
-     * a backend that cannot: the Direct3D 12 one):
+    /* The renderer's own device in the place of one of the tracer's (docs/design.md sections 114 and 177;
+     * NULL in a backend that cannot):
      * start_on starts the tracer on the device vkshare.h found behind SDL's, which
      * was made with ray queries on; stop leaves that device alone. 0, or -1 with SDL's error. All calls
-     * are then the thread's that draws: the device's queue is SDL's */
+     * are then the thread's that draws: the device's queue is SDL's. (The Direct3D 12 one is given
+     * dxshare.h's device and queue in *on's two fields of those names, looks at nothing else of it,
+     * and asks the device itself whether it traces.) */
     int (*start_on)(const struct vkshare_dev *on);
-    /* trace, with the results written into three images of the renderer's (vkshare.h's textures; reach 0:
+    /* trace, with the results written into three images of the renderer's (vkshare.h's textures, or
+     * dxshare.h's: their resources; reach 0:
      * not wanted) instead of handed back: light's as rt_light.comp's first output's words (a picture of
      * 10 bits a color), refl's as its second's (8 bits), reach's as two floats a pixel. The call does not wait for
      * the graphics chip: the images hold the results for commands sent to the device's queue after it.

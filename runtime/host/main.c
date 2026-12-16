@@ -2775,7 +2775,7 @@ static Uint64 held_at;                  /* 0: no hold since the last take */
 enum { DF_AFTER, DF_TRY, DF_CHECK, DF_FIRST };
 static int draw_first_test = -1;        /* --draw-first */
 static Uint64 link_ns_test;             /* --link-ms: the next buffer no sooner than this after a present */
-static int no_share_test;               /* --no-share: the ray tracing on a device of its own, as before section 114 */
+static int no_share_test;               /* --no-share: the ray tracing on a device of its own, as before sections 114 and 177 */
 static int rt_keep_test = -1;           /* --rt-keep: kept meshes off (0), on (1), on with a test's fault (2); without it on */
 static float tween_test = 1.0f;         /* --tween: the 3D scene drawn between the frame before and this one (section 144) */
 static int tween_pace_test;             /* --tween-pace (section 145) */
@@ -5681,6 +5681,7 @@ int main(int argc, char **argv)
     logf_("video driver: %s", SDL_GetCurrentVideoDriver());
     /* kept meshes (section 116): on, but for a test's switch */
     rt_keep_set(rt_keep_test != 0);
+    gpu_render_rt_own_device(no_share_test);
     if (rt_keep_test == 2)
         rt_keep_fail_at(100);
     gpu_render_motion(motion_test);     /* motion vectors (section 117): a test's switch so far */

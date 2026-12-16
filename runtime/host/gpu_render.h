@@ -182,6 +182,9 @@ unsigned gpu_render_dlss_spans(void);
  * quality (section 76): 0 low, 1 medium, 2 high (settings.h RAYQUALITY_*): how many of the
  * picture's pixels are traced, and by how many rays; a change is taken up with the next frame. */
 void gpu_render_raytracing(const rt_backend *backend, int quality);
+/* a test's (--no-share): the tracer on a device of its own even where the renderer's could be had (sections 114
+ * and 177). Before the tracer starts */
+void gpu_render_rt_own_device(int on);
 
 /* frames drawn with traced light and the mean time one took, ms: to trace and bring back, or, with
  * the tracer on the renderer's own device (section 114), the tracer's call and the graphics chip's

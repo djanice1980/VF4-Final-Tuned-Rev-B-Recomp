@@ -11,7 +11,8 @@ cbuffer P : register(b0) {      // rt_light.hlsl's
     float4 p_dist, p_tune;
     int4 p_opt;
     float4 p_tune2;
-    int4 p_counts;          // texels; the ratio's neighborhood, in pixels each way (1 to 3)
+    int4 p_counts;          // texels; the ratio's neighborhood, in pixels each way (1 to 3); a row's length
+                            // in the five pictures, in pixels (0: the picture's width)
 };
 StructuredBuffer<uint> light_in : register(t0);     // the ratio / 4, 10 bits a channel
 StructuredBuffer<float2> depth : register(t1);      // x: how far along the eye's ray; 0: nothing
@@ -27,7 +28,8 @@ void main(uint3 id : SV_DispatchThreadID)
     int2 px = int2(id.xy);
     if (px.x >= p_size.x || px.y >= p_size.y)
         return;
-    int at = px.y * p_size.x + px.x;
+    int row = p_counts.z > 0 ? p_counts.z : p_size.x;
+    int at = px.y * row + px.x;
     float zc = depth[at].x;
     if (!(zc > 0.0)) {
         light_out[at] = light_in[at];
@@ -41,7 +43,7 @@ void main(uint3 id : SV_DispatchThreadID)
     for (int y = -R; y <= R; y++)
         for (int x = -R; x <= R; x++) {
             int2 q = clamp(px + int2(x, y), int2(0, 0), p_size.xy - 1);
-            int qa = q.y * p_size.x + q.x;
+            int qa = q.y * row + q.x;
             float z = depth[qa].x;
             // section 172: and of the same surface (rt_light.hlsl), so that lit cloth does not light the skin beside it
             if (!(z > 0.0) || abs(z - zc) > 0.04 * zc + 0.01 || ((asuint(z) ^ asuint(zc)) & 255u) != 0u)
