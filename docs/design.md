@@ -15535,3 +15535,32 @@ network for the game:
 
 Not checked: the game's own menu; Windows itself. The chip's own
 time is not measured on this path.
+
+## 175. Leaves over the fighters on an NVIDIA card: a depth buffer that was not kept (2026-12-15)
+
+**What was seen.** 0.5.55's release check, the first on an NVIDIA card since section 166: with ray tracing
+on Vulkan on an RTX 5070 Ti, a stage's tree leaves and other see-through pieces were drawn over the
+fighters, in the Linux and the Windows game. The same build was right on a Radeon (RADV), and right on
+the RTX card with DirectX 12. 0.5.54 built from its release zip did the same, so it is no fault of
+sections 172 to 174.
+
+**Why.** The scene's pass stops after the solid lists for the traced light (or the ambient occlusion),
+and the pass that goes on after it was begun with "the depth buffer need not be kept" unless the motion
+vectors read it later (ds_after). Since section 166 the translucent list's layers read that depth buffer
+as a texture, to leave out what lies behind the solid scene. The first pass was told to keep it for them;
+the pass that goes on after the light or the occlusion was not. NVIDIA's Vulkan driver really drops it,
+so every layer passed; RADV happens to keep it, and so does Direct3D 12 as SDL uses it. With an upscaler
+or interpolation on, the motion vectors had it kept, and the picture was right on every card.
+
+**Shown before the change.** The cause predicts the same fault with ambient occlusion alone, no ray
+tracing: so it was on the RTX card (mean difference from the Radeon's picture 4.6 and 6.0 of 255).
+
+**The change.** gpu_render.c: the pass that goes on after the traced light or the occlusion keeps the
+depth buffer when the layers are on (ds_mid). The pass after the layers is as before.
+
+**Checked.** Scale 2, frames 3700 and 4300 of the attract loop: on the RTX card ray tracing at Medium
+and ambient occlusion now give the Radeon's pictures (means 0.03 to 0.06); Low looks right; on the Radeon
+both are the same byte for byte as before; with both off the RTX card's pictures are the same byte for
+byte. The release check has an ambient occlusion case now. Picture: work/try163/pics.
+
+In releases 0.5.51 to 0.5.54. Not noticed before: no NVIDIA card was connected for their checks.

@@ -3169,8 +3169,11 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
     dt.stencil_load_op = SDL_GPU_LOADOP_CLEAR;
     dt.stencil_store_op = ao || rt ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
     dt.clear_stencil = 0;
-    /* (section 117: the motion vectors' pass reads the depth after everything) */
+    /* (section 117: the motion vectors' pass reads the depth after everything; section 175: the layers of
+     * the translucent list read it after the traced light or the occlusion, so the pass that goes on
+     * after either keeps it too: a driver may really drop what it was told it need not keep) */
     const SDL_GPUStoreOp ds_after = mo ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
+    const SDL_GPUStoreOp ds_mid = mo || px ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
     SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
     float zs = f->zmax > 0 ? 1.0f / (f->zmax * 1.0001f) : 1.0f;
     /* (section 118: and this frame's shift of the 3D scene, and the projection that goes with it) */
@@ -3287,7 +3290,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
             ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
             dt.load_op = SDL_GPU_LOADOP_LOAD;
             dt.stencil_load_op = SDL_GPU_LOADOP_LOAD;
-            dt.store_op = ds_after;
+            dt.store_op = ds_mid;
             dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
             SDL_GPUTextureSamplerBinding five[6] = { { t_color, smp_texel }, { t_light, smp_texel }, { t_refl, smp_texel },
                                                      { t_reach, smp_texel }, { t_ds, smp_texel },
@@ -3356,7 +3359,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
             ct.load_op = SDL_GPU_LOADOP_LOAD;
             dt.load_op = SDL_GPU_LOADOP_LOAD;
             dt.stencil_load_op = SDL_GPU_LOADOP_LOAD;
-            dt.store_op = ds_after;
+            dt.store_op = ds_mid;
             dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
             rp = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
             SDL_BindGPUGraphicsPipeline(rp, pl_ao_apply);
