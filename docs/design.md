@@ -2704,7 +2704,7 @@ launcher's page and the game's menu each draw it and take its keys their
 own way; the launcher's behaviour is unchanged.
 
 **In the game's menu,** the Cards tab has **Edit player 1's card** and
-**Edit player 2's card** under each player's card row (greyed, with the
+**Edit player 2's card** under each player's card row (grayed, with the
 reason, for None or a card that cannot be edited). Choosing one puts the
 editor in the tabs' place: "Card: NAME" at the top, its tabs Card, Costume
 1 and Costume 2 (Q and E, LB and RB), its rows (Up and Down, Left and
@@ -3691,7 +3691,7 @@ in debug mode (it looked for validation layers) while Auto did not.
 
 The row shows Auto or the name, and "NAME (not found)" while a missing
 one is chosen; the description's note has the whole name, which the row
-cuts short. It shows only for the GPU renderer (greyed, with "The
+cuts short. It shows only for the GPU renderer (grayed, with "The
 Software renderer does not use it." for Software). It applies at the
 next start (the menu's dot; at once since section 53), and the menu's note says which GPU draws
 now, or that the chosen one could not be used and which one draws
@@ -12874,7 +12874,7 @@ maintainer saw in the menus, and what was changed for it:
   renderer's own way. `raytracing = off | on`; an older file's
   `vulkan` or `directx` is read as on. The tracer is chosen again
   each time the renderer starts.
-- **Rows the Software renderer does not use are greyed**: Upscaler,
+- **Rows the Software renderer does not use are grayed**: Upscaler,
   Ambient occlusion, Ray tracing, Ray tracing quality and Lighting,
   as GPU and Internal resolution were. The Upscaler row says so when
   DirectX 12 draws.
@@ -12889,7 +12889,7 @@ Linux game and the Windows game through Vulkan give the Vulkan
 tracer's pictures of before, byte for byte; the Windows game through
 DirectX 12 traces through DirectX 12 with either old word; off is
 off. The launcher's tab was drawn and read for the row's place and
-name. The greyed rows were not seen in a picture.
+name. The grayed rows were not seen in a picture.
 
 Seen on that PC and not explained yet: a fighter's boot sunk into a
 grating floor, and water that mirrors in its near part and is flat
@@ -12947,7 +12947,7 @@ refusal up. The reporter's PC is the test.
 
 **The fault** (the maintainer's picture from the harbor, ray tracing
 on): the water mirrors the sky and a boat in its near part, and beyond
-a wavy seam it is one flat grey up to the horizon.
+a wavy seam it is one flat gray up to the horizon.
 
 **The cause.** The game's water is a grid of a stage's middle (the
 harbor's: 3,072 triangles, all within 0.16 units of one plane), and
@@ -13404,7 +13404,7 @@ picture: a record "VFIT" on the same output (16 bytes of heading: the
 characters, the bytes each, the length; then the lists).
 
 **Slots the game leaves off.** Two rules of `rob_items_setup` make a
-slot's own item not worn, and the row is then blank and greyed, with the
+slot's own item not worn, and the row is then blank and grayed, with the
 reason in its text. An item of slot 1 whose own first byte has bit 2
 (for Sarah the last four of slot 1: they cover the face) leaves slot 2
 off: the lists carry those items too, per set, and the row does not
@@ -15645,15 +15645,15 @@ in 3.60 ms where Vulkan takes 4.54. No pictures were compared on this card.
 
 ## 178. Rows that rest: one rule for a setting that does nothing now (2026-12-16)
 
-**What was wrong.** A row whose setting did nothing with the others as they were was greyed in some cases
-and not in others, and what a greyed row did differed between the two menus. Ray tracing quality stayed
-bright and changed with Ray tracing off. The game's menu left a greyed row alone on Left and Right; the
+**What was wrong.** A row whose setting did nothing with the others as they were was grayed in some cases
+and not in others, and what a grayed row did differed between the two menus. Ray tracing quality stayed
+bright and changed with Ray tracing off. The game's menu left a grayed row alone on Left and Right; the
 launcher's Settings changed it all the same (Internal resolution with the Software renderer, Screen mode
 outside Exclusive, Volume with the sound off, GPU with DirectX 12). And each menu had its own list of which
 rows the Software renderer leaves out, for the note.
 
 **The rule.** `option_rests(settings, option)` in `options.c` says why a row does nothing now, in a sentence,
-or NULL. `option_row` greys such a row; both menus leave a greyed row alone on Left, Right and a click, and
+or NULL. `option_row` grays such a row; both menus leave a grayed row alone on Left, Right and a click, and
 show the sentence as the row's note:
 
 - Internal resolution, Upscaler, Ambient occlusion, Ray tracing, Ray tracing quality, Lighting, GPU: the
@@ -15681,15 +15681,15 @@ card that is. The row says so in its note instead ("Not used while ray tracing d
 their notes say what is used instead.
 
 **Checked.** The launcher drawn off screen, a home and a stand-in game of its own a case
-(`work/sync-kit/s178rests.sh`): Ray tracing quality with Ray tracing off is grey and stays Medium after
+(`work/sync-kit/s178rests.sh`): Ray tracing quality with Ray tracing off is gray and stays Medium after
 Right Right, with its note; with Ray tracing on, Right takes it to High. With Software: Internal
-resolution, Ray tracing and Ray tracing quality grey and unmoved; GPU grey on the Pipeline page. Screen
-mode in a window grey and unmoved; Volume with the sound off unmoved, with the sound on 50 to 70 after two
+resolution, Ray tracing and Ray tracing quality gray and unmoved; GPU gray on the Pipeline page. Screen
+mode in a window gray and unmoved; Volume with the sound off unmoved, with the sound on 50 to 70 after two
 steps; Ambient occlusion with Ray tracing on bright, its note there, and Right changes it. The Linux game on
-a Radeon 8060S under a hidden screen (`s178menu.sh`): the same quality row grey and unmoved, alive in the
-same menu once Ray tracing is turned on, and Right moves it; with Card units off the two card rows grey,
-unmoved, with their note; and in a window VRR grey and unmoved with its note, alive once Fullscreen is taken
-to Borderless in the same menu, and Right turns it on. The launcher: VRR grey and unmoved with Fullscreen
+a Radeon 8060S under a hidden screen (`s178menu.sh`): the same quality row gray and unmoved, alive in the
+same menu once Ray tracing is turned on, and Right moves it; with Card units off the two card rows gray,
+unmoved, with their note; and in a window VRR gray and unmoved with its note, alive once Fullscreen is taken
+to Borderless in the same menu, and Right turns it on. The launcher: VRR gray and unmoved with Fullscreen
 Off, On after Right with Fullscreen on. Not run: the Windows programs (they build), a mouse click on a
-greyed row, and Picture handed over where it can be used (the Linux game on Wayland; both test screens
+grayed row, and Picture handed over where it can be used (the Linux game on Wayland; both test screens
 show its "Not used here" case only).

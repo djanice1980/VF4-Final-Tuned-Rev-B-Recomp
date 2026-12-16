@@ -233,7 +233,7 @@ static int wrap(int v, int d, int n)
 static int later(int id);
 
 /* Section 178: why the row does nothing now, or NULL: options.h's rule, and what this run knows past the
- * settings. Such a row is greyed, Left and Right leave it alone, and its note says this */
+ * settings. Such a row is grayed, Left and Right leave it alone, and its note says this */
 static const char *rests(int id)
 {
     if (id >= OPT_COUNT)
@@ -1356,7 +1356,7 @@ void menu_draw(SDL_Renderer *r, int pw, int ph, SDL_Texture *backdrop)
                 if (id == OPT_CREDITS || id == OPT_NETWORK || id == OPT_REGION || id == OPT_RENDERER)
                     w->later = later(id);
                 /* section 178. (These three by what the run knows: rests. The others keep what option_row
-                 * greyed besides: an upscaler row with nothing to choose from) */
+                 * grayed besides: an upscaler row with nothing to choose from) */
                 if (id == OPT_GPU || id == OPT_VOLUME || id == OPT_MUSICVOLUME)
                     w->off = rests(id) != NULL;
                 else if (rests(id))

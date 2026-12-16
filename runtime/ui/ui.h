@@ -211,7 +211,7 @@ typedef struct ui_row {
     int level;              /* SLIDER: 0..100 */
     int later;              /* a mark: it applies at the next start */
     int warn;               /* the label in red (a choice that asks again) */
-    int off;                /* greyed: does nothing now */
+    int off;                /* grayed: does nothing now */
     int waiting;            /* PAD, KEYS: waits for its key or button */
     int strong;             /* TEXT: the value as a setting's (bright), not a note's: one to read off */
     int ends;               /* CHOICE that does not wrap: UI_END_* (its arrow dim: that way goes no further) */

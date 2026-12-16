@@ -3357,7 +3357,7 @@ static void st_change(int o, int d)
             pipe_open();    /* a click on either half of the row too */
         return;
     }
-    /* section 178: a greyed row never changes (a row that rests, and an upscaler row with nothing to choose) */
+    /* section 178: a grayed row never changes (a row that rests, and an upscaler row with nothing to choose) */
     {
         ui_row r;
         char v[160];
@@ -4639,7 +4639,7 @@ static void draw_settings(void)
         int o = tab_rows[st_tab][st_row];
         const char *note = NULL;
         static char whole[2 * GPU_NAME_MAX + DISPLAY_NAME_MAX + 500];
-        /* section 178: why a greyed row rests, as the game's menu says (GPU with DirectX 12: renderer_note
+        /* section 178: why a grayed row rests, as the game's menu says (GPU with DirectX 12: renderer_note
          * below names the card) */
         if (option_rests(&st, o) && !(o == OPT_GPU && st.renderer == RENDERER_GPU && renderer_note(o, whole, sizeof whole)))
             note = option_rests(&st, o);

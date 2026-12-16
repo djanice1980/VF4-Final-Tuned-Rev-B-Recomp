@@ -33,8 +33,8 @@ extern const option_info options[OPT_COUNT];
 void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n);
 
 /* Section 178: why option o does nothing with the settings as they are (a sentence for the description
- * panel's note), or NULL when it does something. option_row greys such a row, and the hosts leave it alone
- * on Left and Right: a greyed row never changes. (The game's menu knows more than the settings for a few
+ * panel's note), or NULL when it does something. option_row grays such a row, and the hosts leave it alone
+ * on Left and Right: a grayed row never changes. (The game's menu knows more than the settings for a few
  * rows, the sound and the graphics API the run started with: menu.c's rests) */
 const char *option_rests(const settings *s, int o);
 

@@ -298,7 +298,7 @@ SDL_snprintf(v, n, val ? "Item %d" : "Empty", val);
         const char *what = at ? card_item_text(f->chara, val) : NULL;
         v[0] = 0;
         if (left == LEFT_COVERED) {
-            /* blank and greyed: nothing can be worn here now */
+            /* blank and grayed: nothing can be worn here now */
             const char *by = card_item_text(f->chara, f->equip[c][0]);
             r->off = 1;
             SDL_snprintf(t, sizeof text[0], "Not available now: head item %d%s%s%s covers the face, and the game "
