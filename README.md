@@ -3,12 +3,14 @@
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-support%20this%20project-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/P5P81EV1M0)
 
 *Virtua Fighter 4 Final Tuned (Ver. B)* (Sega AM2, Naomi 2, 2004) as a
-native Windows program, for Windows and for Steam under Proton.
+native program: for Windows, for Linux, and for the Steam Deck through
+Steam's Proton.
 
-The game's SH-4 program is translated to C and compiled into a Windows
-executable **on your PC, from your own MAME set**. The Naomi 2 hardware is
-done by the program itself, and the pictures are drawn on your GPU. No
-emulator runs at play time.
+The game's SH-4 program is translated to C and compiled into a Windows or
+Linux program **on your PC, from your own MAME set**. The Naomi 2 hardware
+is done by the program itself, and the pictures are drawn on your GPU, at
+up to four times the cabinet's resolution, in 4:3 or wide, with ray traced
+light and DLSS or FSR if you want them. No emulator runs at play time.
 
 > [!IMPORTANT]
 > This repository **does not contain the game, its code, its data or an
@@ -18,9 +20,11 @@ emulator runs at play time.
 
 ## Installing a release
 
-Download `vf4ft-…-windows.zip` from this repository's Releases page. It
-holds the launcher and builder only, no game. You also need your MAME
-`vf4tuned` set: `vf4tuned.zip` and `vf4tuned/gds-0036f.chd`.
+This repository's Releases page has two downloads: `vf4ft-…-windows.zip`
+(19 MB) for Windows, and for Linux or a Steam Deck through Steam's Proton,
+and `vf4ft-…-linux.zip` (7 MB) for a Linux PC without Proton. Each holds
+the launcher and builder only, no game. You also need your MAME `vf4tuned`
+set: `vf4tuned.zip` and `vf4tuned/gds-0036f.chd`.
 
 **On Windows:**
 
@@ -44,7 +48,35 @@ holds the launcher and builder only, no game. You also need your MAME
    the launcher opens the game straight away, and the game's menu has
    **Open the launcher**.
 
-**On Linux or a Steam Deck**, through Steam's Proton:
+**On a Linux PC, natively** (`vf4ft-…-linux.zip`, from 0.5.31):
+
+1. The build needs a C compiler and Python 3.12 or later. To check, each
+   of these prints a version line:
+
+   ```bash
+   clang --version
+   ```
+
+   ```bash
+   python3 --version
+   ```
+
+   If one is missing: `sudo pacman -S --needed clang python` (Arch,
+   CachyOS), `sudo apt install clang python3` (Debian, Ubuntu) or
+   `sudo dnf install clang python3` (Fedora).
+2. Extract the zip into a folder of its own, for example `~/Games/vf4ft`.
+3. Run `vf4ft-launcher` in that folder.
+4. Game files, Build and Play, as steps 3 to 5 above. The build downloads
+   nothing: your own compiler builds the game, and SDL3 comes in the
+   zip.
+
+`builder/tools/install_linux_desktop.sh` in that folder adds the launcher
+to your desktop's menu. The native game draws through Vulkan (DirectX 12
+is the Windows game's), and its launcher has no Add to Steam: that is the
+Windows release's.
+
+**On Linux or a Steam Deck**, through Steam's Proton
+(`vf4ft-…-windows.zip`):
 
 1. Extract the zip into a folder of its own, for example `~/Games/vf4ft`.
 2. In Steam: Games menu, "Add a Non-Steam Game to My Library", Browse, set
@@ -109,27 +141,30 @@ there (the other PC can keep it on).
 ## Screenshots
 
 **The launcher** makes the game from your set in three steps. These are
-the Linux launcher's pages; the Windows release is the same program.
+release 0.5.57's Linux launcher; the Windows release is the same
+program, and its Play page has Add to Steam as well.
 
 | Game files | Build |
 |---|---|
-| <img src="docs/images/launcher-game-files.png" alt="The launcher's Game files page: it found the set in ~/Games/naomi2"> | <img src="docs/images/launcher-build.png" alt="The launcher's Build page: step 4 of 6, Compiling, 45%, with the builder's last lines and Cancel"> |
+| <img src="docs/images/launcher-game-files.png" alt="The launcher's Game files page: your set, in ~/Games/naomi2, with Choose folder and Continue"> | <img src="docs/images/launcher-build.png" alt="The launcher's Build page: step 4 of 6, Compiling, 45%, with the builder's last lines and Cancel"> |
 | It finds your MAME set, or you choose its folder. | About a minute. Cancel stops it and keeps the game you had. |
 
 | Play | Settings |
 |---|---|
-| <img src="docs/images/launcher-play.png" alt="The launcher's Play page: Play, Settings, Add to Steam, Build again, Game files, and the Two PCs row"> | <img src="docs/images/launcher-settings-gamepad.png" alt="The launcher's Settings, Gamepad tab: a controller and a set of buttons for each player, each column named as that player's gamepad names them"> |
-| Play, add the game to Steam, or build it again. | The game's settings and controls in tabs. The defaults are the PlayStation 2 version's layout. |
+| <img src="docs/images/launcher-play.png" alt="The launcher's Play page: Play, Settings, Build again, Game files, Start the game directly, the Two PCs row and Check for updates"> | <img src="docs/images/launcher-settings-gamepad.png" alt="The launcher's Settings, Gamepad tab: a controller and a set of buttons for each player, each column named as that player's gamepad names them"> |
+| Play, change the settings, build it again, or play someone on another PC. | The game's settings and controls in six tabs: Game, Cards, Graphics, Sound, Gamepad, Keyboard. The default controls are the PlayStation 2 version's layout. |
 
 | Cards | Card editor |
 |---|---|
-| <img src="docs/images/launcher-cards.png" alt="The launcher's Settings, Cards tab: three cards, Kage given to player 1 and Lau to player 2, with Kage's character, rank, ring name, record, games left and items"> | <img src="docs/images/launcher-card-editor.png" alt="The card editor's Costume 1 tab: four color parts, hair and eye color, and the item slots"> |
-| Each player's card, as on a cabinet. New makes a ready card with every item. | Ring name, character, rank, and each costume's colors and worn items. |
+| <img src="docs/images/launcher-cards.png" alt="The launcher's Settings, Cards tab: three cards, Kage given to player 1 and Lau to player 2, with Kage's character, rank, ring name, versus record, games left and items"> | <img src="docs/images/launcher-card-editor.png" alt="The card editor's Costume 1 tab: four color parts, hair and eye color and the item slots"> |
+| Each player's card, as on a cabinet. New makes a ready card with every item. | Ring name, character, rank, and each costume's colors and worn items. With the game built, the card's fighter stands beside the rows and wears each change. |
 
 **The game's menu**, over the paused game: Insert or Esc, or a gamepad's
 View + Menu held for half a second. The keys and buttons at its foot
-are the ones you last used, here a DualSense's. Settings that apply at the
-next start keep a dot until then.
+are the ones you last used, here the keyboard's. Settings that apply at
+the next start keep a dot until then, and a row that does nothing with the
+settings as they are is gray, stays as it is, and says why (Screen mode
+below, which is Exclusive fullscreen's).
 
 Each kind of gamepad has its own names for the buttons: Xbox One and
 Series, Xbox 360, DualSense, DualShock 4 and 3, Switch, GameCube, the
@@ -143,25 +178,51 @@ Nintendo pad has them); the game's controls go by where the buttons sit.
 
 | Game | Graphics, Pipeline |
 |---|---|
-| <img src="docs/images/menu-game.png" alt="The game's menu, Game tab: Resume, Credits, Network, Region, Language, Operator test menu, Restart the game, Support on Ko-fi, Quit"> | <img src="docs/images/menu-pipeline.png" alt="The game's menu, the Graphics tab's Pipeline page: which graphics card draws the game and which drives the screen, the renderer, the GPU choice and the frame limiter"> |
+| <img src="docs/images/menu-game.png" alt="The game's menu, Game tab: Resume, Credits, Network, Region, Language, Operator test menu, Restart the game, Check for updates, Support on Ko-fi, Open the launcher, and Quit below"> | <img src="docs/images/menu-pipeline.png" alt="The game's menu, the Graphics tab's Pipeline page: which graphics card draws the game and which drives the screen, what is recommended, then Renderer, GPU, Frame limiter and Picture handed over (gray in a window)"> |
 
 <img src="docs/images/menu-controls.png" alt="The game's menu, Gamepad tab: each player's controller and buttons, changed in the game">
 
 ## Status
 
-Playable with sound, built on your PC from your own set by the builder
-(M5): from the command line or with the launcher. M6 added saves, free
-play, the card units, a settings page with rebinding, the GPU renderer at
-up to 4 times the resolution, the Steam Deck route, and the operator's
-test mode. The game has its own menu over the picture (Insert, Esc, or a
-gamepad's View + Menu held): it pauses the game, changes
-settings, reaches test mode from a gamepad, restarts and quits. Two
-players can play each other on two PCs on one network, and a PC can join
-a game going on with the host's join code. The latest
-release, 0.5.57 (Windows, and the Steam Deck through Proton), is on the
-Releases page; from 0.5.31 on it has a package for Linux PCs too, whose
-launcher builds the native game. The plan, with its
-milestones: [docs/design.md](docs/design.md).
+Playable, with sound, built on your PC from your own set by the launcher
+or from the command line. The latest
+release is 0.5.57, on the Releases page: a Windows package (Windows, and
+Linux or the Steam Deck through Proton) and a Linux package whose launcher
+builds the native game.
+
+What is in it today:
+
+- **The cabinet's game**: saves, free play or coins, the operator's test
+  mode, the two card units, the board's regions.
+- **Cards**: a card for each player, a card editor with the fighter shown
+  in the costume and items the card says, and the game's own menu to swap
+  cards between games.
+- **Picture**: a GPU renderer (Vulkan; DirectX 12 as a choice in the
+  Windows game) at 1 to 4 times the cabinet's 640 x 480, in 4:3, 16:10,
+  16:9 or 21:9 without stretching; ray traced shadows and reflections in
+  three qualities; DLSS and FSR; ambient occlusion; profiles from Potato
+  Mode to RT Ultra; borderless or exclusive fullscreen; frame pacing with
+  interpolation for screens faster than 60 Hz, a frame limiter and VRR.
+- **Controls**: any gamepad SDL knows, with each kind's own button names,
+  a controller and a set of buttons for each player, and keys for both.
+- **Sound**: the game's own sound driver on a model of the sound chip, and
+  your own music files in place of the game's tunes if you like.
+- **Two PCs**: two players on one network, with a join code, a PC joining
+  a game going on, and latency optimization (rollback) for a slow link.
+- **The game's menu** over the paused picture: every setting, the cards,
+  test mode, restart, updates and quit, with keyboard, mouse or gamepad.
+- **English** for the card and network messages and the quest and
+  challenge goals (the rest of the game's text is as the game has it).
+- **Updates** from the launcher or the game's menu; Add to Steam with the
+  entry's pictures made from your own build.
+
+Not there: the game's network service (VF.NET), and no run on a real Steam
+Deck or a check of every setting on Windows itself has been done yet: most
+of the testing is on Linux, natively and under Proton.
+
+The plan, with its milestones: [docs/design.md](docs/design.md). The table
+is each milestone as it stood on the day it was done; what came later is
+the list above.
 
 | Milestone | State |
 |---|---|
@@ -181,11 +242,12 @@ milestones: [docs/design.md](docs/design.md).
 2. The translator turns every one of the game's 6,632 routines into C. It
    uses the routine tables of the matching decompilation
    ([VF4-Final-Tuned-Rev-B-Decomp-Source](https://github.com/djanice1980/VF4-Final-Tuned-Rev-B-Decomp-Source)).
-3. clang (llvm-mingw) compiles that C together with the runtime, which takes
-   the place of the Naomi 2 hardware: inputs, the DIMM board, the ELAN and
-   rendering chips (drawn with SDL_GPU), and the AICA sound chip.
-4. You play the resulting `vf4ft.exe` on Windows, or add it to Steam as a
-   non-Steam game and run it with Proton.
+3. clang (llvm-mingw for the Windows game, your own for the Linux one)
+   compiles that C together with the runtime, which takes the place of the
+   Naomi 2 hardware: inputs, the DIMM board, the ELAN and rendering chips
+   (drawn with SDL_GPU), and the AICA sound chip.
+4. You play the resulting `vf4ft.exe` on Windows, or through Steam with
+   Proton; or the resulting `vf4ft` on Linux.
 
 ## Building the game from your set (M5)
 
@@ -193,10 +255,12 @@ You need your MAME `vf4tuned` set in one folder: `gds-0036f.chd` and
 `vf4tuned.zip` side by side, or MAME's own layout (`roms/vf4tuned.zip` and
 `roms/vf4tuned/gds-0036f.chd`; then give the `roms` folder). The builder
 checks both files and stops with a message if either is not the right one.
-It downloads the pinned compiler (llvm-mingw, 84 MB on Linux, 191 MB on
-Windows) and SDL3 on its first run, into `~/.cache/vf4ft-builder` (Linux)
-or `%LOCALAPPDATA%\vf4ft-builder` (Windows), and checks their SHA-256. A
-build takes about a minute on a fast PC.
+For a Windows game it downloads the pinned compiler (llvm-mingw, 84 MB on
+Linux, 191 MB on Windows) and SDL3 on its first run, into
+`~/.cache/vf4ft-builder` (Linux) or `%LOCALAPPDATA%\vf4ft-builder`
+(Windows), and checks their SHA-256. A native Linux game is built with
+your system's clang and downloads nothing. A build takes about a minute
+on a fast PC.
 
 **From this repository on Linux** (Python 3.12 or later: `python3
 --version`; Arch: `sudo pacman -S python`). Replace the two folders with
@@ -230,8 +294,9 @@ python3 -I tools/make_game.py --update ~/Games/vf4ft
 ```
 
 **With the launcher.** A release is a zip with `vf4ft-launcher` and
-everything it runs (on Windows also SDL3.dll and Python's embeddable
-package, so nothing has to be installed). It walks through three steps,
+everything it runs (the Windows one also has SDL3.dll and Python's
+embeddable package, so nothing has to be installed; the Linux one has
+SDL3 and uses your system's clang and Python). It walks through three steps,
 shown at its top: Game files (choose the set's folder; a set it finds in
 the usual places is offered with Use this set, never taken by itself),
 Build (where the game goes, with Change…; then the stage, a progress bar,
@@ -240,8 +305,10 @@ and Play. The Play page
 also has Settings (the game's settings and controls, in tabs), Add to Steam
 (adds the launcher as a non-Steam game, or recreates that entry; with
 Steam open it asks for Steam to be closed first; under Wine on Linux it
-adds it to the Linux Steam, set to Proton), Build again and Game files
-(Back on either of those pages leads to the Play page again), an
+adds it to the Linux Steam, set to Proton; the native Linux launcher does
+not have it), Build again and Game files
+(Back on either of those pages leads to the Play page again), Two PCs
+(above), Check for updates (below), an
 Update card when the builder is newer than the game it built, and **Start
 the game directly**: with it on, the launcher starts hidden, opens the
 game and closes with it, so its Steam entry plays the game; it still shows
@@ -308,7 +375,7 @@ been tried on a real Deck yet; the same release was built and played under
 Proton on a desktop PC.
 
 1. **A release zip.** Download the latest `vf4ft-…-windows.zip` from this
-   repository's Releases page (about 15 MB; it holds no game data). Or make
+   repository's Releases page (about 19 MB; it holds no game data). Or make
    one on a Linux PC from this repository: steps 1 to 3 of "Development
    build" below (step 3 makes `build/win64/vf4ft-launcher.exe`), then
 
@@ -477,8 +544,8 @@ two with the settings as they are. Where the two are not one card (an
 external card with the screen on the PC's own, a laptop's two chips),
 every picture crosses from one to the other on its way to the screen,
 and on a large, fast screen that takes much of the drawing card's time.
-Under them are the rows that choose: GPU, Frame limiter (the same
-row as the Graphics tab's) and Picture handed over. That last one is the
+Under them are the rows that choose: Renderer and Frame limiter (the same
+rows as the Graphics tab's), GPU and Picture handed over. That last one is the
 Linux game's on Wayland: a borderless fullscreen can hand over a
 picture near the internal resolution and leave the scaling to the card
 that drives the screen, which is far less to send across (RT Ultra on a
@@ -934,17 +1001,21 @@ a two-PC game each PC plays its own.
   then, is read as maximized), `filter` (smooth | sharp),
   `renderer` (gpu | software), `gpu` (auto | a GPU's name, as the menu
   lists it), `display` (auto | a display's name), `scale` (1 to 4 times
-  640 x 480; default 2),
-  `sound` (on | off), `volume` (0 to 100; default 100), `cards` (on |
+  640 x 480; default 3, and 2 to 0.5.49),
+  `sound` (on | off), `volume` (0 to 100; default 100), `musicvolume` (0
+  to 100: your own music files, above; default 40), `cards` (on |
   off), `network` (off | on; default off: the game's own NETWORK setting,
   written into its settings record as it starts, so it skips its network
   check), `region` (japan | usa | export | korea | australia; default
-  japan: the board's region, as the cabinet's BIOS gives it), `latency`
+  japan: the board's region, as the cabinet's BIOS gives it), `language`
+  (japanese | english: the card and network messages and the goals as the
+  game has them, or in this project's English; default japanese), `latency`
   (auto | on | off: a two-PC game's latency optimization; default auto),
   `pacing` (game | screen | off | interpolate: Frame pacing, above; default game.
   0.5.12's `pace = timer` is read as off), `limiter` (auto | off | 60 | 90 | 120 | 144 | 180 | 240: the
-  Frame limiter, above; default auto) and `vrr` (off | on: VRR, above;
-  default off),
+  Frame limiter, above; default auto), `vrr` (off | on: VRR, above;
+  default off) and `handover` (auto | screen | internal: Picture handed
+  over, on the Pipeline page above; default auto),
   `lighting` (gpu | cpu: which chip works out the lights with the GPU
   renderer; gpu takes that work off the processor; default gpu since
   0.5.24, and a file from before that says cpu, the default then, is read
@@ -959,11 +1030,12 @@ a two-PC game each PC plays its own.
   things meet a little, worked out of the picture's depth by the GPU
   renderer; default off:
   [design.md s73](docs/design.md#73-ambient-occlusion-out-of-the-depth-buffer-ssao-as-an-option-2026-11-24)),
-  `upscaler` (off | dlss-quality | dlss-balanced | dlss-performance: the
+  `upscaler` (off | dlss-quality | dlss-balanced | dlss-performance |
+  fsr-quality | fsr-balanced | fsr-performance: the
   GPU renderer's 3D scene drawn at two thirds, 0.58 or half the size each
-  way and brought up with NVIDIA's DLSS Super Resolution; the
-  Vulkan renderer on an NVIDIA RTX graphics chip, with NVIDIA's file,
-  which the launcher fetches when you ask; default off:
+  way and brought up with NVIDIA's DLSS Super Resolution (an NVIDIA RTX
+  graphics chip) or AMD's FSR (the Windows game, any chip), each with its
+  maker's file, which the launcher fetches when you ask; default off:
   [design.md s122](docs/design.md#122-the-upscaler-as-a-setting-and-nvidias-file-fetched-by-the-launcher-2026-12-01)),
   `detail` (full | low: low leaves out a stage's audience and its
   falling leaves, for a slow processor; default full),
@@ -984,6 +1056,9 @@ a two-PC game each PC plays its own.
   the native Linux game takes it as vulkan; default vulkan, and nothing
   chooses directx by itself:
   [design.md s103](docs/design.md#103-the-gpu-renderer-through-directx-12-the-players-choice-2026-11-27)),
+  `profile` (the Profile row's name for the settings above, which the
+  program writes; it only names them: to take a profile, choose it in
+  Settings or in the menu),
   then the controls: `key1.punch =
   K` (`key1.test`, `key1.service` the operator's switches), `key2.*` for
   keyboard player 2, `pad1.*` and `pad2.*` for each player's gamepad (a
@@ -1157,7 +1232,9 @@ build makes the runtime's tables (`tables.c`, `tables_test.c`) from it.
 
 The game and the launcher also build and run natively on Linux. This is a
 supported release target (docs/design.md section 11), not only a development
-target: the same runtime, built with the system's compiler and SDL3.
+target: the same runtime, built with the system's compiler and SDL3. The
+release's `vf4ft-…-linux.zip` is the easy way ("Installing a release"
+above); what follows builds the same from this repository.
 
 Dependencies (install before building):
 
@@ -1188,13 +1265,13 @@ python3 -I tools/make_game.py --update ~/Games/vf4ft
 
 Notes:
 
-- Vulkan is used natively; ray tracing is available through Vulkan only
-  (DirectX 12 stays Windows-only).
+- Vulkan is used natively, for the picture, ray tracing and DLSS
+  (DirectX 12 and FSR are the Windows game's).
 - The native release is a portable folder. After extracting a release zip,
   run `tools/install_linux_desktop.sh` (packaged in `builder/tools/`) to add a
   desktop entry pointing at the launcher.
-- Steam integration for the native build is being improved: Add to Steam and
-  Steam artwork generation are currently Windows-only in the launcher.
+- The native launcher has no Add to Steam: that button is the Windows
+  release's.
 - Lockstep tests need 32-bit support: `sudo pacman -S gcc lib32-glibc lib32-gcc-libs`
   on Arch (multilib enabled).
 
