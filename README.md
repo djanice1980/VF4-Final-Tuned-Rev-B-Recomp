@@ -156,8 +156,8 @@ program, and its Play page has Add to Steam as well.
 
 | Cards | Card editor |
 |---|---|
-| <img src="docs/images/launcher-cards.png" alt="The launcher's Settings, Cards tab: three cards, Kage given to player 1 and Lau to player 2, with Kage's character, rank, ring name, versus record, games left and items"> | <img src="docs/images/launcher-card-editor.png" alt="The card editor's Costume 1 tab: four color parts, hair and eye color and the item slots"> |
-| Each player's card, as on a cabinet. New makes a ready card with every item. | Ring name, character, rank, and each costume's colors and worn items. With the game built, the card's fighter stands beside the rows and wears each change. |
+| <img src="docs/images/launcher-cards.png" alt="The launcher's Settings, Cards tab: three cards, Kage given to player 1 and Lau to player 2, with Kage's character, rank, ring name, versus record, games left and items"> | <img src="docs/images/launcher-card-editor.png" alt="The card editor's Costume 1 tab: four color parts, hair and eye color and the item slots, with the card's fighter standing beside the rows"> |
+| Each player's card, as on a cabinet. New makes a ready card with every item. | Ring name, character, rank, and each costume's colors and worn items, shown on the fighter as you change them. |
 
 **The game's menu**, over the paused game: Insert or Esc, or a gamepad's
 View + Menu held for half a second. The keys and buttons at its foot
