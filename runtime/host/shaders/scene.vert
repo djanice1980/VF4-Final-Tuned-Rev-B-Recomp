@@ -36,7 +36,7 @@ layout(std430, set = 0, binding = 1) readonly buffer Lights {
 };
 
 layout(set = 1, binding = 0) uniform VU {
-    vec4 screen;        // target width, height (pixels), depth scale (1 / largest z), 0
+    vec4 screen;        // target width, height (pixels), depth scale (1 / largest z), 1 for float pictures (section 184)
     vec4 jit;           // x, y: this frame's shift of the 3D scene, in the target's pixels (section 118); 0 for the 2D layer
 } vu;
 
@@ -132,7 +132,8 @@ void light(out vec4 col, out vec4 ofs)
     ofs = vec4(extra, 0.0);
     // whole steps of 255, to the nearest, as the bytes the machine's thread sends (section 95)
     col = floor(clamp(col, 0.0, 255.0) + 0.5);
-    ofs = floor(clamp(ofs, 0.0, 255.0) + 0.5);
+    // (section 184: with float pictures the light over full is kept, up to four times full)
+    ofs = floor(clamp(ofs, 0.0, vu.screen.w != 0.0 ? 1020.0 : 255.0) + 0.5);
 }
 
 void main()

@@ -6,13 +6,24 @@
 Texture2D<float4> t_color : register(t0, space2);
 SamplerState s_color : register(s0, space2);
 cbuffer FU : register(b0, space3) {
-    float4 k;           // paper white in nits; 1 for HDR10
+    float4 k;           // paper white in nits; 1 for HDR10; the peak, in whites (section 184)
 };
 
 float4 main(float4 pos : SV_Position) : SV_Target0
 {
     float3 c = t_color.Load(int3(int2(pos.xy), 0)).rgb;
-    float3 lin = pow(max(c, 0.0), 2.2);
+    // Section 184: a float picture has colors over white. The color shown is the 8-bit picture's (each color
+    // held to white, so that a yellow stays that yellow), made brighter by as much as the light of the unheld
+    // color is more than its own. That gain rises toward the peak and never passes it: from 1 on,
+    // 1 + (P - 1)(1 - exp(-(g - 1) / (P - 1))), which leaves 1 with the slope 1
+    float3 lin = pow(saturate(c), 2.2);
+    if (max(c.r, max(c.g, c.b)) > 1.0) {
+        const float3 lum = float3(0.2126, 0.7152, 0.0722);
+        float held = dot(lum, lin);
+        float g = held > 1e-6 ? dot(lum, pow(max(c, 0.0), 2.2)) / held : 1.0;
+        float pk = max(k.z, 1.001);
+        lin *= 1.0 + (pk - 1.0) * (1.0 - exp(-(max(g, 1.0) - 1.0) / (pk - 1.0)));
+    }
     if (k.y > 0.5) {
         float3 w = float3(dot(float3(0.6274, 0.3293, 0.0433), lin), dot(float3(0.0691, 0.9195, 0.0114), lin),
                           dot(float3(0.0164, 0.0880, 0.8956), lin));

@@ -552,6 +552,14 @@ int gpu_render_waiting(unsigned frame[2], Uint64 pts[2])
 
 static SDL_GPUDevice *gpu;
 static int scale = 1;
+/* Section 184 (HDR highlights): the format of every picture the scene is drawn into. 8 bits as ever; 16-bit
+ * floats when gpu_render_bright asked for them before gpu_render_init, so that what the game adds over full
+ * white is kept: col_bright 1 then (the shaders' word to lift their two caps), col_bright_bit the same for
+ * the fragment shader's p1.w */
+static SDL_GPUTextureFormat col_format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+static int bright_want;
+static float col_bright;
+static Uint32 col_bright_bit;
 static SDL_GPUShader *sh_scene_v, *sh_scene_f, *sh_vol_v, *sh_rect_v, *sh_bg_f, *sh_const_f;
 static SDL_GPUTextureFormat ds_format;
 static SDL_GPUGraphicsPipeline *pl_scene[3][8][2][64], *pl_layer[2][64], *pl_bg, *pl_vol, *pl_resolve, *pl_shadow;
@@ -987,12 +995,22 @@ static SDL_GPUGraphicsPipeline *pipeline(const pipe_desc *p)
     }
     SDL_GPUColorTargetDescription ct;
     SDL_zero(ct);
-    ct.format = p->occlusion_target ? SDL_GPU_TEXTUREFORMAT_R8_UNORM : p->motion_target ? MO_FORMAT : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    ct.format = p->occlusion_target ? SDL_GPU_TEXTUREFORMAT_R8_UNORM : p->motion_target ? MO_FORMAT : col_format;
     if (p->blend) {
         ct.blend_state.enable_blend = true;
         ct.blend_state.src_color_blendfactor = ct.blend_state.src_alpha_blendfactor = p->src;
         ct.blend_state.dst_color_blendfactor = ct.blend_state.dst_alpha_blendfactor = p->dst;
         ct.blend_state.color_blend_op = ct.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        /* section 184: a float picture's alpha is not held to 1 as an 8-bit one's is, and a blend that reads
+         * the picture's alpha would see that. Said once, so that it is known whether the game has such */
+        static int said;
+        if (col_bright != 0.0f && !said &&
+            (p->src == SDL_GPU_BLENDFACTOR_DST_ALPHA || p->src == SDL_GPU_BLENDFACTOR_ONE_MINUS_DST_ALPHA ||
+             p->dst == SDL_GPU_BLENDFACTOR_DST_ALPHA || p->dst == SDL_GPU_BLENDFACTOR_ONE_MINUS_DST_ALPHA)) {
+            said = 1;
+            SDL_Log("gpu_render: HDR highlights: a blend reads the picture's alpha (source %d, destination %d)", (int)p->src,
+                    (int)p->dst);
+        }
     }
     if (p->color_off) {
         ct.blend_state.enable_color_write_mask = true;
@@ -1094,10 +1112,27 @@ static SDL_GPUGraphicsPipeline *scene_pipeline(const view_gpu_draw *d)
     return *slot;
 }
 
+void gpu_render_bright(int on)
+{
+    bright_want = on != 0;
+}
+
+int gpu_render_bright_now(void)
+{
+    return col_bright != 0.0f;
+}
+
 int gpu_render_init(SDL_GPUDevice *dev, int scale_)
 {
     gpu = dev;
     scale = scale_ < 1 ? 1 : scale_ > 4 ? 4 : scale_;
+    {   /* section 184 */
+        int fl = bright_want && SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTURETYPE_2D,
+                                                              SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        col_format = fl ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        col_bright = fl ? 1.0f : 0.0f;
+        col_bright_bit = fl ? 256u : 0u;
+    }
     if (!lock && !(lock = SDL_CreateMutex()))
         return -1;
     /* what came before is for a device gone: the arena again, whole, and no frame until the next */
@@ -1395,7 +1430,7 @@ static int out_targets(Uint32 w, Uint32 h, int dl)
     SDL_GPUTextureCreateInfo ti;
     SDL_zero(ti);
     ti.type = SDL_GPU_TEXTURETYPE_2D;
-    ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    ti.format = col_format;
     ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     ti.width = w;
     ti.height = h;
@@ -1538,7 +1573,7 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl, int ah, i
     SDL_GPUTextureCreateInfo ti;
     SDL_zero(ti);
     ti.type = SDL_GPU_TEXTURETYPE_2D;
-    ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    ti.format = col_format;
     ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     ti.width = w;
     ti.height = h;
@@ -1770,7 +1805,7 @@ static void hdr_free(void)
 }
 
 int gpu_render_hdr(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *src, SDL_GPUTexture *target, SDL_GPUTextureFormat fmt,
-                   Uint32 w, Uint32 h, float white, int pq)
+                   Uint32 w, Uint32 h, float white, int pq, float peak)
 {
     if (!gpu || !sh_rect_v || !smp_texel || !src || !target)
         return 0;
@@ -1806,7 +1841,7 @@ int gpu_render_hdr(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *src, SDL_GPUTextur
     SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &t, 1, NULL);
     if (!rp)
         return 0;
-    float vu[8] = { 0, 0, (float)w, (float)h, (float)w, (float)h, 0, 0 }, fu[4] = { white, pq ? 1.0f : 0.0f, 0, 0 };
+    float vu[8] = { 0, 0, (float)w, (float)h, (float)w, (float)h, 0, 0 }, fu[4] = { white, pq ? 1.0f : 0.0f, peak, 0 };
     SDL_GPUTextureSamplerBinding b = { src, smp_texel };
     SDL_BindGPUGraphicsPipeline(rp, pl_hdr);
     SDL_PushGPUVertexUniformData(cmd, 0, vu, sizeof vu);
@@ -2323,6 +2358,7 @@ static void scene_fu_set(scene_fu *fu, const view_gpu_frame *f, float scale_)
     fu->p1[0] = (Uint32)f->fog_on;
     fu->p1[1] = f->fog_col;
     fu->p1[2] = f->fog_col_vert;
+    fu->p1[3] = col_bright_bit;         /* section 184 (the layers' passes put their number beside it) */
     SDL_memcpy(fu->fog, f->fog_tab, sizeof f->fog_tab);
 }
 
@@ -2510,7 +2546,7 @@ static unsigned pass_room(int k, Uint32 w, Uint32 h)
         SDL_GPUTextureCreateInfo ti;
         SDL_zero(ti);
         ti.type = SDL_GPU_TEXTURETYPE_2D;
-        ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        ti.format = col_format;
         ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
         ti.width = w;
         ti.height = h;
@@ -2639,7 +2675,7 @@ static unsigned mirror_under(SDL_GPUCommandBuffer *cmd, const view_gpu_frame *f,
             SDL_GPUTextureCreateInfo ti;
             SDL_zero(ti);
             ti.type = SDL_GPU_TEXTURETYPE_2D;
-            ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+            ti.format = col_format;
             ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
             ti.width = t_pass_w[k];
             ti.height = t_pass_h[k];
@@ -2744,7 +2780,7 @@ static unsigned draw_pass(SDL_GPUCommandBuffer *cmd, const held *h, unsigned dra
     dt.clear_stencil = 0;
     SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
     float zs = f->zmax > 0 ? 1.0f / (f->zmax * 1.0001f) : 1.0f;
-    float vu[8] = { (float)f->w, (float)f->h, zs, 0, 0, 0, 0, 0 };
+    float vu[8] = { (float)f->w, (float)f->h, zs, col_bright, 0, 0, 0, 0 };
     scene_bufs b = { bp_vert, bp_state, bp_vol, bp_lit, bp_lights, { { NULL, NULL } }, 1.0f, 0 };
     scene_pass_pictures(&b, k, 0);
     scene_fu fu;
@@ -3266,7 +3302,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
     SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
     float zs = f->zmax > 0 ? 1.0f / (f->zmax * 1.0001f) : 1.0f;
     /* (section 118: and this frame's shift of the 3D scene, and the projection that goes with it) */
-    float vu[8] = { (float)f->w, (float)f->h, zs, 0, f->jitter[0], f->jitter[1], 0, 0 };
+    float vu[8] = { (float)f->w, (float)f->h, zs, col_bright, f->jitter[0], f->jitter[1], 0, 0 };
     const float jproj[4] = { f->proj[0], f->proj[1] + f->jitter[0], f->proj[2], f->proj[3] + f->jitter[1] };
 
     /* 1. the background plane */
@@ -3306,14 +3342,14 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
                 sb_.pass[VIEW_GPU_TARGETS].texture = t_ds;
                 sb_.pass[VIEW_GPU_TARGETS + 1].texture = k ? t_peel[(k - 1) & 1] : t_none;
                 sb_.var = 1;
-                fu.p1[3] = 1u | (k ? 0u : 16u);
+                fu.p1[3] = 1u | (k ? 0u : 16u) | col_bright_bit;
                 scene_lists(cmd, rp, f, 1, &sb_, &fu, vu, up ? 1 : 0);
                 SDL_EndGPURenderPass(rp);
                 ld.load_op = SDL_GPU_LOADOP_LOAD;
                 rp = SDL_BeginGPURenderPass(cmd, &lc, 1, &ld);
                 sb_.pass[VIEW_GPU_TARGETS + 1].texture = t_none;
                 sb_.var = 2;
-                fu.p1[3] = 2;
+                fu.p1[3] = 2u | col_bright_bit;
                 scene_lists(cmd, rp, f, 1, &sb_, &fu, vu, up ? 1 : 0);
                 SDL_EndGPURenderPass(rp);
             }
@@ -3325,7 +3361,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
             sb_.pass[VIEW_GPU_TARGETS].texture = t_none;
             sb_.pass[VIEW_GPU_TARGETS + 1].texture = t_peel[(px - 1) & 1];
             sb_.var = 0;
-            fu.p1[3] = 3;
+            fu.p1[3] = 3u | col_bright_bit;
             stat_px_frames++;
         }
         scene_lists(cmd, rp, f, phase, &sb_, &fu, vu, up ? 1 : 0);

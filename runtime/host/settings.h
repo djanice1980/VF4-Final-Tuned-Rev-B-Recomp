@@ -190,6 +190,7 @@ typedef struct settings {
     int vrr;                /* 1: the screen's variable refresh is on in the system (the game cannot ask): off by default */
     int hdr;                /* 1: the window is opened as an HDR one where the screen and system offer it (section 182) */
     int paper_white;        /* HDR: the nits full white is shown at, SETTINGS_WHITE_MIN to _MAX */
+    int highlights;         /* HDR: 1 (the default): what the game adds over full white is shown brighter than white (section 184) */
     int lighting;           /* LIGHTING_*: the GPU's by default */
     int skip;               /* SKIP_*: off by default */
     int detail;             /* DETAIL_*: full by default */

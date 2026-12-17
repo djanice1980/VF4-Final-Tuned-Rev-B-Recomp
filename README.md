@@ -536,13 +536,17 @@ VRR), and for a PC whose pictures reach the screen slowly.
   if your system and screen support VRR: the game cannot check.
   Fullscreen only (Borderless or Exclusive). Without this setting the
   game drives a VRR screen at its top rate, and VRR does nothing for it.
-- **HDR** and **Paper white** (not in a release yet): for an HDR screen
-  with HDR on in the system. The game's window becomes an HDR one and the
-  picture is shown with full white at Paper white (80 to 500 nits, 200 by
-  default). It is the same picture as without HDR: nothing in it is
-  brighter than white yet. GPU renderers only. Where the system offers the
-  window no HDR the game goes on as without it, and the row's note says so
-  ([design.md s182](docs/design.md#182-hdr-first-step-the-picture-at-a-paper-white-2026-12-17)).
+- **HDR**, **Paper white** and **HDR highlights** (not in a release yet):
+  for an HDR screen with HDR on in the system. The game's window becomes
+  an HDR one and the picture is shown with full white at Paper white (80
+  to 500 nits, 200 by default). With HDR highlights (on by default), where
+  the game itself adds more light than full white, that light is shown
+  brighter than white, up to what the screen can do; the color stays the
+  one the picture has without HDR. Highlights rest while Ray tracing or an
+  upscaler is on. GPU renderers only. Where the system offers the window
+  no HDR the game goes on as without it, and the row's note says so
+  ([design.md s182](docs/design.md#182-hdr-first-step-the-picture-at-a-paper-white-2026-12-17),
+  s184).
 
 Frame limiter and VRR both stay 3 pictures a second under the screen's top rate, as limiters do
 with VRR, so the game's 60 need a screen of 63 Hz or more. On a screen

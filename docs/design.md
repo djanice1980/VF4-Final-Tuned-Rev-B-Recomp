@@ -15815,8 +15815,19 @@ it: HDR on, SDR white level 2.50, headroom 4.00). With white at 200 / 80 = 2.5 t
 bright; with Paper white at 80, so white at 1.0, it was the SDR game's. So on Wayland scRGB's 1.0 is not
 80 nits but the desktop's SDR white, which the compositor shows at its own SDR brightness. `hdr_white`
 therefore divides Paper white by the SDR white level the system reports for the window, on Linux and with
-scRGB; the Windows game keeps Windows' rule (1.0 is 80 nits). Not seen: the Windows game on Windows or
-under Proton, HDR10 anywhere, and the picture crossing from one graphics card to another.
+scRGB; the Windows game keeps Windows' rule (1.0 is 80 nits). At 200 the picture was the SDR game's; at
+300 it was brighter all over and a little washed, as a lift of every tone is.
+
+**The Windows game under Proton, the same screen** (`s182p.sh`, DirectX 12, the Radeon). Proton
+Experimental: no HDR window is offered (its window is an X one; its launch script names neither Wayland
+nor HDR), and the game goes on in SDR. Wine's Wayland driver forced by taking the X display away: the game
+hung before its window, cause not looked for. Proton-CachyOS with `PROTON_ENABLE_WAYLAND=1` and
+`PROTON_ENABLE_HDR=1`: an HDR10 window (scRGB is not offered there; the system said of the window: HDR
+on, SDR white level 1.00, headroom 10.00, which are not the screen's own numbers), and at Paper white 200
+the picture looked right to the maintainer: brightness, colors and the dark end. So HDR10's path (the
+wider primaries and the PQ curve, nits as they are) is seen once. Not seen: Windows itself, scRGB by
+Windows' rule, ray tracing or an upscaler with HDR, and the picture crossing from one graphics card to
+another.
 
 ## 183. The description panel fits its text; VRR's and Frame pacing's words (2026-12-17)
 
@@ -15829,3 +15840,57 @@ picture at every refresh), its "In use" notes say "up to N pictures a second ...
 slower", and Frame pacing says to use interpolation on a high refresh rate screen. Checked: the
 launcher's VRR panel (in a window, with its note, and borderless) and Frame pacing's, off screen at twice
 the size.
+
+## 184. HDR highlights, first stage: the light the game adds over white (2026-12-17)
+
+**Where light is cut at white.** With Lighting on GPU a pixel's brightness is held in four places: (1) at
+each vertex, the lights' sum times the material's color is held to full (the game's own rule, sections 93
+and 98); (2) where the light set asks for it, what is over full goes into the offset color, which was
+held to 255 at the vertex and again when it is added to the texture's color in the pixel; (3) every blend
+that adds to the picture is held by the 8-bit picture; (4) the traced light's pictures are 8 and 10-bit
+ones. With Lighting on CPU the colors arrive as bytes and only (3) is left.
+
+**This stage lifts (2) and (3)**, the two where the game itself asked for more than white, and leaves (1)
+as it is (lifting it would brighten whole lit surfaces past the cabinet's picture). (4), and an upscaler's
+picture, are a later stage: while Ray tracing or an upscaler is on, highlights rest.
+
+- `gpu_render_bright(1)` before `gpu_render_init`: every picture the scene is drawn into (the scene's,
+  the passes into textures and their twins, the picture handed on) is `R16G16B16A16_FLOAT` instead of 8-bit,
+  where the card can draw into one. All the scene's pipelines are made for `col_format`.
+- The shaders are told by a word each (`vu.screen.w` 1, `fu.p1.w` bit 8): the vertex's offset color is held
+  to four times full instead of full, and the pixel adds it without the hold. Without the word both
+  shaders do what they did.
+- The window's picture (`hdr_tex`, section 182) is a float one too, and `hdr.frag` maps it: a pixel with no
+  color over white is as in section 182. One with a color over white is shown in **the color the 8-bit
+  picture has** (each color held to white) made brighter by the gain: the light of the unheld color over
+  the light of the held one (BT.709's weights). The gain is rolled off toward the peak:
+  `1 + (P - 1)(1 - exp(-(g - 1) / (P - 1)))`. The peak P, in whites, is the window's SDR white level times
+  its headroom times 80 nits, over Paper white; held to 1000 nits, 800 where the system gives no headroom
+  or one of 9.5 and more (Wine's HDR10 window says 10).
+- **Why the color is the held one.** Measured in the attract sequence (`--bright-shot`, `over.py`): what
+  is over white comes to 2 whites of a color at most, and it is not only small highlights: on a close-up of
+  a sunlit yellow robe 17% of the picture had a color over white, nearly all of it red alone (209,509
+  pixels red, 88,800 green, 16,514 blue). Each color mapped by itself would turn that yellow toward orange.
+- `main.c`: highlights are wanted while the window is an HDR one, the setting is on, and neither ray
+  tracing nor an upscaler is; when that changes the renderer starts again (the quick way of an Internal
+  resolution change). A shot of a float picture is taken from an 8-bit copy.
+- Setting: `highlights = on | off` (on by default), row "HDR highlights" under Paper white, resting with
+  its reason.
+
+**A float picture's alpha** is not held to 1 as an 8-bit one's is. A blend that reads the picture's alpha
+would see that; the renderer says so once in the log when such a pipeline is made. None was made in the
+attract sequence.
+
+**Checked** (the Radeon, hidden gamescope, 33 s of the attract sequence each, Vulkan and DirectX 12 under
+Proton): with HDR on, highlights on and no HDR window, and with `--hdr-test` and highlights off, the two
+shots are byte for byte the ones of section 182 (the 8-bit path is untouched). With `--hdr-test` and
+highlights on the float path ran with no error and a clean end on both; its shots, held to 8 bits, differ
+from the 8-bit ones in 1% and 4.5% of the pixels: where something translucent lies over a surface that is
+over white (the shade around a fighter's name over the robe is weaker, since it darkens 1.5 whites and
+not 1). **Not checked:** the speed of float pictures (no run at the card's limit was made), any stage or
+fight.
+
+**On the maintainer's screen** (the LG TV, KDE Wayland, scRGB, Paper white 200, a peak of 800 nits from a
+headroom of 4.00; the Radeon, twice the size, borderless): the attract sequence with highlights on and then
+off, 33 s each, both clean. With highlights on it looked good to the maintainer. No blend that reads the
+picture's alpha was made. Not seen: HDR10 (Proton) with highlights, a fight, other stages.

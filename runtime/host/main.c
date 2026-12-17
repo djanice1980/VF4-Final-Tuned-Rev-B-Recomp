@@ -390,6 +390,9 @@ static int late_loaded;                 /* joining PC: it has just been loaded *
 
 /* the picture in tex (w x h, RGBA) to a BMP file: waits for the GPU */
 /* reads a texture back (w x h, RGBA bytes): use gets its pixels, or NULL */
+/* --bright-shot (section 184, a test): a shot of a float picture shows its light instead of its colors: the
+ * color to the power 2.2, a sixteenth of it, so that full white is 16 of 255 and what is over white is seen */
+static int bright_shot;
 static void read_back(SDL_GPUDevice *gpu, SDL_GPUTexture *tex, Uint32 w, Uint32 h,
                       void (*use)(void *ud, const void *px, Uint32 w, Uint32 h), void *ud)
 {
@@ -405,11 +408,45 @@ static void read_back(SDL_GPUDevice *gpu, SDL_GPUTexture *tex, Uint32 w, Uint32 
         use(ud, NULL, w, h);
         return;
     }
+    /* section 184: the renderer's picture may be a float one: its bytes are taken from an 8-bit copy (what is
+     * over white is full white there) */
+    SDL_GPUTexture *copy = NULL;
+    if (gpu_render_bright_now()) {
+        SDL_GPUTextureCreateInfo ci;
+        SDL_zero(ci);
+        ci.type = SDL_GPU_TEXTURETYPE_2D;
+        ci.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        ci.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        ci.width = w;
+        ci.height = h;
+        ci.layer_count_or_depth = 1;
+        ci.num_levels = 1;
+        copy = SDL_CreateGPUTexture(gpu, &ci);
+        if (copy && bright_shot) {
+            if (gpu_render_hdr(cmd, tex, copy, ci.format, w, h, 5.0f, 0, 1.0e6f))
+                tex = copy;
+        } else if (copy) {
+            SDL_GPUBlitInfo bl;
+            SDL_zero(bl);
+            bl.source.texture = tex;
+            bl.source.w = w;
+            bl.source.h = h;
+            bl.destination.texture = copy;
+            bl.destination.w = w;
+            bl.destination.h = h;
+            bl.load_op = SDL_GPU_LOADOP_DONT_CARE;
+            bl.filter = SDL_GPU_FILTER_NEAREST;
+            SDL_BlitGPUTexture(cmd, &bl);
+            tex = copy;
+        }
+    }
     SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
     SDL_GPUTextureRegion reg = { .texture = tex, .w = w, .h = h, .d = 1 };
     SDL_GPUTextureTransferInfo dst = { .transfer_buffer = tb, .offset = 0 };
     SDL_DownloadFromGPUTexture(cp, &reg, &dst);
     SDL_EndGPUCopyPass(cp);
+    if (copy)
+        SDL_ReleaseGPUTexture(gpu, copy);
     SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
     if (fence) {
         SDL_WaitForGPUFences(gpu, true, &fence, 1);
@@ -2994,6 +3031,7 @@ static int hdr_now;                     /* 0: an SDR window; 1: scRGB; 2: HDR10 
 static int hdr_asked = -1;              /* what hdr_look last acted on (-1: nothing yet, or the window was claimed anew) */
 static int hdr_broken;                  /* the pass could not be made on this device: SDR until the next device */
 static SDL_GPUTexture *hdr_tex;
+static int hdr_fl;                      /* hdr_tex is a float one (section 184) */
 static Uint32 hdr_w, hdr_h;
 static char hdr_why[200];               /* why HDR is not in use though it is on */
 static int hdr_test;                    /* --hdr-test: the pass is made into the window as it is, SDR or not (a test of the pass) */
@@ -3025,6 +3063,33 @@ static float hdr_white(void)
     }
 #endif
     return white;
+}
+
+/* Section 184: HDR highlights. The renderer keeps what the game adds over full white (float pictures) while
+ * the window is an HDR one and neither ray tracing nor an upscaler is on (their pictures are 8-bit ones yet) */
+static int bright_asked;
+static int bright_wanted(void)
+{
+    return hdr_now && cfg_.highlights && use_gpu && cfg_.raytracing == RAYTRACING_OFF && cfg_.upscaler == UPSCALER_OFF &&
+           !(upscale_test > 0);
+}
+
+/* The most the light over white comes to, in whites of the paper white. The system's numbers for the window:
+ * its SDR white (in 80 nits) times its headroom is the screen's peak. Held to 1000 nits, and 800 where the
+ * system gives no headroom (Wine's HDR10 window says 10, which is no screen's) */
+static float hdr_peak(void)
+{
+    float level = 1.0f, room = 1.0f;
+    if (main_win) {
+        SDL_PropertiesID wp = SDL_GetWindowProperties(main_win);
+        level = SDL_GetFloatProperty(wp, SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT, 1.0f);
+        room = SDL_GetFloatProperty(wp, SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 1.0f);
+    }
+    float nits = room > 1.05f && room < 9.5f && level > 0.1f ? level * room * 80.0f : 800.0f;
+    if (nits > 1000.0f)
+        nits = 1000.0f;
+    float peak = nits / (float)cfg_.paper_white;
+    return peak < 1.5f ? 1.5f : peak;
 }
 
 static void hdr_look(void)
@@ -5508,6 +5573,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--tween-pace")) tween_pace_test = 1;
         else if (!strcmp(a, "--tween-fixed")) step_fixed = 1;     /* section 181 */
         else if (!strcmp(a, "--hdr-test")) hdr_test = 1;          /* section 182 */
+        else if (!strcmp(a, "--bright-shot")) bright_shot = 1;    /* section 184 */
         else if (!strcmp(a, "--tween-step") && v) gpu_render_tween_step((float)SDL_atof(argv[++i]));
         else if (!strcmp(a, "--tween-light") && v) tween_light_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween-shadows") && v) tween_vol_test = atoi(argv[++i]);
@@ -6528,6 +6594,15 @@ int main(int argc, char **argv)
         /* the menu changed Renderer, GPU or Internal resolution: the renderer
          * starts again before this frame (section 53); no picture until the
          * next one comes, from the renderer now in use */
+        /* (section 184: and so it does when HDR highlights come into use or go out of it) */
+        if (use_gpu && bright_wanted() != bright_asked) {
+            bright_asked = bright_wanted();
+            gpu_render_bright(bright_asked);
+            if (bright_asked != gpu_render_bright_now()) {
+                logf_("screen: HDR highlights %s: the renderer starts again", bright_asked ? "come into use" : "go out of use");
+                video_redo = 1;
+            }
+        }
         if (video_redo && running) {
             video_redo = 0;
             turn_fence_drop();
@@ -7036,10 +7111,14 @@ int main(int argc, char **argv)
              * window's size, and the renderer's pass puts that into the swapchain */
             SDL_GPUTexture *to = sc;
             if (hdr_now) {
-                if (!hdr_tex || hdr_w != w || hdr_h != h) {
+                int fl = gpu_render_bright_now();      /* section 184: floats for a float picture */
+                if (!hdr_tex || hdr_w != w || hdr_h != h || hdr_fl != fl) {
                     if (hdr_tex)
                         SDL_ReleaseGPUTexture(gpu, hdr_tex);
                     SDL_GPUTextureCreateInfo hi = ti;
+                    hdr_fl = fl;
+                    if (fl)
+                        hi.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
                     hi.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
                     hi.width = hdr_w = w;
                     hi.height = hdr_h = h;
@@ -7050,7 +7129,7 @@ int main(int argc, char **argv)
             }
             compose(cmd, to, w, h, src_tex, src_w, src_h, seen, grab ? 0 : ov);
             if (to != sc && !gpu_render_hdr(cmd, to, sc, SDL_GetGPUSwapchainTextureFormat(gpu, win), w, h,
-                                            hdr_white(), hdr_now == 2)) {
+                                            hdr_white(), hdr_now == 2, hdr_peak())) {
                 logf_("screen: HDR: the picture could not be put into the HDR window (%s): an SDR window from the "
                       "next picture on", SDL_GetError());
                 hdr_broken = 1;

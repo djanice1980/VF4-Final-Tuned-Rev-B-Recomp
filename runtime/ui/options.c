@@ -140,9 +140,14 @@ const option_info options[OPT_COUNT] = {
                   "the game cannot check. Fullscreen only. On a screen under 63 Hz it is not used.", 0 },
     [OPT_HDR] = { "HDR",
                   "For an HDR screen with HDR turned on in the system. The game's window becomes an HDR one, "
-                  "and the picture is shown with full white at the brightness Paper white sets. It is the "
-                  "same picture as without HDR: nothing in it is brighter than white yet. Where the system "
+                  "and the picture is shown with full white at the brightness Paper white sets. "
+                  "HDR highlights then shows the light the game adds over white brighter than white. Where the system "
                   "offers no HDR window, the game goes on as without it.", 0 },
+    [OPT_HIGHLIGHTS] = { "HDR highlights",
+                         "With HDR on: where the game itself adds more light than full white (a highlight on a "
+                         "lit surface, sparks, glows), that light is shown brighter than white, up to what the "
+                         "screen can do. Everything else stays at Paper white. Off: the same picture as without "
+                         "HDR. It rests while Ray tracing or an upscaler is on.", 0 },
     [OPT_PAPERWHITE] = { "Paper white",
                          "How bright full white is with HDR on, in nits. 200 is a common desktop level; "
                          "match what your system uses for SDR content, then set it to taste. Higher is "
@@ -497,6 +502,10 @@ const char *option_rests(const settings *s, int o)
         return gpu ? NULL : soft;
     case OPT_PAPERWHITE:
         return !gpu ? soft : s->hdr ? NULL : "HDR is off: turn it on to set its paper white.";
+    case OPT_HIGHLIGHTS:
+        return !gpu ? soft : !s->hdr ? "HDR is off: turn it on to use its highlights."
+               : s->raytracing != RAYTRACING_OFF ? "Resting: Ray tracing is on (not done with highlights yet)."
+               : s->upscaler != UPSCALER_OFF ? "Resting: an upscaler is on (not done with highlights yet)." : NULL;
     case OPT_HANDOVER:
         return !gfx.handover_can ? "Not used here: only the Linux game on Wayland can do it."
                : !gpu ? soft
@@ -538,6 +547,7 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
     }
     case OPT_VRR: row->kind = UI_ROW_TOGGLE; row->on = s->vrr; break;
     case OPT_HDR: row->kind = UI_ROW_TOGGLE; row->on = s->hdr; break;
+    case OPT_HIGHLIGHTS: row->kind = UI_ROW_TOGGLE; row->on = s->highlights; break;
     case OPT_PAPERWHITE: SDL_snprintf(buf, n, "%d nits", s->paper_white); break;
     case OPT_LIGHTING: {
         static const char *const lt[LIGHTINGS] = { "CPU", "GPU" };
@@ -941,6 +951,7 @@ void option_change(settings *s, int o, int d)
     case OPT_LIMITER: s->limiter = wrap(s->limiter, d, LIMITERS); break;
     case OPT_VRR: s->vrr = !s->vrr; break;
     case OPT_HDR: s->hdr = !s->hdr; break;
+    case OPT_HIGHLIGHTS: s->highlights = !s->highlights; break;
     case OPT_PAPERWHITE:
         s->paper_white = SDL_clamp(s->paper_white + SETTINGS_WHITE_STEP * d, SETTINGS_WHITE_MIN, SETTINGS_WHITE_MAX);
         break;

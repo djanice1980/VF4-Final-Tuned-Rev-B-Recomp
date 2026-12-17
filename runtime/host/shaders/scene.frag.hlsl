@@ -170,7 +170,9 @@ float4 main(PIn v) : SV_Target0
     bool textured = s_tex.y != 0u;
     bool bump = textured && (s_w.w >> 27 & 7u) == 4u;
     bool has_ofs = (s_w.x >> 2 & 1u) != 0u && textured;
-    float4 ofs = clamp(floor(v.v_ofs * 256.0 + 0.5) / 256.0, 0.0, 255.0);
+    // section 184: p1.w bit 8: the pictures are floats, and what the offset color adds over full is kept
+    bool bright = (fu_p1.w & 256u) != 0u;
+    float4 ofs = clamp(floor(v.v_ofs * 256.0 + 0.5) / 256.0, 0.0, bright ? 1020.0 : 255.0);
     pass_k = s_pad.x;
     pass_ox = int(s_pad.y);
     if (textured) {
@@ -264,7 +266,7 @@ float4 main(PIn v) : SV_Target0
             c = t.rgb * k + c * (1.0 - k);
         }
         if (has_ofs && !bump)
-            c = min(c + ofs.rgb, float3(255.0, 255.0, 255.0));
+            c = bright ? c + ofs.rgb : min(c + ofs.rgb, float3(255.0, 255.0, 255.0));
     }
     if (list == 1u && ia < fu_p0.y)
         discard;

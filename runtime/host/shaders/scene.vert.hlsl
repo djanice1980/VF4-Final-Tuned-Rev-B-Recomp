@@ -25,7 +25,7 @@ ByteAddressBuffer lit_buf : register(t0, space0);
 ByteAddressBuffer lights_buf : register(t1, space0);
 
 cbuffer VU : register(b0, space1) {
-    float4 vu_screen;       // target width, height (pixels), depth scale (1 / largest z), 0
+    float4 vu_screen;       // target width, height (pixels), depth scale (1 / largest z), 1 for float pictures (section 184)
     float4 vu_jit;          // x, y: this frame's shift of the 3D scene, in the target's pixels (section 118); 0 for the 2D layer
 };
 
@@ -147,7 +147,8 @@ void light(VIn v, out float4 col, out float4 ofs)
     ofs = float4(extra, 0.0);
     // whole steps of 255, to the nearest, as the bytes the machine's thread sends (section 95)
     col = floor(clamp(col, 0.0, 255.0) + 0.5);
-    ofs = floor(clamp(ofs, 0.0, 255.0) + 0.5);
+    // (section 184: with float pictures the light over full is kept, up to four times full)
+    ofs = floor(clamp(ofs, 0.0, vu_screen.w != 0.0 ? 1020.0 : 255.0) + 0.5);
 }
 
 VOut main(VIn v)

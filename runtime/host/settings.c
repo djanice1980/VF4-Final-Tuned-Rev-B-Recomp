@@ -353,6 +353,7 @@ void settings_defaults(settings *s)
     s->vrr = 0;
     s->hdr = 0;
     s->paper_white = 200;
+    s->highlights = 1;
     s->lighting = LIGHTING_GPU;
     s->skip = SKIP_OFF;
     s->detail = DETAIL_FULL;
@@ -778,6 +779,9 @@ int settings_load(settings *s, const char *path, void (*say)(const char *msg))
             } else if (!strcmp(name, "hdr")) {
                 if ((ok = choice(v, onoff_names, 2, &x)))
                     s->hdr = x;
+            } else if (!strcmp(name, "highlights")) {
+                if ((ok = choice(v, onoff_names, 2, &x)))
+                    s->highlights = x;
             } else if (!strcmp(name, "paperwhite")) {
                 char *end;
                 long l = strtol(v, &end, 10);
@@ -938,11 +942,14 @@ int settings_save(const settings *s, const char *path)
         "                       # pacing = interpolate). Fullscreen only; not used on a screen under 63 Hz\n",
         onoff_names[s->vrr]);
     PUT("hdr = %s               # off | on: on an HDR screen with HDR on in the system, the window is an HDR\n"
-        "                       # one and the picture is shown with full white at paperwhite. The picture is\n"
-        "                       # the same one: nothing is brighter than white yet. GPU renderers only\n",
+        "                       # one and the picture is shown with full white at paperwhite. The light the\n"
+        "                       # game adds over white is shown by highlights. GPU renderers only\n",
         onoff_names[s->hdr]);
     PUT("paperwhite = %d       # %d to %d (nits): how bright full white is with hdr on\n", s->paper_white,
         SETTINGS_WHITE_MIN, SETTINGS_WHITE_MAX);
+    PUT("highlights = %s        # on | off: with hdr on, the light the game adds over full white is shown\n"
+        "                       # brighter than white. It rests while ray tracing or an upscaler is on\n",
+        onoff_names[s->highlights]);
     PUT("lighting =%s          # gpu | cpu: where the GPU renderer's lights are worked out. gpu: by the\n"
         "                       # graphics chip, which takes that work off the processor; cpu: by the\n"
         "                       # processor (the software renderer's are always the processor's)\n",
