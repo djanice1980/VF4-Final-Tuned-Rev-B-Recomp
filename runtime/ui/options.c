@@ -120,7 +120,7 @@ const option_info options[OPT_COUNT] = {
                       "choose Off on the Deck.", 0 },
     [OPT_PACING] = { "Frame pacing",
                      "How the game's 60 frames a second meet the screen's refresh. Game clock: the game keeps "
-                     "its own time. + interpolation: on a faster screen (90, 120, 144, 240 Hz) pictures are "
+                     "its own time. + interpolation: use it on a high refresh rate screen (90 Hz and up): pictures are "
                      "drawn between the frames, for smoother motion and some more delay; it rests while under 30 of the "
                      "game's frames a second are shown. Screen refresh: the game follows "
                      "a screen at 60 Hz or a multiple of it. Off: as before 0.5.12. A two-PC game uses the "
@@ -133,10 +133,20 @@ const option_info options[OPT_COUNT] = {
                       "many a second on a faster screen; else as 60.", 0 },
     /* nine lines in the launcher's panel at most, for the note under it (section 178: why it rests) */
     [OPT_VRR] = { "VRR",
-                  "Turn this on when the screen's variable refresh rate (G-Sync, FreeSync, HDMI VRR) is on in "
-                  "the system: the game cannot ask. Each frame is then handed over once, 60 a second, and "
-                  "the screen follows. Fullscreen only. A screen that "
-                  "tops out under 63 Hz has no room for it.", 0 },
+                  "For a screen using VRR: the screen updates at the rate the game sends pictures. Frame "
+                  "limiter sets that rate: Auto or 60 is the game's own 60 a second; choose 90 or more in "
+                  "the frame limiter setting if using interpolation (Auto then sends a picture at every "
+                  "refresh, and VRR does nothing). Only turn this on if your system and screen support VRR: "
+                  "the game cannot check. Fullscreen only. On a screen under 63 Hz it is not used.", 0 },
+    [OPT_HDR] = { "HDR",
+                  "For an HDR screen with HDR turned on in the system. The game's window becomes an HDR one, "
+                  "and the picture is shown with full white at the brightness Paper white sets. It is the "
+                  "same picture as without HDR: nothing in it is brighter than white yet. Where the system "
+                  "offers no HDR window, the game goes on as without it.", 0 },
+    [OPT_PAPERWHITE] = { "Paper white",
+                         "How bright full white is with HDR on, in nits. 200 is a common desktop level; "
+                         "match what your system uses for SDR content, then set it to taste. Higher is "
+                         "brighter overall, not more contrast.", 0 },
     [OPT_SKIP] = { "Frame skip",
                    "Off: every picture is drawn, 60 a second. Every other frame: the game keeps its full speed "
                    "and its timing, and every second picture is drawn, 30 a second. Try it if the game runs in "
@@ -483,6 +493,10 @@ const char *option_rests(const settings *s, int o)
         return s->sound ? NULL : "Sound is off: turn it on to set the volume.";
     case OPT_VRR:
         return in_window(s) ? "Fullscreen only: a window does not use it." : NULL;
+    case OPT_HDR:
+        return gpu ? NULL : soft;
+    case OPT_PAPERWHITE:
+        return !gpu ? soft : s->hdr ? NULL : "HDR is off: turn it on to set its paper white.";
     case OPT_HANDOVER:
         return !gfx.handover_can ? "Not used here: only the Linux game on Wayland can do it."
                : !gpu ? soft
@@ -523,6 +537,8 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
         break;
     }
     case OPT_VRR: row->kind = UI_ROW_TOGGLE; row->on = s->vrr; break;
+    case OPT_HDR: row->kind = UI_ROW_TOGGLE; row->on = s->hdr; break;
+    case OPT_PAPERWHITE: SDL_snprintf(buf, n, "%d nits", s->paper_white); break;
     case OPT_LIGHTING: {
         static const char *const lt[LIGHTINGS] = { "CPU", "GPU" };
         SDL_strlcpy(buf, lt[s->lighting], n);
@@ -924,6 +940,10 @@ void option_change(settings *s, int o, int d)
     }
     case OPT_LIMITER: s->limiter = wrap(s->limiter, d, LIMITERS); break;
     case OPT_VRR: s->vrr = !s->vrr; break;
+    case OPT_HDR: s->hdr = !s->hdr; break;
+    case OPT_PAPERWHITE:
+        s->paper_white = SDL_clamp(s->paper_white + SETTINGS_WHITE_STEP * d, SETTINGS_WHITE_MIN, SETTINGS_WHITE_MAX);
+        break;
     case OPT_LIGHTING: s->lighting = wrap(s->lighting, d, LIGHTINGS); break;
     case OPT_SKIP: s->skip = wrap(s->skip, d, SKIPS); break;
     case OPT_DETAIL: s->detail = wrap(s->detail, d, DETAILS); break;

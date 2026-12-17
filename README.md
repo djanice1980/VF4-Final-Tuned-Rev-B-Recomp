@@ -526,16 +526,25 @@ VRR), and for a PC whose pictures reach the screen slowly.
   out at every refresh, and without interpolation they are 60. With
   interpolation chosen, Auto is Off (a picture at every refresh) and 60
   is one picture a frame, so no interpolation.
-- **VRR**: turn it on when the screen's variable refresh rate is on in
-  the system for fullscreen windows. The game cannot ask the system, so
-  it is yours to say. Each frame is then handed over once, at the game's
-  own 60 a second, and the screen follows: no frame is passed over or
-  shown again, Frame pacing has nothing left to do, and no refresh note
-  comes. Fullscreen only. A screen with VRR refreshes when it is handed a
-  picture, so without this setting the game drives it at its top rate,
-  and VRR does nothing for it.
+- **VRR**: for a screen using VRR (G-Sync, FreeSync, HDMI VRR): the
+  screen updates at the rate the game sends pictures. Frame limiter sets
+  that rate: Auto or 60 is the game's own 60 a second, each frame handed
+  over once; choose 90 or more in the frame limiter setting if using
+  interpolation (Auto then sends a picture at every refresh, and VRR does
+  nothing). The rate is a ceiling: where the graphics card is slower,
+  fewer pictures go out and the screen follows those. Only turn this on
+  if your system and screen support VRR: the game cannot check.
+  Fullscreen only (Borderless or Exclusive). Without this setting the
+  game drives a VRR screen at its top rate, and VRR does nothing for it.
+- **HDR** and **Paper white** (not in a release yet): for an HDR screen
+  with HDR on in the system. The game's window becomes an HDR one and the
+  picture is shown with full white at Paper white (80 to 500 nits, 200 by
+  default). It is the same picture as without HDR: nothing in it is
+  brighter than white yet. GPU renderers only. Where the system offers the
+  window no HDR the game goes on as without it, and the row's note says so
+  ([design.md s182](docs/design.md#182-hdr-first-step-the-picture-at-a-paper-white-2026-12-17)).
 
-Both stay 3 pictures a second under the screen's top rate, as limiters do
+Frame limiter and VRR both stay 3 pictures a second under the screen's top rate, as limiters do
 with VRR, so the game's 60 need a screen of 63 Hz or more. On a screen
 under that (a 60 Hz one) neither is used: the screen paces the pictures
 itself, and Frame pacing: Screen refresh follows it exactly

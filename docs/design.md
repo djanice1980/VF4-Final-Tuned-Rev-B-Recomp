@@ -15778,3 +15778,54 @@ frames. Then the external card's link went down (30 s in, on the mode select scr
 run 166 s without that an hour before), so **the fly-in and the fight are not measured with the fix**, nor
 is anything on the maintainer's own screen. The Radeon at 4x with ray tracing High (`s181.sh`'s slow
 case) says little: 15 frames a second in the fight, interpolation resting most of the time.
+
+## 182. HDR, first step: the picture at a paper white (2026-12-17)
+
+**Asked for.** An HDR mode. The game's picture is 8 bits everywhere and the window was an SDR one, with no
+color step between the picture and the window (two blits). Three ways were on the table: the same picture
+at a chosen paper white; float targets that keep what the lights sum to above white; a stretch of the
+finished picture. This is the first: it is small, and it makes the last step every other way needs.
+
+**What it does.** Two settings on the Graphics tab, `hdr` (off by default) and `paperwhite` (80 to 500
+nits, 200 by default). With HDR on and a GPU renderer the game asks SDL for an HDR swapchain: scRGB
+(linear 16-bit floats, 1.0 is 80 nits) first, HDR10 (PQ, the wider primaries) where only that is offered
+(`hdr_look`, at each turn of the window's thread; a claimed window starts as SDR). The window's picture is
+then composed exactly as before (the game's picture, the frame rate display, the menu) into an 8-bit
+texture of the window's size, and one pass (`gpu_render_hdr`, `hdr.frag`) puts it into the swapchain: each
+color to the power 2.2, times the paper white. The power is 2.2 and not sRGB's two-piece curve because
+that is how an SDR screen, and KDE for SDR windows, shows 8-bit values; with the two-piece curve the dark
+end comes out lifted.
+
+**What it does not do.** Nothing is brighter than white: the lights' sums are cut at white long before
+this pass, so a highlight is the paper white and no more. No metadata is sent (SDL sends none). The
+Software renderer has no HDR. Where the system offers the window no HDR, or the pass cannot be made, the
+window stays SDR and the row's note and the log say why.
+
+**Checked.** `s182.sh`, the Radeon, hidden gamescope screen, the Linux game on Vulkan and the Windows game
+under Proton on DirectX 12: with HDR on, the hidden screen offers no HDR window and the game goes on as
+without it; with `--hdr-test` (the pass made into the SDR window all the same) the pass is made on both
+without an error, 33 s each; the window shots, which are composed apart, are the same bytes in all three
+cases of each game. **Not checked: an HDR window itself.** No hidden screen here offers one, so whether
+SDL is given scRGB or HDR10 on KDE Wayland, under Proton, and across two graphics cards, and how the
+picture looks, is for an HDR screen and eyes.
+
+**On the maintainer's screen (the same day).** The Linux game on the Radeon, KDE on Wayland, an LG TV
+with HDR on and the desktop's SDR brightness at 200 nits: SDL was given an scRGB window (the system said of
+it: HDR on, SDR white level 2.50, headroom 4.00). With white at 200 / 80 = 2.5 the picture was far too
+bright; with Paper white at 80, so white at 1.0, it was the SDR game's. So on Wayland scRGB's 1.0 is not
+80 nits but the desktop's SDR white, which the compositor shows at its own SDR brightness. `hdr_white`
+therefore divides Paper white by the SDR white level the system reports for the window, on Linux and with
+scRGB; the Windows game keeps Windows' rule (1.0 is 80 nits). Not seen: the Windows game on Windows or
+under Proton, HDR10 anywhere, and the picture crossing from one graphics card to another.
+
+## 183. The description panel fits its text; VRR's and Frame pacing's words (2026-12-17)
+
+`ui_about` drew a description and its note at one size, and the texts were kept to eight or nine lines so
+that they fit the launcher's panel. Frame pacing's already ran out of it. The panel now measures the text
+with its note and draws both smaller, in steps of 3%, down to 70%, until they end inside it; a text that
+fits is drawn as before. VRR's description is the maintainer's own words (the screen updates at the rate
+the game sends pictures; Frame limiter sets that rate; 90 or more with interpolation, where Auto is a
+picture at every refresh), its "In use" notes say "up to N pictures a second ... fewer when the card is
+slower", and Frame pacing says to use interpolation on a high refresh rate screen. Checked: the
+launcher's VRR panel (in a window, with its note, and borderless) and Frame pacing's, off screen at twice
+the size.

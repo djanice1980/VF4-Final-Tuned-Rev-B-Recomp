@@ -351,6 +351,8 @@ void settings_defaults(settings *s)
     s->limiter = LIMITER_AUTO;
     s->handover = HANDOVER_AUTO;
     s->vrr = 0;
+    s->hdr = 0;
+    s->paper_white = 200;
     s->lighting = LIGHTING_GPU;
     s->skip = SKIP_OFF;
     s->detail = DETAIL_FULL;
@@ -773,6 +775,14 @@ int settings_load(settings *s, const char *path, void (*say)(const char *msg))
             } else if (!strcmp(name, "vrr")) {
                 if ((ok = choice(v, onoff_names, 2, &x)))
                     s->vrr = x;
+            } else if (!strcmp(name, "hdr")) {
+                if ((ok = choice(v, onoff_names, 2, &x)))
+                    s->hdr = x;
+            } else if (!strcmp(name, "paperwhite")) {
+                char *end;
+                long l = strtol(v, &end, 10);
+                if ((ok = end != v && !*end && l >= SETTINGS_WHITE_MIN && l <= SETTINGS_WHITE_MAX))
+                    s->paper_white = (int)l;
             } else if (!strcmp(name, "pace")) {
                 /* 0.5.12's: timer was a choice made (off now); screen was only its default */
                 ok = 1;
@@ -923,11 +933,17 @@ int settings_save(const settings *s, const char *path)
         "                       # and another drives the screen (the Linux game on Wayland), else screen\n",
         settings_handover_name[s->handover]);
     PUT("vrr = %s               # off | on: on when the screen's variable refresh (G-Sync, FreeSync, HDMI VRR)\n"
-        "                       # is turned on in the system for fullscreen windows; the game cannot ask. Each\n"
-        "                       # frame is then handed over once, at the game's own 60 a second, and the\n"
-        "                       # screen follows. Fullscreen only, and not on a screen under 63 Hz\n",
+        "                       # is on in the system: the screen then updates at the rate the game sends\n"
+        "                       # pictures, which limiter sets (auto or 60: 60 a second; 90 and up with\n"
+        "                       # pacing = interpolate). Fullscreen only; not used on a screen under 63 Hz\n",
         onoff_names[s->vrr]);
-    PUT("lighting = %s          # gpu | cpu: where the GPU renderer's lights are worked out. gpu: by the\n"
+    PUT("hdr = %s               # off | on: on an HDR screen with HDR on in the system, the window is an HDR\n"
+        "                       # one and the picture is shown with full white at paperwhite. The picture is\n"
+        "                       # the same one: nothing is brighter than white yet. GPU renderers only\n",
+        onoff_names[s->hdr]);
+    PUT("paperwhite = %d       # %d to %d (nits): how bright full white is with hdr on\n", s->paper_white,
+        SETTINGS_WHITE_MIN, SETTINGS_WHITE_MAX);
+    PUT("lighting =%s          # gpu | cpu: where the GPU renderer's lights are worked out. gpu: by the\n"
         "                       # graphics chip, which takes that work off the processor; cpu: by the\n"
         "                       # processor (the software renderer's are always the processor's)\n",
         settings_lighting_name[s->lighting]);

@@ -2984,9 +2984,103 @@ static void ovl_free(SDL_GPUDevice *dev);
 static void ovl_gpu_free(SDL_GPUDevice *dev);
 static int ovl_gpu_make(SDL_GPUDevice *dev);
 
+/* ---- HDR (docs/design.md section 182) ----
+ * With HDR on and a GPU renderer, the window's swapchain is asked to be an HDR one: scRGB first (linear
+ * floats), HDR10 where only that is offered. The picture is then composed as ever, 8 bits, into a
+ * texture of the window's size (hdr_tex) and one pass of the renderer's (gpu_render_hdr) puts it into
+ * the swapchain with full white at Paper white. Where the system offers neither, or the pass cannot
+ * be made, the window stays an SDR one and the note and the log say so */
+static int hdr_now;                     /* 0: an SDR window; 1: scRGB; 2: HDR10 */
+static int hdr_asked = -1;              /* what hdr_look last acted on (-1: nothing yet, or the window was claimed anew) */
+static int hdr_broken;                  /* the pass could not be made on this device: SDR until the next device */
+static SDL_GPUTexture *hdr_tex;
+static Uint32 hdr_w, hdr_h;
+static char hdr_why[200];               /* why HDR is not in use though it is on */
+static int hdr_test;                    /* --hdr-test: the pass is made into the window as it is, SDR or not (a test of the pass) */
+
+static void hdr_drop(SDL_GPUDevice *dev)
+{
+    if (hdr_tex && dev)
+        SDL_ReleaseGPUTexture(dev, hdr_tex);
+    hdr_tex = NULL;
+    hdr_w = hdr_h = 0;
+    hdr_now = 0;
+    hdr_asked = -1;
+    hdr_broken = 0;
+}
+
+/* The nits the pass is given for full white. scRGB's 1.0 is 80 nits on Windows. On Wayland it is the
+ * desktop's own SDR white, which the compositor shows at its SDR brightness (seen on KDE, 2026-12-17: with
+ * the desktop at 200 nits a white of 2.5 was far too bright and a white of 1.0 was the SDR game's): there
+ * Paper white is taken against the SDR white level the system reports for the window, so that 200 with a
+ * desktop at 200 nits is 1.0. HDR10 is nits as they are */
+static float hdr_white(void)
+{
+    float white = (float)cfg_.paper_white;
+#ifndef _WIN32
+    if (hdr_now == 1 && main_win) {
+        float level = SDL_GetFloatProperty(SDL_GetWindowProperties(main_win), SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT, 1.0f);
+        if (level > 0.1f)
+            white /= level;
+    }
+#endif
+    return white;
+}
+
+static void hdr_look(void)
+{
+    int want = cfg_.hdr && use_gpu && main_win && gpu && !hdr_broken;
+    if (want == hdr_asked)
+        return;
+    int was = hdr_now;
+    hdr_asked = want;
+    hdr_now = 0;
+    hdr_why[0] = 0;
+    if (want) {
+        static const struct { SDL_GPUSwapchainComposition c; const char *name; } way[2] = {
+            { SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR, "scRGB" },
+            { SDL_GPU_SWAPCHAINCOMPOSITION_HDR10_ST2084, "HDR10" },
+        };
+        int offered = 0;
+        for (int i = 0; i < 2 && !hdr_now; i++) {
+            if (!SDL_WindowSupportsGPUSwapchainComposition(gpu, main_win, way[i].c))
+                continue;
+            offered = 1;
+            if (SDL_SetGPUSwapchainParameters(gpu, main_win, way[i].c, SDL_GPU_PRESENTMODE_VSYNC))
+                hdr_now = i + 1;
+            else
+                logf_("screen: HDR: %s was offered and not taken: %s", way[i].name, SDL_GetError());
+        }
+        SDL_PropertiesID wp = SDL_GetWindowProperties(main_win);
+        int sys_on = SDL_GetBooleanProperty(wp, SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false);
+        float sdr_white = SDL_GetFloatProperty(wp, SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT, 1.0f);
+        float headroom = SDL_GetFloatProperty(wp, SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 1.0f);
+        if (!hdr_now && hdr_test) {
+            hdr_now = 1;
+            logf_("screen: HDR: --hdr-test: the pass is made into the SDR window (the system offered: %s)",
+                  offered ? "an HDR one, not given" : "none");
+        } else if (hdr_now)
+            logf_("screen: HDR: the window is an HDR one (%s), full white at %d nits (the system says of the window: "
+                  "HDR %s, SDR white level %.2f, headroom %.2f)", way[hdr_now - 1].name, cfg_.paper_white,
+                  sys_on ? "on" : "off", (double)sdr_white, (double)headroom);
+        else {
+            SDL_snprintf(hdr_why, sizeof hdr_why, offered ? "the system offered an HDR window and did not give it"
+                         : "the system offers this window no HDR (the system says of the window: HDR %s)",
+                         sys_on ? "on" : "off");
+            logf_("screen: HDR is on and not in use: %s", hdr_why);
+            SDL_SetGPUSwapchainParameters(gpu, main_win, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
+        }
+    } else if (was) {
+        SDL_SetGPUSwapchainParameters(gpu, main_win, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
+        logf_("screen: HDR: the window is an SDR one again");
+    }
+}
+
 /* the window for device d (--art has none: true) */
 static int video_claim(SDL_GPUDevice *d)
 {
+    hdr_asked = -1;                     /* a claimed window starts as an SDR one */
+    hdr_now = 0;
     return !main_win || SDL_ClaimWindowForGPUDevice(d, main_win);
 }
 
@@ -4035,6 +4129,18 @@ static void limit_note(int vrr, char *buf, size_t n)
     int rate = 0, in_use = limit_decide(full, hz, &rate), could = smooth_could(hz);
     int tight = hz > 0 && hz - SETTINGS_LIMIT_UNDER < 60.0f, named = settings_limiter_rate(cfg_.limiter);
     buf[0] = 0;
+    if (vrr == 2) {                     /* section 182: the HDR row */
+        if (!cfg_.hdr)
+            return;
+        if (hdr_now)
+            SDL_snprintf(buf, n, "In use: an HDR window (%s), full white at %d nits.", hdr_now == 2 ? "HDR10" : "scRGB",
+                         cfg_.paper_white);
+        else if (!use_gpu)
+            SDL_snprintf(buf, n, "Not in use: the Software renderer has no HDR.");
+        else
+            SDL_snprintf(buf, n, "Not in use: %s.", hdr_why[0] ? hdr_why : "the window is not an HDR one yet");
+        return;
+    }
     if (vrr) {
         if (!cfg_.vrr)
             return;
@@ -4047,14 +4153,14 @@ static void limit_note(int vrr, char *buf, size_t n)
             SDL_snprintf(buf, n, "Not in use: Frame limiter's %d is no less than this screen's %.0f Hz.", named,
                          (double)hz);
         else if (full && !tight && rate)
-            SDL_snprintf(buf, n, "In use: %d pictures a second go out, and the screen is taken to follow.", rate);
+            SDL_snprintf(buf, n, "In use: up to %d pictures a second (Frame limiter), fewer when the card is slower.", rate);
         else if (!full)
             SDL_snprintf(buf, n, "Not in use in a window: fullscreen only.");
         else if (tight)
             SDL_snprintf(buf, n, "Not in use: this screen's top rate (%.0f Hz) leaves the game's 60 frames no room. "
                          "Frame pacing is used.", (double)hz);
         else
-            SDL_snprintf(buf, n, "In use: each frame goes out once, and the screen is taken to follow.");
+            SDL_snprintf(buf, n, "In use: each of the game's 60 frames a second goes out once.");
     } else if (cfg_.limiter == LIMITER_AUTO) {
         int across = across_auto();
         SDL_snprintf(buf, n, in_use == 2 ? "Auto: 60 a second now (VRR is in use)."
@@ -4848,6 +4954,7 @@ static int menu_do(int a)
  * (video_switch) */
 static void ovl_gpu_free(SDL_GPUDevice *dev)
 {
+    hdr_drop(dev);                      /* (section 182: its texture is this device's) */
     if (ovl.tex)
         SDL_ReleaseGPUTexture(dev, ovl.tex);
     if (ovl.up)
@@ -5400,6 +5507,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--tween") && v) tween_test = (float)atof(argv[++i]);
         else if (!strcmp(a, "--tween-pace")) tween_pace_test = 1;
         else if (!strcmp(a, "--tween-fixed")) step_fixed = 1;     /* section 181 */
+        else if (!strcmp(a, "--hdr-test")) hdr_test = 1;          /* section 182 */
         else if (!strcmp(a, "--tween-step") && v) gpu_render_tween_step((float)SDL_atof(argv[++i]));
         else if (!strcmp(a, "--tween-light") && v) tween_light_test = atoi(argv[++i]);
         else if (!strcmp(a, "--tween-shadows") && v) tween_vol_test = atoi(argv[++i]);
@@ -6539,6 +6647,7 @@ int main(int argc, char **argv)
         }
         SDL_UnlockMutex(shared.lock);
 
+        hdr_look();                     /* section 182: the HDR setting, a new device or a new renderer */
         SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu);
         if (!cmd) { logf_("acquire command buffer failed: %s", SDL_GetError()); break; }
         if (frame != shown_frame) {
@@ -6923,7 +7032,32 @@ int main(int argc, char **argv)
              * as it goes and has nothing for a PC player: the screen stays black until it is over.
              * --real-boot shows it at its own pace; a --shot of it still gets the game's picture */
             int seen = have_picture && (real_boot || SDL_GetAtomicInt(&booted_now));
-            compose(cmd, sc, w, h, src_tex, src_w, src_h, seen, grab ? 0 : ov);
+            /* section 182: for an HDR window the picture is composed as ever, into a texture of the
+             * window's size, and the renderer's pass puts that into the swapchain */
+            SDL_GPUTexture *to = sc;
+            if (hdr_now) {
+                if (!hdr_tex || hdr_w != w || hdr_h != h) {
+                    if (hdr_tex)
+                        SDL_ReleaseGPUTexture(gpu, hdr_tex);
+                    SDL_GPUTextureCreateInfo hi = ti;
+                    hi.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+                    hi.width = hdr_w = w;
+                    hi.height = hdr_h = h;
+                    hdr_tex = SDL_CreateGPUTexture(gpu, &hi);
+                }
+                if (hdr_tex)
+                    to = hdr_tex;
+            }
+            compose(cmd, to, w, h, src_tex, src_w, src_h, seen, grab ? 0 : ov);
+            if (to != sc && !gpu_render_hdr(cmd, to, sc, SDL_GetGPUSwapchainTextureFormat(gpu, win), w, h,
+                                            hdr_white(), hdr_now == 2)) {
+                logf_("screen: HDR: the picture could not be put into the HDR window (%s): an SDR window from the "
+                      "next picture on", SDL_GetError());
+                hdr_broken = 1;
+                compose(cmd, sc, w, h, src_tex, src_w, src_h, seen, grab ? 0 : ov);
+            } else if (hdr_now && to == sc) {
+                hdr_broken = 1;
+            }
             if (grab) {
                 if (!ovl.grab || ovl.grab_w != w || ovl.grab_h != h) {
                     if (ovl.grab)

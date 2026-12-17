@@ -1920,11 +1920,28 @@ void ui_about(float x, float y, float w, float h, const char *title, const char 
         ui_text_in(UI_BOLD, 19, x + pad, ty, w - 2 * pad, 0, 0, UI_TEXT, title);
         ty += 38;
     }
-    if (text && text[0])
-        ty += 23.0f * (float)ui_wrap(UI_REGULAR, 15.5f, x + pad, ty, w - 2 * pad, 23, UI_MUTED, text) + 12;
-    if (note && note[0]) {
-        ui_icon(UI_I_DOT, x + pad + 4, ty, 14, UI_ACCENT);
-        ui_wrap(UI_MEDIUM, 15, x + pad + 18, ty, w - 2 * pad - 18, 22, UI_ACCENT, note);
+    /* a long text with its note is drawn smaller, down to ABOUT_SMALLEST of its size, until both end inside
+     * the panel (ty is a line's middle; half a line and the pad stay free under the last one) */
+#define ABOUT_SMALLEST 0.70f
+    int has_text = text && text[0], has_note = note && note[0];
+    float s = 1.0f;
+    for (;; s -= 0.03f) {
+        float end = ty;
+        int nt = has_text ? ui_wrap_lines(UI_REGULAR, 15.5f * s, w - 2 * pad, text) : 0;
+        int nn = has_note ? ui_wrap_lines(UI_MEDIUM, 15 * s, w - 2 * pad - 18, note) : 0;
+        if (nt)
+            end += 23.0f * s * (float)nt + (nn ? 12 * s : 0);
+        if (nn)
+            end += 22.0f * s * (float)nn;
+        end -= (nn ? 22.0f : 23.0f) * s * 0.5f;         /* the last line's lower edge */
+        if (end <= y + h - pad * 0.7f || s - 0.03f < ABOUT_SMALLEST)
+            break;
+    }
+    if (has_text)
+        ty += 23.0f * s * (float)ui_wrap(UI_REGULAR, 15.5f * s, x + pad, ty, w - 2 * pad, 23 * s, UI_MUTED, text) + 12 * s;
+    if (has_note) {
+        ui_icon(UI_I_DOT, x + pad + 4, ty, 14 * s, UI_ACCENT);
+        ui_wrap(UI_MEDIUM, 15 * s, x + pad + 18, ty, w - 2 * pad - 18, 22 * s, UI_ACCENT, note);
     }
 }
 

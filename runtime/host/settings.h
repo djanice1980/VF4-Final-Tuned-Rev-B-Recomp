@@ -85,6 +85,9 @@ enum { HANDOVER_AUTO, HANDOVER_SCREEN, HANDOVER_INTERNAL, HANDOVERS };
 /* how far under a screen's rate the limit stays: the game's 60 frames need a
  * screen of 63 Hz or more for the limiter or VRR to be used */
 #define SETTINGS_LIMIT_UNDER 3.0f
+#define SETTINGS_WHITE_MIN 80
+#define SETTINGS_WHITE_MAX 500
+#define SETTINGS_WHITE_STEP 20
 /* Lighting (docs/design.md section 67): where the GPU renderer's lights are
  * worked out: by the GPU's vertex shader, which takes that work off the
  * processor (the default since section 79), or by the processor as before.
@@ -185,6 +188,8 @@ typedef struct settings {
     int limiter;            /* LIMITER_*: Auto by default */
     int handover;           /* HANDOVER_*: Auto by default */
     int vrr;                /* 1: the screen's variable refresh is on in the system (the game cannot ask): off by default */
+    int hdr;                /* 1: the window is opened as an HDR one where the screen and system offer it (section 182) */
+    int paper_white;        /* HDR: the nits full white is shown at, SETTINGS_WHITE_MIN to _MAX */
     int lighting;           /* LIGHTING_*: the GPU's by default */
     int skip;               /* SKIP_*: off by default */
     int detail;             /* DETAIL_*: full by default */

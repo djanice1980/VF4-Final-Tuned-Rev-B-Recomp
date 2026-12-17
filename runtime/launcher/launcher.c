@@ -2125,7 +2125,7 @@ enum { T_GAME, T_CARDS, T_PICTURE, T_SOUND, T_PAD, T_KEYS, T_COUNT, T_PIPE = T_C
 static const char *const tab_names[T_COUNT] = { "Game", "Cards", "Graphics", "Sound", "Gamepad", "Keyboard" };
 /* the option tabs' rows (the Cards tab lists the card profiles, the
  * controls tabs the actions) */
-#define ST_ROWS 22      /* a tab's rows at most, with the -1 that ends them */
+#define ST_ROWS 26      /* a tab's rows at most, with the -1 that ends them */
 /* the Upscaler row (docs/design.md sections 122 and 127) */
 #define UPSCALER_ROW OPT_UPSCALER,
 static const int tab_rows[T_ALL][ST_ROWS] = {
@@ -2133,7 +2133,8 @@ static const int tab_rows[T_ALL][ST_ROWS] = {
     [T_CARDS] = { -1 },
     [T_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_PICTURE, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_FILTER,
                     OPT_RENDERER, OPT_PIPELINE, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY,
-                    OPT_LIGHTING, OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
+                    OPT_LIGHTING, OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_HDR, OPT_PAPERWHITE,
+                      OPT_STATS, -1 },
     /* section 162: the two cards and the screen, to read; then what chooses between them */
     [T_PIPE] = { OPT_PIPE_BACK, OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE, OPT_RENDERER, OPT_GPU, OPT_LIMITER,
                  OPT_HANDOVER, -1 },

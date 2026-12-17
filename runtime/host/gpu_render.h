@@ -72,6 +72,10 @@ void gpu_render_tween_pace(int on);
  * hand between its two places, as it is, or the next frame. gpu_render_tween_last's 1 is then a frame
  * drawn short of its place, 2 that frame as it is, 3 a frame drawn once as it is */
 void gpu_render_tween_step(float step);
+/* HDR (section 182): the finished 8-bit picture src (w x h) into the HDR swapchain texture target of format
+ * fmt, full white at white nits; pq: HDR10, else scRGB. 0: not drawn */
+int gpu_render_hdr(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *src, SDL_GPUTexture *target, SDL_GPUTextureFormat fmt,
+                   Uint32 w, Uint32 h, float white, int pq);
 /* section 150: the next call of gpu_render_frame has a picture a step on to draw: the frame in hand short of
  * its place or as it is, or a frame that waits (0: the step goes past the frame in hand and none waits yet) */
 int gpu_render_tween_ready(void);

@@ -105,7 +105,7 @@ typedef struct menu_run {
     void (*pacing_now)(char *buf, size_t n);
     /* the Frame limiter row's note (vrr 0) or the VRR row's (vrr 1): whether it is in use now, and
      * why not where it is not (docs/design.md section 112); "" nothing to say. NULL: no note */
-    void (*limit_note)(int vrr, char *buf, size_t n);
+    void (*limit_note)(int vrr, char *buf, size_t n);   /* vrr 2: the HDR row's note (section 182) */
 } menu_run;
 enum { MENU_CODE_NONE, MENU_CODE_SHOWN, MENU_CODE_GONE };
 

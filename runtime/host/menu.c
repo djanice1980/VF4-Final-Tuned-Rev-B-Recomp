@@ -19,7 +19,7 @@ static const char *const tab_names[TABS] = { "Game", "Cards", "Graphics", "Sound
 enum { A_RESUME = OPT_COUNT, A_TEST, A_RESTART, A_UPDATES, A_KOFI, A_LAUNCHER, A_QUIT, A_EDIT1, A_EDIT2, A_CONTROL,
        A_CODE };
 
-#define ROWS 22
+#define ROWS 26
 #define ROWS_X 70.0f        /* the rows' place on the panel (menu_draw), for the mouse */
 #define ROWS_W 640.0f
 #define ROW_H 39.0f
@@ -31,7 +31,8 @@ static const int tab_rows[TABS_ALL][ROWS] = {
     [TAB_CARDS] = { OPT_CARD1, A_EDIT1, OPT_CARD2, A_EDIT2, OPT_CARDS, -1 },
     [TAB_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_PICTURE, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_FILTER,
                       OPT_RENDERER, OPT_PIPELINE, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY,
-                      OPT_LIGHTING, OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_STATS, -1 },
+                      OPT_LIGHTING, OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_HDR, OPT_PAPERWHITE,
+                      OPT_STATS, -1 },
     /* section 162: the two cards and the screen, to read; then what chooses between them */
     [TAB_PIPE] = { OPT_PIPE_BACK, OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE, OPT_RENDERER, OPT_GPU, OPT_LIMITER,
                    OPT_HANDOVER, -1 },
@@ -266,7 +267,7 @@ static int change(int d)
     return id == OPT_PICTURE || id == OPT_FILTER || id == OPT_FULLSCREEN || id == OPT_WINDOW || id == OPT_VOLUME || id == OPT_MUSICVOLUME ||
                    id == OPT_SCREENMODE || id == OPT_STATS ||
                    id == OPT_DISPLAY || id == OPT_RENDERER || id == OPT_GPU || id == OPT_SCALE || id == OPT_PACING ||
-                   id == OPT_LIMITER || id == OPT_VRR ||
+                   id == OPT_LIMITER || id == OPT_VRR || id == OPT_HDR || id == OPT_PAPERWHITE ||
                    id == OPT_LIGHTING || id == OPT_SKIP || id == OPT_DETAIL || id == OPT_OCCLUSION || id == OPT_RAYTRACING || id == OPT_RAYQUALITY ||
                    id == OPT_UPSCALER ||
                    id == OPT_PROFILE
@@ -1074,9 +1075,9 @@ static void about_of(int id, const char **title, const char **text, const char *
             run.pacing_now(pn, sizeof pn);
             if (pn[0])
                 *note = pn;
-        } else if ((id == OPT_LIMITER || id == OPT_VRR) && run.limit_note) {
+        } else if ((id == OPT_LIMITER || id == OPT_VRR || id == OPT_HDR) && run.limit_note) {
             static char mn[240];
-            run.limit_note(id == OPT_VRR, mn, sizeof mn);
+            run.limit_note(id == OPT_VRR ? 1 : id == OPT_HDR ? 2 : 0, mn, sizeof mn);
             if (mn[0])
                 *note = mn;
         }

@@ -1750,6 +1750,73 @@ static unsigned stat_tw_mv;
 #define TW_NEAR 0.02f
 static float tw_step = 0.5f, tw_pos = 1.0f, tw_last = 1.0f;
 
+/* ---- HDR (docs/design.md section 182): the window's finished picture into an HDR swapchain ----
+ * src is the picture as an SDR window would get it (8 bits, w x h, the window's own size); target the
+ * swapchain's texture of format fmt. white: the nits full white is shown at; pq: the swapchain is HDR10
+ * (else scRGB). The pipeline is made for the format the first time and again when it changes. 0: it
+ * could not be made (the caller shows the picture the plain way) */
+static SDL_GPUShader *sh_hdr_f;
+static SDL_GPUGraphicsPipeline *pl_hdr;
+static SDL_GPUTextureFormat pl_hdr_fmt;
+
+static void hdr_free(void)
+{
+    if (pl_hdr)
+        SDL_ReleaseGPUGraphicsPipeline(gpu, pl_hdr);
+    if (sh_hdr_f)
+        SDL_ReleaseGPUShader(gpu, sh_hdr_f);
+    pl_hdr = NULL;
+    sh_hdr_f = NULL;
+}
+
+int gpu_render_hdr(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *src, SDL_GPUTexture *target, SDL_GPUTextureFormat fmt,
+                   Uint32 w, Uint32 h, float white, int pq)
+{
+    if (!gpu || !sh_rect_v || !smp_texel || !src || !target)
+        return 0;
+    if (!sh_hdr_f)
+        sh_hdr_f = shader(SH(hdr_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1, 1);
+    if (!sh_hdr_f)
+        return 0;
+    if (!pl_hdr || pl_hdr_fmt != fmt) {
+        if (pl_hdr)
+            SDL_ReleaseGPUGraphicsPipeline(gpu, pl_hdr);
+        SDL_GPUGraphicsPipelineCreateInfo ci;
+        SDL_GPUColorTargetDescription ct;
+        SDL_zero(ci);
+        SDL_zero(ct);
+        ct.format = fmt;
+        ci.vertex_shader = sh_rect_v;
+        ci.fragment_shader = sh_hdr_f;
+        ci.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        ci.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        ci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        ci.target_info.color_target_descriptions = &ct;
+        ci.target_info.num_color_targets = 1;
+        pl_hdr = SDL_CreateGPUGraphicsPipeline(gpu, &ci);
+        pl_hdr_fmt = fmt;
+        if (!pl_hdr)
+            return 0;
+    }
+    SDL_GPUColorTargetInfo t;
+    SDL_zero(t);
+    t.texture = target;
+    t.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    t.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &t, 1, NULL);
+    if (!rp)
+        return 0;
+    float vu[8] = { 0, 0, (float)w, (float)h, (float)w, (float)h, 0, 0 }, fu[4] = { white, pq ? 1.0f : 0.0f, 0, 0 };
+    SDL_GPUTextureSamplerBinding b = { src, smp_texel };
+    SDL_BindGPUGraphicsPipeline(rp, pl_hdr);
+    SDL_PushGPUVertexUniformData(cmd, 0, vu, sizeof vu);
+    SDL_PushGPUFragmentUniformData(cmd, 0, fu, sizeof fu);
+    fs_bind(rp, &b, 1);
+    SDL_DrawGPUPrimitives(rp, 6, 1, 0, 0);
+    SDL_EndGPURenderPass(rp);
+    return 1;
+}
+
 void gpu_render_tween_step(float step)
 {
     tw_step = step < 0.05f ? 0.05f : step > 4.0f ? 4.0f : step;     /* (over 1: section 181) */
@@ -3741,6 +3808,7 @@ void gpu_render_quit(void)
                         SDL_ReleaseGPUGraphicsPipeline(gpu, pl_scene[a][b][c][d]);
     SDL_GPUGraphicsPipeline *pls[] = { pl_bg, pl_vol, pl_resolve, pl_shadow, pl_ao, pl_ao_blur, pl_ao_apply, pl_copy, pl_rt_apply,
                                        pl_rt_fill, pl_copy_flat };
+    hdr_free();
     for (int i = 0; i < 11; i++)
         if (pls[i])
             SDL_ReleaseGPUGraphicsPipeline(gpu, pls[i]);
