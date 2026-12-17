@@ -3070,7 +3070,7 @@ static float hdr_white(void)
 static int bright_asked;
 static int bright_wanted(void)
 {
-    return hdr_now && cfg_.highlights && use_gpu && cfg_.raytracing == RAYTRACING_OFF && cfg_.upscaler == UPSCALER_OFF &&
+    return hdr_now && cfg_.highlights && use_gpu && cfg_.upscaler == UPSCALER_OFF &&
            !(upscale_test > 0);
 }
 

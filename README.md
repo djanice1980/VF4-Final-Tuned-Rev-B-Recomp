@@ -542,8 +542,8 @@ VRR), and for a PC whose pictures reach the screen slowly.
   to 500 nits, 200 by default). With HDR highlights (on by default), where
   the game itself adds more light than full white, that light is shown
   brighter than white, up to what the screen can do; the color stays the
-  one the picture has without HDR. Highlights rest while Ray tracing or an
-  upscaler is on. GPU renderers only. Where the system offers the window
+  one the picture has without HDR. Highlights rest while an upscaler is on.
+  GPU renderers only. Where the system offers the window
   no HDR the game goes on as without it, and the row's note says so
   ([design.md s182](docs/design.md#182-hdr-first-step-the-picture-at-a-paper-white-2026-12-17),
   s184).

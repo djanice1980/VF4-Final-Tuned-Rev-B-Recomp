@@ -15901,3 +15901,17 @@ Found there: the renderer started again twice as the first notice came up. Makin
 puts the window's HDR state back to unknown until the next `hdr_look`, and the highlights' check ran in
 between and took that for no HDR window. The check now waits while the state is unknown (not yet seen
 with a notice on a real window).
+
+**Stage 2a: with ray tracing** (2026-12-17). The tracer never reads the picture: it writes a ratio of light
+(a quarter of it in 10 bits, so up to 4) and what a mirror shows, and `rt_apply.frag` multiplies the
+picture by the ratio. Only the picture that product goes into (`t_color2`) was an 8-bit one: it is
+`col_format` now, and highlights no longer rest with Ray tracing on. Neither tracer was touched.
+Checked (the Radeon, hidden, Vulkan and DirectX 12 under Proton, Medium): clean ends, 7.28 ms a frame
+without highlights and 7.37 with. Measured (`--bright-shot`): traced light does not put more of the picture
+over white but less. The robe close-up: 14.4% over white (17.1% without ray tracing), 2.4% over 1.25
+whites (10.4%), nothing over 2. The shots held to 8 bits differ from the 8-bit path's in more pixels
+(28% and 44%, 4.5% by more than 8 steps): the ratio now multiplies an unrounded color (a step or two
+nearly everywhere), and a traced shadow on a surface over white darkens the surface's own brightness
+(1.4 whites times 0.6 is 0.84, where the 8-bit picture has 0.6). On the maintainer's screen (the LG TV,
+scRGB, the Radeon, Medium, played 205 s): it looked good; 9188 frames with traced light at 7.30 ms, no
+error, and no restart of the renderer as the first notice came up (the fix above holds).

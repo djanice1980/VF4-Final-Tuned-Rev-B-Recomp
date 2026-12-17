@@ -1611,7 +1611,7 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl, int ah, i
         t_ao_smooth = SDL_CreateGPUTexture(gpu, &ti);
     }
     if (rt) {
-        ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        ti.format = col_format;         /* (section 184: the traced light times the color may be over white) */
         ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
         t_color2 = DL_TEXTURE(DL_COLOR2);
         ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;

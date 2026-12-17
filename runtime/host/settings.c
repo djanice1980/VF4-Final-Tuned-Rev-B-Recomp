@@ -948,7 +948,7 @@ int settings_save(const settings *s, const char *path)
     PUT("paperwhite = %d       # %d to %d (nits): how bright full white is with hdr on\n", s->paper_white,
         SETTINGS_WHITE_MIN, SETTINGS_WHITE_MAX);
     PUT("highlights = %s        # on | off: with hdr on, the light the game adds over full white is shown\n"
-        "                       # brighter than white. It rests while ray tracing or an upscaler is on\n",
+        "                       # brighter than white. It rests while an upscaler is on\n",
         onoff_names[s->highlights]);
     PUT("lighting =%s          # gpu | cpu: where the GPU renderer's lights are worked out. gpu: by the\n"
         "                       # graphics chip, which takes that work off the processor; cpu: by the\n"
