@@ -15894,3 +15894,10 @@ fight.
 headroom of 4.00; the Radeon, twice the size, borderless): the attract sequence with highlights on and then
 off, 33 s each, both clean. With highlights on it looked good to the maintainer. No blend that reads the
 picture's alpha was made. Not seen: HDR10 (Proton) with highlights, a fight, other stages.
+
+**A fight on the same screen** (played by the maintainer, 113 s, highlights on throughout): it looked good;
+no error, no blend that reads the picture's alpha, a stage's reflection drawn through the float pictures.
+Found there: the renderer started again twice as the first notice came up. Making the menu's drawing
+puts the window's HDR state back to unknown until the next `hdr_look`, and the highlights' check ran in
+between and took that for no HDR window. The check now waits while the state is unknown (not yet seen
+with a notice on a real window).

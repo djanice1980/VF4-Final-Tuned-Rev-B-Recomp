@@ -6595,7 +6595,8 @@ int main(int argc, char **argv)
          * starts again before this frame (section 53); no picture until the
          * next one comes, from the renderer now in use */
         /* (section 184: and so it does when HDR highlights come into use or go out of it) */
-        if (use_gpu && bright_wanted() != bright_asked) {
+        /* (not while the window's HDR state is unknown: hdr_drop and a claimed window put it so until hdr_look) */
+        if (use_gpu && hdr_asked != -1 && bright_wanted() != bright_asked) {
             bright_asked = bright_wanted();
             gpu_render_bright(bright_asked);
             if (bright_asked != gpu_render_bright_now()) {
