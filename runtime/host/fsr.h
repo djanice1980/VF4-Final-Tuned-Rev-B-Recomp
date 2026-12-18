@@ -33,6 +33,8 @@ int fsr_ready(void);
 int fsr_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw, Uint32 rh, Uint32 ow, Uint32 oh,
               int level, float jx, float jy, float mv_x, float mv_y, int reset, char *why, size_t n);
 void fsr_forget(void);
+/* Section 184: before the next frame: the color and the picture written are 16-bit float ones (colors of 0 to 1 still) */
+void fsr_float(int on);
 void fsr_stop(void);
 void fsr_counts(unsigned *frames, unsigned *made);
 void fsr_chip_ms(double *mean, double *most, unsigned *frames);

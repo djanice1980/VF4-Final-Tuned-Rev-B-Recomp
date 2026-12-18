@@ -45,6 +45,8 @@ int dlss_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw,
 /* Before any of the images handed to dlss_frame is released, and at the end: what was made for them (their
  * views, the feature) goes, after the queue has finished with it */
 void dlss_forget(void);
+/* Section 184: before the next frame: the color and the picture written are 16-bit float ones (colors of 0 to 1 still) */
+void dlss_float(int on);
 void dlss_stop(void);
 
 /* for the log: frames upscaled, and how often the feature was made anew */

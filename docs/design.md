@@ -15908,10 +15908,29 @@ picture by the ratio. Only the picture that product goes into (`t_color2`) was a
 `col_format` now, and highlights no longer rest with Ray tracing on. Neither tracer was touched.
 Checked (the Radeon, hidden, Vulkan and DirectX 12 under Proton, Medium): clean ends, 7.28 ms a frame
 without highlights and 7.37 with. Measured (`--bright-shot`): traced light does not put more of the picture
-over white but less. The robe close-up: 14.4% over white (17.1% without ray tracing), 2.4% over 1.25
-whites (10.4%), nothing over 2. The shots held to 8 bits differ from the 8-bit path's in more pixels
+over white but a little less. The robe close-up, as shown (the held color times its gain): 14.4% brighter
+than white (16.3% without ray tracing), 2.4% over 1.25
+whites (2.6%), nothing over 2. (The 17% and 10% of stage 1 above were each color by itself, before the
+color was held: not the same measure.) The shots held to 8 bits differ from the 8-bit path's in more pixels
 (28% and 44%, 4.5% by more than 8 steps): the ratio now multiplies an unrounded color (a step or two
 nearly everywhere), and a traced shadow on a surface over white darkens the surface's own brightness
 (1.4 whites times 0.6 is 0.84, where the 8-bit picture has 0.6). On the maintainer's screen (the LG TV,
 scRGB, the Radeon, Medium, played 205 s): it looked good; 9188 frames with traced light at 7.30 ms, no
 error, and no restart of the renderer as the first notice came up (the fix above holds).
+
+**Stage 2b: with an upscaler** (2026-12-17). DLSS and FSR take colors of 0 to 1, and their own HDR mode
+wants linear light, which the game's picture is not. They stay in the mode they run in and the picture is
+folded for them: `upscale.frag` with p.z 1 writes the scene into `t_enc` (the scene's size, a float
+picture, shared with the upscaler as slot `DL_ENC`), each color as it is up to 0.75 and what is over
+that as `0.75 + 0.25 x / (x + 0.25)`, which leaves 0.75 with the slope 1 and stays under 1. The upscaler
+reads `t_enc` and writes `t_dlss`, a float picture too, and the copy onto the shown size's target (p.z 2)
+unfolds it (held under 0.97 of the fold's room: 8.8 whites). `dlss_float` and `fsr_float` tell the two
+what the pictures are (16-bit floats for the color and the picture written). Highlights rest for nothing now.
+Checked (the Radeon, hidden, the Windows game under Proton, FSR 3.1.6 Quality, Vulkan and DirectX 12, and
+DirectX 12 with ray tracing): clean ends, every frame brought up by the upscaler and none the plain way.
+The robe close-up as shown: 15.9% brighter than white with FSR (16.3% without), 2.4% over 1.25 whites
+(2.6%). DLSS Quality on the RTX card (hidden, no network, the compositor on the Radeon; the Linux game on
+Vulkan and the Windows game on DirectX 12): clean ends, 1886 and 1870 frames brought up and none the plain
+way, 0.75 ms a frame of its own work on Vulkan, the link up throughout; the pictures of the two are alike
+and sound at 1:1. (Its Vulkan views and its Direct3D resources
+get the float format.) Nothing of stage 2b seen on an HDR screen yet.

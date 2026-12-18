@@ -622,7 +622,7 @@ static int t_slot[3] = { -1, -1, -1 };  /* the light's, the reflections', the re
  * are textures whose images are known (vkshare.h), each with its slot. A frame is then sent in two parts:
  * the scene in a command buffer of the renderer's own (dl_own), then the upscaler's commands, then the rest
  * in the caller's */
-enum { DL_COLOR, DL_COLOR2, DL_MOTION, DL_DEPTH, DL_OUT, DL_SLOTS };
+enum { DL_COLOR, DL_COLOR2, DL_MOTION, DL_DEPTH, DL_OUT, DL_ENC, DL_SLOTS };
 static char dl_models[1024], dl_data[1024];
 static int dl_want, dl_tried, dl_on, t_dl_made, t_dlo_made;
 /* Section 128: whose upscaler: 0 NVIDIA's (dlss.h), 1 AMD's (fsr.h). The two have the same calls; the one
@@ -646,8 +646,8 @@ static Uint64 us_image(int slot)
 {
     return shader_dxil ? dxshare_image(slot) : vkshare_image(slot);
 }
-static int dl_slot[DL_SLOTS] = { -1, -1, -1, -1, -1 };
-static SDL_GPUTexture *t_dlss;
+static int dl_slot[DL_SLOTS] = { -1, -1, -1, -1, -1, -1 };
+static SDL_GPUTexture *t_dlss, *t_enc;
 static SDL_GPUCommandBuffer *dl_own;
 static unsigned stat_dl_frames, stat_dl_plain;
 static float dl_mv_test = 1.0f;         /* a test's: the vectors' scale times this (gpu_render_dlss_mv) */
@@ -1132,6 +1132,8 @@ int gpu_render_init(SDL_GPUDevice *dev, int scale_)
         col_format = fl ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         col_bright = fl ? 1.0f : 0.0f;
         col_bright_bit = fl ? 256u : 0u;
+        dlss_float(fl);
+        fsr_float(fl);
     }
     if (!lock && !(lock = SDL_CreateMutex()))
         return -1;
@@ -1443,7 +1445,7 @@ static int out_targets(Uint32 w, Uint32 h, int dl)
     if (dl) {
         /* section 121: the upscaler's own picture, which it writes and the renderer only samples (a texture
          * whose image the game writes is never a pass's target: vkshare.h) */
-        ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        ti.format = col_format;         /* (section 184: a float one for a float picture, folded) */
         ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
         t_dlss = us_texture(gpu, &ti, &dl_slot[DL_OUT]);
     }
@@ -1541,7 +1543,7 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl, int ah, i
     t_remake = 0;
     if (t_dl_made || t_dlo_made)
         us_forget();          /* (section 121: its views of the images that go now) */
-    dl_slot[DL_COLOR] = dl_slot[DL_COLOR2] = dl_slot[DL_MOTION] = dl_slot[DL_DEPTH] = -1;
+    dl_slot[DL_ENC] = dl_slot[DL_COLOR] = dl_slot[DL_COLOR2] = dl_slot[DL_MOTION] = dl_slot[DL_DEPTH] = -1;
     /* section 121: with the upscaler, a picture it reads is a texture whose image is known */
 #define DL_TEXTURE(which) (dl ? us_texture(gpu, &ti, &dl_slot[which]) : SDL_CreateGPUTexture(gpu, &ti))
     if (t_motion)
@@ -1580,6 +1582,10 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl, int ah, i
     ti.layer_count_or_depth = 1;
     ti.num_levels = 1;
     t_color = DL_TEXTURE(DL_COLOR);
+    if (t_enc)
+        SDL_ReleaseGPUTexture(gpu, t_enc);
+    /* section 184: the picture folded for an upscaler (upscale.frag), which takes it in the scene's place */
+    t_enc = dl && col_bright != 0.0f ? us_texture(gpu, &ti, &dl_slot[DL_ENC]) : NULL;
     ti.format = ds_format;
     ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | (ao || rt > 1 || mo || ah || px ? SDL_GPU_TEXTUREUSAGE_SAMPLER : 0);
     t_ds = SDL_CreateGPUTexture(gpu, &ti);
@@ -3573,8 +3579,27 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
          * the frame goes into the caller's command buffer: that picture, copied pixel for pixel onto the
          * shown size's target in the plain one's place. A frame it cannot do is brought up the plain way */
         SDL_GPUTexture *shown = t_final;
+        int fold = 0;
         if (cmd != late) {
-            Uint64 ic = dl ? us_image(dl_slot[t_final == t_color2 ? DL_COLOR2 : DL_COLOR]) : 0, im = dl ? us_image(dl_slot[DL_MOTION]) : 0,
+            /* section 184: a float picture has colors over white and the upscaler takes 0 to 1: it is given
+             * the picture folded (upscale.frag), and its own is unfolded as it is copied below */
+            fold = dl && col_bright != 0.0f && t_enc;
+            if (fold) {
+                SDL_GPUColorTargetInfo et;
+                SDL_zero(et);
+                et.texture = t_enc;
+                et.load_op = SDL_GPU_LOADOP_DONT_CARE;
+                et.store_op = SDL_GPU_STOREOP_STORE;
+                rp = SDL_BeginGPURenderPass(cmd, &et, 1, NULL);
+                SDL_BindGPUGraphicsPipeline(rp, pl_up);
+                SDL_GPUTextureSamplerBinding ef = { t_final, smp_texel };
+                fs_bind(rp, &ef, 1);
+                float eu[4] = { 1.0f / (float)tw, 1.0f / (float)th, 1.0f, 0 };
+                SDL_PushGPUFragmentUniformData(cmd, 0, eu, sizeof eu);
+                rect(cmd, rp, 0, 0, (float)f->w, (float)f->h, f);
+                SDL_EndGPURenderPass(rp);
+            }
+            Uint64 ic = !dl ? 0 : fold ? us_image(dl_slot[DL_ENC]) : us_image(dl_slot[t_final == t_color2 ? DL_COLOR2 : DL_COLOR]), im = dl ? us_image(dl_slot[DL_MOTION]) : 0,
                    id = dl ? us_image(dl_slot[DL_DEPTH]) : 0, io = dl ? us_image(dl_slot[DL_OUT]) : 0;
             SDL_SubmitGPUCommandBuffer(cmd);
             dl_own = NULL;
@@ -3595,7 +3620,7 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
         SDL_BindGPUGraphicsPipeline(rp, pl_up);
         SDL_GPUTextureSamplerBinding from = { shown, shown == t_dlss ? smp_texel : smp_linear };
         fs_bind(rp, &from, 1);
-        float uu[4] = { 1.0f / (float)ow, 1.0f / (float)oh, 0, 0 };
+        float uu[4] = { 1.0f / (float)ow, 1.0f / (float)oh, fold && shown == t_dlss ? 2.0f : 0.0f, 0 };
         SDL_PushGPUFragmentUniformData(cmd, 0, uu, sizeof uu);
         rect(cmd, rp, 0, 0, (float)f->w, (float)f->h, f);
         SDL_EndGPURenderPass(rp);
@@ -3957,11 +3982,11 @@ void gpu_render_quit(void)
     rt_run = NULL;
     rt_failed = rt_whole = t_rt_made = ds_sampled = 0;
     rt_said_level = -1;
-    SDL_GPUTexture *more[] = { t_color2, t_light, t_refl, t_reach };
-    for (int i = 0; i < 4; i++)
+    SDL_GPUTexture *more[] = { t_color2, t_light, t_refl, t_reach, t_enc };
+    for (int i = 0; i < 5; i++)
         if (more[i])
             SDL_ReleaseGPUTexture(gpu, more[i]);
-    t_color2 = t_light = t_refl = t_reach = t_final = NULL;
+    t_color2 = t_light = t_refl = t_reach = t_final = t_enc = NULL;
     t_slot[0] = t_slot[1] = t_slot[2] = -1;
     share_ok = rt_on_share = t_shared_made = t_remake = 0;
     if (xfer_rt)

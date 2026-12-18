@@ -3070,8 +3070,7 @@ static float hdr_white(void)
 static int bright_asked;
 static int bright_wanted(void)
 {
-    return hdr_now && cfg_.highlights && use_gpu && cfg_.upscaler == UPSCALER_OFF &&
-           !(upscale_test > 0);
+    return hdr_now && cfg_.highlights && use_gpu;
 }
 
 /* The most the light over white comes to, in whites of the paper white. The system's numbers for the window:

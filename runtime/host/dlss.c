@@ -686,6 +686,13 @@ void dlss_stop(void)
     /* (NGX is started once a run: a renderer started again draws without) */
 }
 
+/* docs/design.md section 184: the color and the picture written are 16-bit float ones (still colors of 0 to 1) */
+static VkFormat col_vk = VK_FORMAT_R8G8B8A8_UNORM;
+void dlss_float(int on)
+{
+    col_vk = on ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM;
+}
+
 static VkImageView view_of(int which, Uint64 image, VkFormat format)
 {
     VkImage img = (VkImage)(uintptr_t)image;
@@ -746,8 +753,8 @@ int dlss_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw,
         ngx_release(feature);
         feature = NULL;
     }
-    VkImageView vc = view_of(0, color, VK_FORMAT_R8G8B8A8_UNORM), vd = view_of(1, depth, VK_FORMAT_R32_SFLOAT),
-                vm = view_of(2, motion, VK_FORMAT_R16G16B16A16_SFLOAT), vo = view_of(3, out, VK_FORMAT_R8G8B8A8_UNORM);
+    VkImageView vc = view_of(0, color, col_vk), vd = view_of(1, depth, VK_FORMAT_R32_SFLOAT),
+                vm = view_of(2, motion, VK_FORMAT_R16G16B16A16_SFLOAT), vo = view_of(3, out, col_vk);
     if (!vc || !vd || !vm || !vo) {
         ready = 0;
         return SDL_snprintf(why, n, "no view of a picture's image"), 0;
@@ -798,10 +805,10 @@ int dlss_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw,
     }
     static ngx_resource rc, rd, rm, ro;         /* (NGX reads them through the parameters, during the call) */
     if (feature) {
-        rc = resource(vc, color, VK_FORMAT_R8G8B8A8_UNORM, rw, rh, 0);
+        rc = resource(vc, color, col_vk, rw, rh, 0);
         rd = resource(vd, depth, VK_FORMAT_R32_SFLOAT, rw, rh, 0);
         rm = resource(vm, motion, VK_FORMAT_R16G16B16A16_SFLOAT, rw, rh, 0);
-        ro = resource(vo, out, VK_FORMAT_R8G8B8A8_UNORM, ow, oh, 1);
+        ro = resource(vo, out, col_vk, ow, oh, 1);
         layout(cmd, out, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
         set_p(par, "Color", &rc);
         set_p(par, "Output", &ro);

@@ -147,7 +147,7 @@ const option_info options[OPT_COUNT] = {
                          "With HDR on: where the game itself adds more light than full white (a highlight on a "
                          "lit surface, sparks, glows), that light is shown brighter than white, up to what the "
                          "screen can do. Everything else stays at Paper white. Off: the same picture as without "
-                         "HDR. It rests while an upscaler is on.", 0 },
+                         "HDR.", 0 },
     [OPT_PAPERWHITE] = { "Paper white",
                          "How bright full white is with HDR on, in nits. 200 is a common desktop level; "
                          "match what your system uses for SDR content, then set it to taste. Higher is "
@@ -503,8 +503,7 @@ const char *option_rests(const settings *s, int o)
     case OPT_PAPERWHITE:
         return !gpu ? soft : s->hdr ? NULL : "HDR is off: turn it on to set its paper white.";
     case OPT_HIGHLIGHTS:
-        return !gpu ? soft : !s->hdr ? "HDR is off: turn it on to use its highlights."
-               : s->upscaler != UPSCALER_OFF ? "Resting: an upscaler is on (not done with highlights yet)." : NULL;
+        return !gpu ? soft : !s->hdr ? "HDR is off: turn it on to use its highlights." : NULL;
     case OPT_HANDOVER:
         return !gfx.handover_can ? "Not used here: only the Linux game on Wayland can do it."
                : !gpu ? soft

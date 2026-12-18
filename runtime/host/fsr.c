@@ -31,6 +31,10 @@ int fsr_frame(Uint64 color, Uint64 depth, Uint64 motion, Uint64 out, Uint32 rw, 
     SDL_snprintf(why, n, "AMD has no FSR library for the Linux game");
     return 0;
 }
+void fsr_float(int on)
+{
+    (void)on;
+}
 void fsr_forget(void)
 {
 }
@@ -437,6 +441,13 @@ void fsr_stop(void)
     ready = 0;
 }
 
+/* docs/design.md section 184: the color and the picture written are 16-bit float ones (still colors of 0 to 1) */
+static int col_float;
+void fsr_float(int on)
+{
+    col_float = on != 0;
+}
+
 static ffx_picture picture(Uint64 image, Uint32 format, Uint32 w, Uint32 h, int written)
 {
     ffx_picture p;
@@ -471,10 +482,10 @@ static void wishes(ffx_run_upscale *run, void *commands, Uint64 color, Uint64 de
     SDL_zerop(run);
     run->head.type = FFX_UPSCALE | 1;
     run->commands = commands;
-    run->color = picture(color, FFX_FORMAT_RGBA8, rw, rh, 0);
+    run->color = picture(color, (col_float ? FFX_FORMAT_RGBA16F : FFX_FORMAT_RGBA8), rw, rh, 0);
     run->depth = picture(depth, FFX_FORMAT_R32F, rw, rh, 0);
     run->motion = picture(motion, FFX_FORMAT_RGBA16F, rw, rh, 0);
-    run->output = picture(out, FFX_FORMAT_RGBA8, ow, oh, 1);
+    run->output = picture(out, (col_float ? FFX_FORMAT_RGBA16F : FFX_FORMAT_RGBA8), ow, oh, 1);
     run->jitter = (ffx_xy){ jx, jy };
     run->motion_scale = (ffx_xy){ mv_x, mv_y };
     run->drawn = (ffx_size){ rw, rh };
