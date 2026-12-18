@@ -232,6 +232,7 @@
 #include "view.h"
 #include "vkshare.h"
 #include "dxshare.h"
+#include "crashlog.h"
 #include "vsync.h"
 
 #define VF4FT_TITLE "Virtua Fighter 4 Final Tuned"
@@ -2791,6 +2792,11 @@ static SDL_GPUDevice *gpu_open_named(const gpu_info *g)
 
 static const char *gpu_driver;          /* --gpu: SDL_GPU's driver (NULL: Vulkan, else SDL's choice) */
 static int no_direct3d12;               /* --no-direct3d12 */
+static int crash_test;                  /* --crash-test (1), --crash-test-video (2): section 188 */
+static void crash_say(const char *line)
+{
+    logf_("%s", line);
+}
 
 /* Section 180: the Direct3D 12 device of the player's choice, on the card the GPU setting named as the game
  * started where DirectX can be given it (gpus_directx_for: as its high-performance card, its low-power
@@ -3288,8 +3294,21 @@ static int video_open(void)
      * Direct3D 12 device, the software picture too. Where it cannot start, the run goes on as
      * with graphics = vulkan (the setting is kept). Nothing but that setting chooses it */
     static int run_d3d12 = -1;      /* this run's way: -1 not settled yet, 1 Direct3D 12, 0 Vulkan's own order */
-    if (run_d3d12 < 0)
+    if (crash_test == 2)
+        crashlog_test();
+    if (run_d3d12 < 0) {
         run_d3d12 = !gpu_driver && start_cfg.graphics == GRAPHICS_DIRECTX;
+        /* section 188: a game that starts with Renderer on Software starts through Vulkan's own order,
+         * whatever the DirectX 12 choice says: Software is the way out where a graphics driver fails,
+         * and a DirectX 12 driver that stops the program (issue 9) left none. The run is then a Vulkan
+         * one for the menu too: GPU (DirectX 12) chosen there waits for the next start */
+        if (run_d3d12 && start_cfg.renderer != RENDERER_GPU) {
+            logf_("settings: Renderer is Software: shown through Vulkan's own order, not through DirectX 12 (the "
+                  "DirectX 12 choice is kept for GPU)");
+            run_d3d12 = 0;
+            start_cfg.graphics = GRAPHICS_VULKAN;
+        }
+    }
     SDL_GPUDevice *keep = NULL;     /* the first that showed the window, where the GPU renderer did not start */
     int keep_how = 0, keep_old = 0;
     const char *why = "";
@@ -5632,6 +5651,8 @@ int main(int argc, char **argv)
             if (!SDL_strcasecmp(gpu_driver, "d3d12")) gpu_driver = "direct3d12";   /* SDL's name for it */
         }
         else if (!strcmp(a, "--no-direct3d12")) no_direct3d12 = 1;
+        else if (!strcmp(a, "--crash-test")) crash_test = 1;            /* section 188: a fault as the log opens */
+        else if (!strcmp(a, "--crash-test-video")) crash_test = 2;      /* and one as the graphics device is made */
         else if (!strcmp(a, "--log") && v) log_path = argv[++i];
         else if (!strcmp(a, "--user") && v) user_arg = argv[++i];
         else if (!strcmp(a, "--kofi-notice") && v) kofi_frame = (unsigned)strtoul(argv[++i], NULL, 10);
@@ -5798,6 +5819,9 @@ int main(int argc, char **argv)
 #else
     log_file = fopen(log_path, "w");
 #endif
+    crashlog_start(crash_say);          /* section 188 */
+    if (crash_test == 1)
+        crashlog_test();
     if (!image_path) image_path = SDL_getenv("VF4_IMAGE");
     if (!dimm_path) dimm_path = SDL_getenv("VF4_DIMM");
     if (!dimm_path) {

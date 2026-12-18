@@ -16109,3 +16109,45 @@ run with "the HDR page closed"; the Windows game under Proton the same.
 
 **Not checked.** The launcher and the real game together, on a screen; through Steam; the Windows launcher
 (it builds); the row in a two-PC game; a mouse.
+
+## 188. Software starts without DirectX 12, and a crash writes its own line (2026-12-18)
+
+**The report (issue 9).** Windows 11, a Radeon HD 7850 on a driver from 2018, release 0.5.59: the game ends
+as it starts with DirectX 12, with Vulkan and with Software. The logs of the DirectX 12 run and of the
+Software run both stop after SDL's "D3D12 Driver" line, and Event Viewer names a breakpoint exception
+(0x80000003) inside `amdxc64.dll`, AMD's DirectX 12 driver. The Vulkan run stops later, while the GPU
+renderer makes its shaders and pipelines; why is not known, and the log has nothing to say it with.
+
+**Why Software went through DirectX 12.** The Renderer row's three choices are GPU (Vulkan), GPU (DirectX 12)
+and Software. Choosing Software leaves `graphics = directx` as it was, and by section 103 a run that starts
+with that setting shows everything through SDL's Direct3D 12 device, the software picture too. So on a PC
+whose DirectX 12 driver stops the program, Software was no way out once DirectX 12 had been chosen.
+
+**The change.** A game that starts with Renderer on Software takes Vulkan's own order (`video_open`),
+whatever the DirectX 12 choice says, and says so in the log. The setting is kept: GPU chosen again is GPU
+(DirectX 12). The run counts as a Vulkan one from its start (`start_cfg.graphics`), so GPU (DirectX 12)
+chosen in the menu during such a run waits for the next start, with the menu's usual note. A run that
+starts with GPU (DirectX 12) and changes to Software in the menu stays on its Direct3D 12 device, as
+before: that device has shown the window already. Where no Vulkan device shows the window, SDL's own choice
+is still tried last, as before.
+
+**A crash's own line** (`runtime/host/crashlog.c`, Windows only). An unhandled-exception filter writes two
+lines to `vf4ft.log`: the exception's code with the module and offset of the faulting address, and the
+modules and offsets of up to 12 calls that led there, unwound from the fault's own registers. File names
+are written without their folders. The fault is not handled: it goes on to Windows, with the same exit
+code and the same Event Viewer entry. It is written with the log's ordinary writer, which is not made for
+a faulting thread: if the fault is inside the C library's own file writing, the lines may be missing.
+`--crash-test` raises a breakpoint exception as the log opens and `--crash-test-video` as the graphics
+device is made, for the test of this.
+
+**Checked** (`s188.sh`, hidden screen, Radeon; the Windows game under Proton). With `renderer = software`
+and `graphics = directx`: the new log line, "GPU driver: vulkan", "renderer: software", clean exit. With
+GPU and `graphics = directx`: Direct3D 12 as before. Software with Vulkan: as before. `--crash-test-video`:
+"crash: exception 0x80000003 at kernelbase.dll+0xD927" and a line of callers in `vf4ft.exe` and `SDL3.dll`,
+and the run does not end with code 0. The Linux game with the same option runs as ever (nothing to do
+there).
+
+**Not checked.** Windows itself; the reporter's PC (whether Software through Vulkan runs there is not
+known: the GPU renderer through Vulkan does not); a fault inside a graphics driver's own module; the menu's
+note after GPU (DirectX 12) is chosen in a run that started on Software. Whether the DirectX 12 fault is
+the driver's alone or is set off by the game's watch on SDL's device (section 173) is open.
