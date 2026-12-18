@@ -16035,7 +16035,7 @@ is made part by part, the fighters without it by default.
 switches: the stage (on), the fighters (off), the display (the game's 2D layer: on), the menu (on).
 Rows on the HDR page, after Stage (section 187: the launcher has none of its own). It works with HDR highlights on (it needs that section's
 float pictures); the rows rest otherwise. 2.0 is the default (the owner's choice after seeing it, below),
-so the HDR picture of 0.5.58 changes for a player who had HDR and highlights on. With it off nothing is changed: of
+and 0.5.59 is the first release with HDR, so no released picture changes. With it off nothing is changed: of
 section 184's five attract pictures four are the same to the byte as before (the fifth, c, is not the
 same between two runs of one build, so it says nothing).
 
