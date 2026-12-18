@@ -203,6 +203,11 @@ void game_machine_music_mute(int on);
  * used meanwhile. The camera looks at the fighter from yaw_degrees around it, distance away, up above
  * its feet. Never in a two-PC game. Any thread. */
 void game_machine_room(int on);
+/* section 185: -1 the dressing room; a stage: a fight on it that does not end. Set before
+ * game_machine_room(1), or before a restart while the room is up. The stages the game has, a bit a
+ * number (0 until a fight has stood once) */
+void game_machine_room_scene(int stage);
+unsigned game_machine_room_stages(void);
 int game_machine_room_ready(void);
 /* the card as the editor has it (128 bytes; edited 0: the card as the unit of player 1 holds it), its character, the costume to wear (0, 1; -1 as
  * worn): the room's fighter is loaded again when it differs from what it wears */

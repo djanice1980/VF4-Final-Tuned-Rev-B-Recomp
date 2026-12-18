@@ -12,12 +12,12 @@
 
 /* section 169: TAB_PICTURE is the tab named Graphics. TAB_PIPE is no tab: its Pipeline page, opened from
  * that tab's Pipeline row (section 162's rows), with the Graphics tab still the one marked */
-enum { TAB_GAME, TAB_CARDS, TAB_PICTURE, TAB_SOUND, TAB_PAD, TAB_KEYS, TABS, TAB_PIPE = TABS, TABS_ALL };
+enum { TAB_GAME, TAB_CARDS, TAB_PICTURE, TAB_SOUND, TAB_PAD, TAB_KEYS, TABS, TAB_PIPE = TABS, TAB_HDR, TABS_ALL };
 static const char *const tab_names[TABS] = { "Game", "Cards", "Graphics", "Sound", "Gamepad", "Keyboard" };
 
 /* a row: an option (options.h), one of these actions, or a control */
 enum { A_RESUME = OPT_COUNT, A_TEST, A_RESTART, A_UPDATES, A_KOFI, A_LAUNCHER, A_QUIT, A_EDIT1, A_EDIT2, A_CONTROL,
-       A_CODE };
+       A_CODE, A_HDRROOM, A_STAGE };
 
 #define ROWS 26
 #define ROWS_X 70.0f        /* the rows' place on the panel (menu_draw), for the mouse */
@@ -32,10 +32,12 @@ static const int tab_rows[TABS_ALL][ROWS] = {
     [TAB_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_PICTURE, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_FILTER,
                       OPT_RENDERER, OPT_PIPELINE, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY,
                       OPT_LIGHTING, OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_HDR, OPT_PAPERWHITE, OPT_HIGHLIGHTS,
-                      OPT_STATS, -1 },
+                      A_HDRROOM, OPT_STATS, -1 },
     /* section 162: the two cards and the screen, to read; then what chooses between them */
     [TAB_PIPE] = { OPT_PIPE_BACK, OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE, OPT_RENDERER, OPT_GPU, OPT_LIMITER,
                    OPT_HANDOVER, -1 },
+    /* section 185: the page Adjust HDR opens: a fight on a stage of the player's choice above these rows */
+    [TAB_HDR] = { OPT_HDR, OPT_PAPERWHITE, OPT_HIGHLIGHTS, A_STAGE, -1 },
     [TAB_SOUND] = { OPT_VOLUME, OPT_MUSICVOLUME, OPT_SOUND, -1 },
 };
 static int shown_rows[TABS_ALL][ROWS], nshown[TABS_ALL];   /* tab_rows without Updates and the launcher outside a release folder */
@@ -51,6 +53,8 @@ static int kofi_said = -1;          /* the Ko-fi page was opened (1) or not (0) 
  * (logical units; w 0 when not drawn) */
 static int drawn_w, drawn_h;
 static SDL_FRect room_box;      /* the card editor's see-through box as last drawn (w 0: none) */
+static int scene_stage;         /* section 185: the stage Adjust HDR shows (the game's number) */
+static float rows_x_now = 70.0f, rows_w_now = 640.0f;   /* where the rows were drawn last, for the mouse */
 
 /* the card editor with the dressing room: its rows are narrower, the fighter's box stands beside them */
 #define ED_ROOM_ROWS_W 440.0f
@@ -111,6 +115,8 @@ void menu_open(settings *cfg, const menu_run *r)
                                 id == A_EDIT1 || id == A_EDIT2))
                 continue;
             if (id == A_CODE && !run.join_code)     /* the host of a two-PC game only */
+                continue;
+            if (id == A_HDRROOM && !run.scene)      /* not in a two-PC game */
                 continue;
             if (id == OPT_LATENCY && !run.session)  /* a two-PC game only (the launcher's Settings always) */
                 continue;
@@ -203,10 +209,40 @@ static void pipe_back(void)
             row = i;
 }
 
+/* section 185: into the Adjust HDR page (the game starts again as a fight on the stage), and back */
+static void hdr_open(void)
+{
+    tab = TAB_HDR;
+    row = 1;
+    top = 0;
+    run.scene(1, scene_stage);
+}
+
+static void hdr_back(void)
+{
+    run.scene(0, 0);
+    tab = TAB_PICTURE;
+    row = top = 0;
+    for (int i = 0; i < nshown[TAB_PICTURE]; i++)
+        if (shown_rows[TAB_PICTURE][i] == A_HDRROOM)
+            row = i;
+}
+
+/* the menu's scale and place: the panel in the window's middle; the Adjust HDR page's rows at its foot */
+static void fit_now(int pw, int ph)
+{
+    if (tab != TAB_HDR) {
+        ui_fit(1180, 680, pw, ph);
+        return;
+    }
+    float k = SDL_min((float)pw / 1180, (float)ph / 680);
+    ui_set_scale(k, SDL_floorf(((float)pw - 1180 * k) / 2), SDL_floorf((float)ph - 680 * k));
+}
+
 /* the tab a step from the one shown (the page is its tab's) */
 static int tab_step(int d)
 {
-    return ((tab == TAB_PIPE ? TAB_PICTURE : tab) + d + TABS) % TABS;
+    return ((tab >= TABS ? TAB_PICTURE : tab) + d + TABS) % TABS;
 }
 
 int menu_capturing(void)
@@ -255,6 +291,28 @@ static int change(int d)
             pipe_back();    /* Left as well as Right and Enter */
         else
             pipe_open();    /* a click on either half of the row too */
+        return MENU_STAY;
+    }
+    if (id == A_HDRROOM) {
+        if (run.scene)
+            hdr_open();
+        return MENU_STAY;
+    }
+    if (id == A_STAGE) {
+        /* the next stage the game has that way; not while one is on its way */
+        unsigned have = run.scene_stages ? run.scene_stages() : 0;
+        if (!have || !run.room_now || run.room_now() <= 0)
+            return MENU_STAY;
+        int n = scene_stage;
+        for (int i = 0; i < 32; i++) {
+            n = (n + (d < 0 ? 31 : 1)) & 31;
+            if (have >> n & 1)
+                break;
+        }
+        if (n != scene_stage) {
+            scene_stage = n;
+            run.scene(1, n);
+        }
         return MENU_STAY;
     }
     if (id == A_UPDATES && updates_toggle())
@@ -548,6 +606,12 @@ int menu_command(int cmd)
         cmd = MENU_BACK;
     int was_armed = armed;
     armed = -1;
+    if (tab == TAB_HDR && (cmd == MENU_PREV || cmd == MENU_NEXT))
+        return MENU_STAY;
+    if (tab == TAB_HDR && cmd == MENU_BACK) {
+        hdr_back();
+        return MENU_STAY;
+    }
     switch (cmd) {
     case MENU_UP: row = wrap(row, -1, rows_in(tab)); return MENU_STAY;
     case MENU_DOWN: row = wrap(row, 1, rows_in(tab)); return MENU_STAY;
@@ -610,7 +674,7 @@ int menu_mouse(int what, float px, float py, int d)
     if (!drawn_w)
         return -1;
     float x, y;
-    ui_fit(1180, 680, drawn_w, drawn_h);      /* menu_draw's: the operator bar draws at its own scale */
+    fit_now(drawn_w, drawn_h);      /* menu_draw's: the operator bar draws at its own scale */
     ui_to_logical(px, py, &x, &y);
     if (notice == MENU_NOTICE_REFRESH) {
         int b = inside(&notice_btn[0], x, y);
@@ -679,7 +743,7 @@ int menu_mouse(int what, float px, float py, int d)
         default: return -1;
         }
     }
-    int r = controls_tab() ? -1 : ui_rows_hit(x, y), t = ui_tabs_hit(x, y);
+    int r = controls_tab() ? -1 : ui_rows_hit(x, y), t = tab == TAB_HDR ? -1 : ui_tabs_hit(x, y);
     if (!ed_on && controls_tab() && t < 0 && t != UI_TAB_PREV && t != UI_TAB_NEXT) {
         /* the controls page: the row under the mouse, a click sets its cell,
          * a right click closes as elsewhere, the wheel moves the choice */
@@ -783,10 +847,12 @@ int menu_mouse(int what, float px, float py, int d)
         if (row_id(r) < OPT_COUNT) {
             /* a choice's left half goes back, its right half on (ui_rows: the value's box ends 0.35
              * rows in from the right), as in the card editor: Window size does not wrap */
-            float right = ROWS_X + ROWS_W - ROW_H * 0.35f, bw = SDL_min(ROWS_W * 0.42f, ROW_H * 5.6f);
+            float right = rows_x_now + rows_w_now - ROW_H * 0.35f, bw = SDL_min(rows_w_now * 0.42f, ROW_H * 5.6f);
             if (x >= right - bw && x < right - bw / 2)
                 return menu_command(MENU_LEFT);
         }
+        if (row_id(r) == A_STAGE && x < rows_x_now + rows_w_now - ROW_H * 0.35f - SDL_min(rows_w_now * 0.42f, ROW_H * 5.6f) / 2)
+            return menu_command(MENU_LEFT);
         return menu_command(MENU_OK);   /* Restart, Quit and Open the launcher: a second click */
     case MENU_MOUSE_RIGHT:
         if (r < 0)
@@ -1007,6 +1073,12 @@ static void about_of(int id, const char **title, const char **text, const char *
     static char up_note[240];
     const char *un;
     *note = NULL;
+    if (id == A_HDRROOM) {      /* section 185 */
+        *title = "Adjust HDR";
+        *text = "Shows a fight on a stage of your choice with the HDR settings beside it, so you can set them by eye. "
+                "Your game is set aside meanwhile and goes on where it was when you come back.";
+        return;
+    }
     if ((id == OPT_CARD1 || id == OPT_CARD2) && s->card[id - OPT_CARD1][0]) {
         card_about(id - OPT_CARD1, title, text, note);
         return;
@@ -1308,6 +1380,79 @@ static void draw_typing(void)
     ty_btn[0] = foot_button(ty_btn[1].x - 12, by, "OK", ty_focus == 0);
 }
 
+/* section 185: the Adjust HDR page. The game's picture fills the window (a hole in the menu, as the
+ * dressing room's box is one), and the rows lie in a band at its foot */
+#define HDR_BAND 214.0f
+static void draw_hdr_page(int pw, int ph)
+{
+    int room = run.room_now ? run.room_now() : -1;
+    float k = SDL_min((float)pw / 1180, (float)ph / 680), band = SDL_floorf((float)ph - HDR_BAND * k);
+    ui_set_scale(1, 0, 0);
+    ui_fill(0, band, (float)pw, (float)ph - band, UI_PANEL);
+    ui_fill(0, band, (float)pw, 1, UI_LINE);
+    if (room > 0 && band >= 1)
+        ui_hole(0, 0, (float)pw, band, &room_box);
+    fit_now(pw, ph);
+    drawn_w = pw;
+    drawn_h = ph;
+    badge_at.w = 0;
+    const float Y0 = 680 - HDR_BAND;
+    if (room <= 0) {
+        const char *m = room < 0 ? "The game could not be set aside for this: the rows below still work." : "Loading the stage";
+        ui_text(UI_REGULAR, 17, (1180 - ui_text_w(UI_REGULAR, 17, m)) / 2, Y0 / 2, UI_MUTED, m);
+    }
+    ui_row rows[ROWS];
+    char vals[ROWS][160];
+    static char stage[48];
+    int n = rows_in(tab);
+    for (int i = 0; i < n; i++) {
+        int id = row_id(i);
+        ui_row *w = &rows[i];
+        if (id < OPT_COUNT) {
+            option_row(s, id, w, vals[i], sizeof vals[i]);
+            w->later = options[id].at_start && later(id);
+            if (rests(id))
+                w->off = 1;
+            continue;
+        }
+        SDL_zerop(w);
+        unsigned have = run.scene_stages ? run.scene_stages() : 0;
+        int count = 0, at = 0;
+        for (int b = 0; b < 32; b++)
+            if (have >> b & 1) {
+                count++;
+                if (b <= scene_stage)
+                    at = count;
+            }
+        w->label = "Stage";
+        w->kind = UI_ROW_CHOICE;
+        if (count && (have >> scene_stage & 1))
+            SDL_snprintf(stage, sizeof stage, "%d of %d", at, count);
+        else
+            SDL_snprintf(stage, sizeof stage, "%d", scene_stage + 1);
+        w->value = stage;
+        w->off = room <= 0;
+    }
+    rows_x_now = 70;
+    rows_w_now = 560;
+    ui_rows(rows_x_now, Y0 + 12, rows_w_now, 4 * ROW_H, ROW_H, rows, n, row, &top);
+    const char *title, *text, *note;
+    if (row_id(row) == A_STAGE) {
+        title = "Stage";
+        text = "The stage the fight above is on. The fight does not end: the clock is held and nobody loses. "
+               "A change of stage starts the fight again, which takes a moment.";
+        note = NULL;
+    } else
+        about_of(row_id(row), &title, &text, &note);
+    ui_about(660, Y0 + 12, 1180 - 660 - 40, HDR_BAND - 58, title, text, NULL);
+    static const ui_hint hdr_hints[] = {
+        { "Choose", { UI_IN_UPDOWN, UI_IN_NONE } }, { "Change", { UI_IN_LEFTRIGHT, UI_IN_NONE } },
+        { "Back", { UI_IN_BACK, UI_IN_NONE } },
+    };
+    ui_hints(1180 - 40, 680 - 24, 26, hdr_hints, (int)SDL_arraysize(hdr_hints), 2);
+    ui_text(UI_BOLD, 15, 70, 680 - 24, UI_MUTED, "Adjust HDR");
+}
+
 void menu_draw(SDL_Renderer *r, int pw, int ph, SDL_Texture *backdrop)
 {
     (void)r;
@@ -1318,6 +1463,12 @@ void menu_draw(SDL_Renderer *r, int pw, int ph, SDL_Texture *backdrop)
     else
         ui_fill(0, 0, (float)pw, (float)ph, UI_BG);
 
+    if (tab == TAB_HDR && !notice && !ed_on) {
+        draw_hdr_page(pw, ph);
+        return;
+    }
+    rows_x_now = ROWS_X;
+    rows_w_now = ROWS_W;
     /* the panel: 1100 x 620 units in the middle */
     ui_fit(1180, 680, pw, ph);
     drawn_w = pw;
@@ -1343,7 +1494,7 @@ void menu_draw(SDL_Renderer *r, int pw, int ph, SDL_Texture *backdrop)
             draw_typing();
         return;
     }
-    ui_tabs(X + 30, Y + 70, W - 60, 46, tab_names, TABS, tab == TAB_PIPE ? TAB_PICTURE : tab);
+    ui_tabs(X + 30, Y + 70, W - 60, 46, tab_names, TABS, tab >= TABS ? TAB_PICTURE : tab);
     ui_fill(X + 30, Y + 132, W - 60, 1, UI_LINE);
 
     float ry = Y + 150, rh = H - 150 - 76;
@@ -1383,6 +1534,7 @@ void menu_draw(SDL_Renderer *r, int pw, int ph, SDL_Texture *backdrop)
             case A_RESTART: w->label = armed == A_RESTART ? "Restart the game? Choose it again" : "Restart the game"; break;
             case A_QUIT: w->label = armed == A_QUIT ? "Quit? Choose it again" : "Quit"; break;
             case A_KOFI: w->label = "Support on Ko-fi"; break;
+            case A_HDRROOM: w->label = "Adjust HDR"; break;
             case A_CODE: {
                 static char code[16];
                 int st = run.join_code ? run.join_code(code, sizeof code) : MENU_CODE_NONE;

@@ -84,6 +84,12 @@ typedef struct menu_run {
     int (*room_items)(int chara, unsigned char *out);
     /* the room's fighter plays the card's move A (0) or B (1) in that version; -1: stands. NULL with room_look */
     void (*room_move)(int which, int version);
+    /* section 185, the Adjust HDR page: scene(1, stage) starts the game again as a fight on that stage
+     * that does not end (again with another stage: that one), scene(0, 0) gives the player's game back;
+     * room_now says how far it is, as for the dressing room. scene_stages: the stages the game has, a
+     * bit a number, 0 while that is not known. NULL: no such page */
+    void (*scene)(int on, int stage);
+    unsigned (*scene_stages)(void);
     float refresh;          /* the window's screen's refresh rate in Hz (0 not known; section 44) */
     int refresh_own;        /* that rate is the game's own count of its presents, not the system's report:
                              * it is said as a guess (section 61) */

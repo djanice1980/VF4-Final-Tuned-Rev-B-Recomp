@@ -15951,3 +15951,65 @@ device and the swapchain, in both runs alike: not looked into.)
 The same run again with the fault set right (RTX, 16:9, DLSS Quality 1139 x 640 to 1708 x 960, ray tracing
 Medium, highlights, scRGB on the maintainer's screen, 308 s of play): 16,674 frames traced at 3.45 ms,
 17,699 through DLSS at 0.57 ms and none the plain way, no device loss, no Xid, a clean exit.
+
+## 185. Adjust HDR: a fight on a stage of the player's choice beside the HDR rows (2026-12-17)
+
+**Why.** Paper white and HDR highlights are set by eye, and the menu covers the picture they change. The
+maintainer asked for a place to adjust HDR on the live game, like the dressing room, with a way to go
+from stage to stage.
+
+**What.** The Graphics tab has a row "Adjust HDR" under the HDR rows. It opens a page of its own (as the
+Pipeline row does, section 169): the game's picture fills the window and a band at its foot holds four
+rows, HDR, Paper white, HDR highlights and Stage, with the chosen row's text beside them. Back leaves
+the page. The row is not there in a two-PC game.
+
+**The scene** (`hle_room.c`, `hle_room_scene`). The dressing room's run with another scene: the same way
+in (a coin, Start, the first button through the select screens), and then a plain fight, drawn whole,
+console included: its white is the picture's full white, to set against the highlights. Nothing is left
+out and the camera is the game's. What makes it stay: the round's clock is held and both fighters' lives
+are filled each vertical blank. Player 1 stands, the computer fights. The stage: the hook at
+`stage_load_apply` asks for the chosen number and writes it to `match_stage` too, so that the lights and
+the floor are that stage's (the dressing room keeps the match's own stage and borrows only scenery).
+
+**Keeping the player's game** is section 135's: the machine is kept in memory as the page opens and goes
+on as it closes; the scene's run saves nothing. Another stage (`ROOM_STAGE` in `main.c`) starts the
+scene's run again from power on with the new number, about two seconds unpaced, during which the page
+says "Loading the stage" and the Stage row rests.
+
+**Which stages.** The game's stage table names 28 numbers. A fight was stood on each: 16 have scenery
+(0 to 5, 11, 16 to 24), ten are a bare floor in the dark, and two do not come to a fight (25, 28). The
+page offers the 16 that the table names and that list holds, as "3 of 16": the list is the one thing
+here that is not read from the game as it runs. Stages have no names on the page.
+
+**For tests.** `--scene N`: the scene alone from the start.
+
+**Checked** (the Linux game, hidden screen, Radeon, `--hdr-test`, by pictures and the log): the row and
+its text; the page with the fight; the stage's number of 16; another stage (the log names the match's
+stage); HDR highlights off and on and Paper white changed with the fight shown; Back, and the kept game
+going on. The Windows game builds.
+
+**Not checked.** The page on an HDR screen. The mouse and a gamepad on the page. A wide picture. The
+Windows game. Ray tracing or an upscaler with it. Back after a change of stage (Back was tried before
+one). The software renderer.
+
+**Open.** A ring out ends a round whatever the lives are (seen once in the 28 runs): the next round
+comes unpaced behind "Loading the stage", and after the match the way in is taken again; not watched to
+its end. The fighters are the two the game picks. The band covers the picture's lowest third.
+
+**On an HDR screen (2026-12-18).** The page was used on an HDR TV under KDE (Radeon, 16:9, borderless
+and as a window, a gamepad): it opened, two other stages were chosen, HDR and Paper white were changed
+with the fight shown, and Back after a change of stage gave the kept game back. Clean exits.
+
+**Found there: a duller picture in fullscreen, from VRR and not from the game.** The borderless game
+looked duller while in front than the same window seen behind others or run as a plain window. The game
+does nothing on losing the keyboard but write a log line, and the same was seen with the game's HDR
+off, so its HDR path is not the cause. With the desktop's adaptive sync set to Never the difference
+went; set back to Automatic it returned (the desktop's color accuracy setting, changed alongside, made
+no difference). Under Automatic the desktop turns VRR on only for a fullscreen window in front. Whether
+the TV then changes its own picture or is sent something else was not found. So a player with VRR
+should use the page in fullscreen, as the game is played (README).
+
+**Still open from that session.** With Paper white at the desktop's own SDR brightness (200 nits)
+turning HDR off and on showed no change. The base picture is meant to be the same there, but HDR
+highlights go with the HDR row and should have brightened what is over paper white: whether the stage
+shown had nothing that bright or the highlights did not reach the screen was not found.

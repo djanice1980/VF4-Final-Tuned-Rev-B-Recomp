@@ -536,7 +536,10 @@ static float room_lift;                 /* the window's: the view's middle above
 #define ROOM_ZOOM_MAX 4.0f
 static unsigned char *room_snap;
 static size_t room_snap_n;
-enum { ROOM_ENTER = 1, ROOM_LEAVE = 2 };
+enum { ROOM_ENTER = 1, ROOM_LEAVE = 2, ROOM_STAGE = 3 };
+/* section 185, the Adjust HDR page: the room's run as a fight on a stage (the stage + 1; 0: the dressing
+ * room). ROOM_STAGE: the run starts again on another stage */
+static SDL_AtomicInt scene_want;
 
 /* the menu's (the window's thread): the card editor opened (1) or closed (0) */
 static void room_ask(int on)
@@ -544,11 +547,23 @@ static void room_ask(int on)
     if (!on && SDL_GetAtomicInt(&room_state) < 0)
         SDL_SetAtomicInt(&room_state, 0);       /* a refusal ends with the editor that met it */
     if (on) {
+        SDL_SetAtomicInt(&scene_want, 0);
         room_yaw = ROOM_YAW;
         room_zoom = 1.0f;
         room_lift = 0;
     }
     SDL_SetAtomicInt(&room_req, on ? ROOM_ENTER : ROOM_LEAVE);
+}
+
+/* the menu's (the window's thread): the Adjust HDR page opened or its stage changed (1), or closed (0) */
+static void scene_ask(int on, int stage)
+{
+    if (!on) {
+        room_ask(0);
+        return;
+    }
+    SDL_SetAtomicInt(&scene_want, (stage & 31) + 1);
+    SDL_SetAtomicInt(&room_req, SDL_GetAtomicInt(&room_state) == 1 ? ROOM_STAGE : ROOM_ENTER);
 }
 
 /* 1: the fighter stands in the game's picture; 0: on its way; -1: no room */
@@ -1740,6 +1755,7 @@ static void on_frame(unsigned frame, const unsigned char *rgb, int w, int bootin
                 cards_save();
                 room_active = 1;
                 SDL_SetAtomicInt(&room_state, 1);
+                game_machine_room_scene(SDL_GetAtomicInt(&scene_want) - 1);
                 game_machine_room(1);
                 logf_("dressing room: the machine kept at vertical blank %u (%.1f MiB); the game starts again as "
                       "the room", f, (double)room_snap_n / 1048576.0);
@@ -1759,9 +1775,17 @@ static void on_frame(unsigned frame, const unsigned char *rgb, int w, int bootin
                 game_machine_snapshot_ask();
                 room_step = 1;
             }
+        } else if (req == ROOM_STAGE && room_active) {
+            SDL_SetAtomicInt(&room_req, 0);
+            game_machine_room_scene(SDL_GetAtomicInt(&scene_want) - 1);
+            logf_("dressing room: the fight starts again on stage %d", SDL_GetAtomicInt(&scene_want) - 1);
+            due = 0;
+            busy_since = 0;
+            game_machine_restart(GAME_COINS_FREE_PLAY, GAME_NET_OFF);
         } else if (req == ROOM_LEAVE && room_active) {
             SDL_SetAtomicInt(&room_req, 0);
             game_machine_room(0);
+            game_machine_room_scene(-1);
             room_active = 0;
             SDL_SetAtomicInt(&room_state, 0);
             logf_("dressing room: closed at vertical blank %u; the kept machine goes on", frame);
@@ -4530,6 +4554,8 @@ static void menu_show_as(int notice)
     r.room_look = in_session ? NULL : game_machine_room_look;
     r.room_items = in_session ? NULL : game_machine_room_items;
     r.room_move = in_session ? NULL : game_machine_room_move;
+    r.scene = in_session ? NULL : scene_ask;
+    r.scene_stages = game_machine_room_stages;
     r.refresh = screen_rate(NULL, NULL, NULL, &r.refresh_own);
     r.gpu_now = gpu_now;                /* as it is now: video_switch changes it while the menu is open */
     r.d3d12_now = &d3d12_now;
@@ -5538,6 +5564,10 @@ int main(int argc, char **argv)
                 sscanf(argv[++i], "%f,%f", &yaw, &dist);
             }
             game_machine_room_view(yaw, dist, 45.0f, 0.95f, 0.0f, 0.0f);
+            game_machine_room(1);
+        }
+        else if (!strcmp(a, "--scene") && v) {       /* a test: a plain fight on that stage that does not end */
+            game_machine_room_scene(atoi(argv[++i]));
             game_machine_room(1);
         }
         else if (!strcmp(a, "--edit-card") && v) edit_card = argv[++i];

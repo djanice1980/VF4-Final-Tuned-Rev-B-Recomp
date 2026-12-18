@@ -44,6 +44,9 @@ static struct {
 } at;
 static int usable;      /* every name above and every routine was found */
 static int want;        /* the host's switch (any thread) */
+static int scene = -1;  /* any thread: -1 the dressing room; else a plain fight on this stage (section 185) */
+static int left;        /* the machine's thread: the routines are left out */
+static unsigned stages; /* any thread reads: the stages the game's table has, a bit a number (0: not read yet) */
 static int on;          /* the machine's thread: the routines are left out */
 static int stage_asked; /* this match's stage was loaded as the room's */
 static int ready;       /* frames the scene has stood, up to 255 (any thread reads) */
@@ -339,6 +342,25 @@ int hle_room_seen(void)
     return __atomic_load_n(&seen, __ATOMIC_RELAXED);
 }
 
+unsigned hle_room_stages(void)
+{
+    return __atomic_load_n(&stages, __ATOMIC_RELAXED);
+}
+
+void hle_room_scene(int stage)
+{
+    if ((stage < 0 || stage > 31 ? -1 : stage) != __atomic_load_n(&scene, __ATOMIC_RELAXED)) {
+        __atomic_store_n(&seen, 0, __ATOMIC_RELAXED);       /* another scene: this one is not shown as it */
+        __atomic_store_n(&ready, 0, __ATOMIC_RELAXED);
+    }
+    __atomic_store_n(&scene, stage < 0 || stage > 31 ? -1 : stage, __ATOMIC_RELAXED);
+}
+
+static int scene_now(void)
+{
+    return __atomic_load_n(&scene, __ATOMIC_RELAXED);
+}
+
 void hle_room_want(int w)
 {
     __atomic_store_n(&want, w, __ATOMIC_RELAXED);
@@ -379,6 +401,12 @@ static float view_get(const float *p)
 
 static void leave_out(int out)
 {
+    on = out;
+    if (out && scene_now() >= 0)    /* a plain fight: everything of it is drawn */
+        return;
+    if (!out && !left)
+        return;
+    left = out;
     for (int i = 0; i < LEFT_OUT_N; i++) {
         routine *r = routine_by_name(left_out[i]);
         if (!r)
@@ -404,7 +432,12 @@ static void hook_stage_load(sh4 *c, routine *r)
     (void)r;
     if (!on || game_mode_main() != MODE_GAME)
         return;
-    c->r[4] = STAGE_ROOM;
+    int sc = scene_now();
+    if (sc >= 0) {      /* the match is on that stage too: its lights, its floor, its walls */
+        c->r[4] = (u32)sc;
+        g_w32(at.match_stage, (u32)sc);
+    } else
+        c->r[4] = STAGE_ROOM;
     stage_asked = 1;
 }
 
@@ -414,7 +447,7 @@ static void hook_lights(sh4 *c, routine *r)
 {
     (void)c;
     (void)r;
-    if (!on || !stage_asked)
+    if (!on || !stage_asked || scene_now() >= 0)
         return;
     u32 rec = g_r32(at.stage_table + 4u * (g_r32(at.match_stage) & 0x1f));
     if (rec)
@@ -441,7 +474,7 @@ static void room_call(sh4 *c, u32 routine_at, u32 a0, u32 back)
 /* render_done_wait(): the end of a frame of the game's */
 static void hook_frame_end(sh4 *c, routine *r)
 {
-    if (!on || !can_reload || reloading || !hle_room_ready())
+    if (!on || !can_reload || reloading || !hle_room_ready() || scene_now() >= 0)
         return;
     if (it.table && it.flags && !__atomic_load_n(&items_have, __ATOMIC_RELAXED))
         items_read();
@@ -632,6 +665,36 @@ int hle_room_frame(sh4 *c, unsigned *player, int *coin)
         return 1;
     }
     entry_t = 61;       /* a game over leads back through Start, not another coin */
+    if (scene_now() >= 0) {
+        /* a plain fight that does not end: the clock held, both fighters' lives full */
+        if (s != SUB_GAME_DISP) {
+            __atomic_store_n(&ready, 0, __ATOMIC_RELAXED);
+            return 1;
+        }
+        if (!__atomic_load_n(&stages, __ATOMIC_RELAXED)) {
+            /* the stages the game has: the numbers whose record its own table names */
+            unsigned have = 0;
+            for (u32 n = 0; n < 32; n++)
+                if (in_ram(g_r32(at.stage_table + 4u * n)))
+                    have |= 1u << n;
+            /* of those, the ones with scenery: found by standing a fight on each (section 185); the others
+             * are a bare floor in the dark, and two do not load */
+            have &= 0x01ff083fu;
+            __atomic_store_n(&stages, have, __ATOMIC_RELAXED);
+            fprintf(stderr, "room: the game's stages: %08x\n", have);
+        }
+        w_float(at.round_time, 1800.0f);
+        u32 opp = g_r32(at.robs + ROB_OPP);
+        g_w16(at.robs + ROB_LIFE, g_r16(at.robs + ROB_LIFE_MAX));
+        if (in_ram(opp))
+            g_w16(opp + ROB_LIFE, g_r16(opp + ROB_LIFE_MAX));
+        int k = __atomic_load_n(&ready, __ATOMIC_RELAXED);
+        if (k < 255)
+            __atomic_store_n(&ready, k + 1, __ATOMIC_RELAXED);
+        if (k + 1 >= 30)
+            __atomic_store_n(&seen, 1, __ATOMIC_RELAXED);
+        return 1;
+    }
     g_w32(at.disp_sw + 4, 3);
     if (stage_asked)
         g_w32(at.stage_cur_no, g_r32(at.match_stage));

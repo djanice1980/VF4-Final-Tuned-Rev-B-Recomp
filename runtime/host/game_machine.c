@@ -440,6 +440,16 @@ unsigned long long game_machine_hash(void)
     return r;
 }
 
+void game_machine_room_scene(int stage)
+{
+    hle_room_scene(stage);
+}
+
+unsigned game_machine_room_stages(void)
+{
+    return hle_room_stages();
+}
+
 void game_machine_room(int on)
 {
     hle_room_want(on);

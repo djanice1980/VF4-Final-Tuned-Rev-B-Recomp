@@ -40,6 +40,10 @@ void hle_locale_language(int english_on);
 void hle_locale_frame(void);
 void hle_room_install(sh4 *c);
 void hle_room_want(int want);
+/* hle_room_scene: -1 the dressing room (the default); a stage 0 to 31: a plain fight on it that does not
+ * end, the fight drawn whole (section 185). Set before hle_room_want(1). */
+void hle_room_scene(int stage);
+unsigned hle_room_stages(void);
 int hle_room_wanted(void);
 int hle_room_ready(void);
 /* hle_room_seen: the scene has stood since the room was asked for (it stays 1 through a reload).
