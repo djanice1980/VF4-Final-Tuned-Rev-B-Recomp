@@ -88,6 +88,10 @@ enum { HANDOVER_AUTO, HANDOVER_SCREEN, HANDOVER_INTERNAL, HANDOVERS };
 #define SETTINGS_WHITE_MIN 80
 #define SETTINGS_WHITE_MAX 500
 #define SETTINGS_WHITE_STEP 20
+#define SETTINGS_BOOST_MIN 10
+#define SETTINGS_BOOST_MAX 40
+#define SETTINGS_BOOST_STEP 5
+#define SETTINGS_BOOST_DEFAULT 20
 /* Lighting (docs/design.md section 67): where the GPU renderer's lights are
  * worked out: by the GPU's vertex shader, which takes that work off the
  * processor (the default since section 79), or by the processor as before.
@@ -191,6 +195,9 @@ typedef struct settings {
     int hdr;                /* 1: the window is opened as an HDR one where the screen and system offer it (section 182) */
     int paper_white;        /* HDR: the nits full white is shown at, SETTINGS_WHITE_MIN to _MAX */
     int highlights;         /* HDR: 1 (the default): what the game adds over full white is shown brighter than white (section 184) */
+    /* Section 186 (HDR boost), with highlights on: boost: full white's light in tenths of a white,
+     * SETTINGS_BOOST_MIN (off) to _MAX, _DEFAULT at first; and which parts of the picture take it */
+    int boost, boost_stage, boost_fighters, boost_display, boost_menu;
     int lighting;           /* LIGHTING_*: the GPU's by default */
     int skip;               /* SKIP_*: off by default */
     int detail;             /* DETAIL_*: full by default */

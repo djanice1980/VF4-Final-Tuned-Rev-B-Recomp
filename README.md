@@ -548,6 +548,10 @@ VRR), and for a PC whose pictures reach the screen slowly.
   uses variable refresh rate, do this in fullscreen: some screens show
   a different picture while VRR is in use, and a desktop may turn it on
   only for a fullscreen window.
+  HDR boost (on that page, 2.0x at first) shows the bright parts of
+  the picture brighter than white: the stage, the life bars and the
+  menu, and the fighters too if you turn that on. It needs HDR
+  highlights on.
   GPU renderers only. Where the system offers the window
   no HDR the game goes on as without it, and the row's note says so
   ([design.md s182](docs/design.md#182-hdr-first-step-the-picture-at-a-paper-white-2026-12-17),

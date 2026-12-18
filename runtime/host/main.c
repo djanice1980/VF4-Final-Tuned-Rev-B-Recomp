@@ -3100,6 +3100,18 @@ static int bright_wanted(void)
 /* The most the light over white comes to, in whites of the paper white. The system's numbers for the window:
  * its SDR white (in 80 nits) times its headroom is the screen's peak. Held to 1000 nits, and 800 where the
  * system gives no headroom (Wine's HDR10 window says 10, which is no screen's) */
+/* Section 186 (HDR boost): the renderer is told each picture what each part takes, and where the menu is */
+static int ovl_hole[4];         /* (below) */
+static void boost_tell(int menu_shown)
+{
+    float b = cfg_.highlights && cfg_.boost > SETTINGS_BOOST_MIN ? (float)cfg_.boost / 10.0f : 0.0f;
+    gpu_render_boost(cfg_.boost_display ? b : 0.0f, cfg_.boost_stage ? b : 0.0f, cfg_.boost_fighters ? b : 0.0f,
+                     cfg_.boost_menu ? b : 0.0f);
+    int hole = menu_shown && ovl_hole[2] > 0 && ovl_hole[3] > 0;
+    gpu_render_boost_menu(menu_shown, hole ? ovl_hole[0] : 0, hole ? ovl_hole[1] : 0, hole ? ovl_hole[0] + ovl_hole[2] : 0,
+                          hole ? ovl_hole[1] + ovl_hole[3] : 0);
+}
+
 static float hdr_peak(void)
 {
     float level = 1.0f, room = 1.0f;
@@ -5940,6 +5952,10 @@ int main(int argc, char **argv)
           settings_rayquality_name[cfg_.rayquality]);
     logf_("settings: gpu %s, display %s, screen mode %s", cfg_.gpu[0] ? cfg_.gpu : "auto",
           cfg_.display[0] ? cfg_.display : "auto", cfg_.screenmode[0] ? cfg_.screenmode : "auto");
+    logf_("settings: hdr %s, paper white %d, highlights %s, boost %d.%d (stage %s, fighters %s, display %s, menu %s)",
+          cfg_.hdr ? "on" : "off", cfg_.paper_white, cfg_.highlights ? "on" : "off", cfg_.boost / 10, cfg_.boost % 10,
+          cfg_.boost_stage ? "on" : "off", cfg_.boost_fighters ? "on" : "off", cfg_.boost_display ? "on" : "off",
+          cfg_.boost_menu ? "on" : "off");
     /* the board's clock (section 77): this PC's, but for --clock and the artwork's run (art.h:
      * its scenes are found by their vertical blanks, in the run the fixed date gives) */
     if (clock_arg) {
@@ -7158,6 +7174,7 @@ int main(int argc, char **argv)
                     to = hdr_tex;
             }
             compose(cmd, to, w, h, src_tex, src_w, src_h, seen, grab ? 0 : ov);
+            boost_tell(!grab && ov == 1 && ovl.ready == ov);
             if (to != sc && !gpu_render_hdr(cmd, to, sc, SDL_GetGPUSwapchainTextureFormat(gpu, win), w, h,
                                             hdr_white(), hdr_now == 2, hdr_peak())) {
                 logf_("screen: HDR: the picture could not be put into the HDR window (%s): an SDR window from the "

@@ -42,6 +42,8 @@ layout(set = 3, binding = 0) uniform FU {
     vec4 p0;            // render scale, alpha reference, fog density, list (0 opaque, 1 punch-through, 2 translucent)
     uvec4 p1;           // fog on, fog color (table), fog color (vertex), the layers' pass (section 166)
     uvec4 fog[33];      // the fog table, 129 steps of 0..255
+    vec4 p2;            // section 186 (HDR boost): full white's light, in whites, for the 2D layer, the stage,
+                        // the fighters (1 or less: as it is); w not 0: the boost is in use
 } fu;
 
 const float PI = 3.14159265358979;
@@ -267,6 +269,32 @@ void main()
         float f = floor(ofs.a);
         f = f >= 255.0 ? 256.0 : f + floor(f / 128.0);
         c = c + (rgb_of(fu.p1.z) - c) * f / 256.0;
+    }
+    // Section 186 (HDR boost): the bright of what this piece is, made brighter. The color goes out as the
+    // 8-bit picture's (each color held to white) times a factor for all three, so that its hue is kept:
+    // what the game adds over white (section 184) becomes such a factor here too, and hdr.frag reads the
+    // picture so while the boost is in use. Not a piece whose color is a factor of the picture's (a blend
+    // by the other color). The lift: none below a quarter of full light (by the brightest of the three
+    // colors, so that a blue sky counts), then as a cube up to p2's number at full white
+    if (fu.p2.w != 0.0 && !(list == 2u && ((tsp >> 29 & 6u) == 2u || (tsp >> 26 & 6u) == 2u))) {
+        uint cls = s.pcw >> 8 & 3u;
+        // a fighter's: a model's piece that does not take the game's shadows (seen on the 16 stages: the
+        // fighters whole, their reflections in a floor, and a little of some stages: marks on a floor)
+        float k = cls == 0u ? fu.p2.x : (s.pcw >> 7 & 1u) == 0u ? fu.p2.z : fu.p2.y;
+        const vec3 lum = vec3(0.2126, 0.7152, 0.0722);
+        vec3 h = clamp(c, vec3(0.0), vec3(255.0)) / 255.0;
+        vec3 hl = pow(h, vec3(2.2));
+        float g = 1.0;
+        if (max(c.r, max(c.g, c.b)) > 255.0) {
+            float held = dot(lum, hl);
+            if (held > 1e-6)
+                g = max(dot(lum, pow(max(c, vec3(0.0)) / 255.0, vec3(2.2))) / held, 1.0);
+        }
+        if (k > 1.0) {
+            float x = clamp((max(hl.r, max(hl.g, hl.b)) - 0.25) / 0.75, 0.0, 1.0);
+            g *= 1.0 + (k - 1.0) * x * x * x;
+        }
+        c = h * (pow(g, 1.0 / 2.2) * 255.0);
     }
     o_col = vec4(c, ia) / 255.0;
 }

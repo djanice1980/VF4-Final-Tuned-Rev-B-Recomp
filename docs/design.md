@@ -16013,3 +16013,68 @@ should use the page in fullscreen, as the game is played (README).
 turning HDR off and on showed no change. The base picture is meant to be the same there, but HDR
 highlights go with the HDR row and should have brightened what is over paper white: whether the stage
 shown had nothing that bright or the highlights did not reach the screen was not found.
+
+**Answered (2026-12-18): the highlights reach the screen, and a fight has little of them.** On the HDR
+TV, turning HDR highlights off and on showed the renderer's restart and no difference seen. Measured
+(`--scene N --hdr-test --bright-shot`, `over.py`, hidden, Radeon, 4:3 at 1x, one moment of each of the
+16 stages as the fight opens): a color over white in 0.08% to 2.8% of the picture, over 1.25 whites in
+0.23% at most, and over 2 whites nowhere but 52 pixels of stage 22. The attract sequence's robe close-up
+of section 184 had 17% over white. So the feature works as section 184 made it (the light the game
+itself adds over white) and in a fight that light is small and weak. Not measured: hits, sparks and
+win poses. A picture that is plainly brighter with HDR on would take another source of light than the
+game's own (the sky, lamps, the brightest of the 8-bit picture stretched): a design of its own, not made.
+
+## 186. HDR boost: the bright of the picture over white, part by part (2026-12-18)
+
+**Why.** Section 185 measured that a fight has next to nothing over white for HDR highlights to show. A
+rough trial (the brightest of the finished picture stretched to 3 whites in `hdr.frag`) was shown on the
+HDR TV: the menu, the life bars and the stages looked good with it, the fighters did not. So the lift
+is made part by part, the fighters without it by default.
+
+**What.** A setting `boost` (off, 1.5 to 4: full white's light in whites of Paper white) and four
+switches: the stage (on), the fighters (off), the display (the game's 2D layer: on), the menu (on).
+Rows on the Adjust HDR page only, after Stage. It works with HDR highlights on (it needs that section's
+float pictures); the rows rest otherwise. 2.0 is the default (the owner's choice after seeing it, below),
+so the HDR picture of 0.5.58 changes for a player who had HDR and highlights on. With it off nothing is changed: of
+section 184's five attract pictures four are the same to the byte as before (the fifth, c, is not the
+same between two runs of one build, so it says nothing).
+
+**The lift.** None below a quarter of full light, by the brightest of the three colors so that a blue
+sky counts; from there as a cube up to the setting at full white.
+
+**Where it is made.** In `scene.frag`, as each piece is drawn, since the finished picture cannot tell a
+face from a floor: `view.c` marks a model's strips in the state's first word (bits 8 and 9, which the
+chip leaves free; 0 is the 2D layer), and a model's piece that does not take the game's shadows (bit 7)
+is a fighter's. The rays' rule (`rt_scene_class`: lit, and no shadows) was tried first and left gloves
+and shoes with the stage. The rule kept was looked at on the 16 stages (fighters alone lifted, and the
+stage alone): the fighters whole, their reflections in a floor, and with them a little of some stages
+(marks on a floor, a far wall). Not lifted: a piece whose blend multiplies by a color, and the passes
+into textures (a reflection is lifted once, as the water's piece is drawn).
+
+**The color over white.** Section 184 shows a color over white as the held color times a gain. A lifted
+color held that way would lose its hue (1, 0.8, 0.5 times 1.65 is held to 1, 1, 0.82). So while the
+boost is in use the scene writes the held color times one factor for all three, the game's own light
+over white (section 184) made such a factor there too, and `hdr.frag` reads a color over white as its
+hue times the light of its brightest color, rolled off toward the peak as before. What differs then
+from section 184 alone: light over white that a blend adds up keeps its own hue and not the held one.
+With the boost off section 184's reading is the one in use.
+
+**The menu** is laid over the finished picture, so its lift is in `hdr.frag`: everything but the box
+the menu leaves for the game's picture, while a menu is shown.
+
+**Checked** (hidden, Radeon, `--hdr-test --bright-shot`, `over.py`): stage 0 and 4, boost 3, by part:
+the default 17% and 22% of the picture over white, the stage alone 13% and 15%, the display alone 5%
+and 6%; the attract sequence with every part on: the Linux game and the Windows game on Vulkan the
+same picture to the byte, DirectX 12 the same but for a last bit; with ray tracing (Vulkan and
+DirectX) and with FSR (DirectX); the validation layer with and without ray tracing: nothing but the
+three start-up messages known before. The rows by keys on the page. Both games build.
+
+**Seen on the HDR TV** (KDE, Radeon, 16:9 borderless, at 3.0 with the fighters off): judged good; 2.0
+was the strength liked best, and is the default.
+
+**Not checked.** The Windows game on an HDR screen. The menu's lift and its box by measure (a shot shows the SDR picture). DLSS.
+A wide picture. The launcher has no rows for it.
+
+**Open.** The fighters with both HDR highlights and the boost on have the two multiplied (the robe
+close-up goes far over white). The roll-off toward the peak makes 3 whites less than 3 on a screen with
+little headroom.

@@ -1813,6 +1813,10 @@ static void hdr_free(void)
     sh_hdr_f = NULL;
 }
 
+static float boost_k[4], boost_hole[4];        /* section 186, below */
+static int boost_menu;
+static int boost_on(void);
+
 int gpu_render_hdr(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *src, SDL_GPUTexture *target, SDL_GPUTextureFormat fmt,
                    Uint32 w, Uint32 h, float white, int pq, float peak)
 {
@@ -1850,7 +1854,8 @@ int gpu_render_hdr(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *src, SDL_GPUTextur
     SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &t, 1, NULL);
     if (!rp)
         return 0;
-    float vu[8] = { 0, 0, (float)w, (float)h, (float)w, (float)h, 0, 0 }, fu[4] = { white, pq ? 1.0f : 0.0f, peak, 0 };
+    float vu[8] = { 0, 0, (float)w, (float)h, (float)w, (float)h, 0, 0 }, fu[12] = { white, pq ? 1.0f : 0.0f, peak, boost_on() ? 1.0f : 0.0f, boost_hole[0], boost_hole[1], boost_hole[2],
+                                                                               boost_hole[3], boost_menu ? boost_k[3] : 0.0f, 0, 0, 0 };
     SDL_GPUTextureSamplerBinding b = { src, smp_texel };
     SDL_BindGPUGraphicsPipeline(rp, pl_hdr);
     SDL_PushGPUVertexUniformData(cmd, 0, vu, sizeof vu);
@@ -2348,7 +2353,35 @@ typedef struct scene_fu {
     float p0[4];
     Uint32 p1[4];
     Uint32 fog[132];
+    float p2[4];                /* section 186 */
 } scene_fu;
+
+/* Section 186 (HDR boost): full white's light, in whites, for the 2D layer, the stage, the fighters and the
+ * menu (1 or less: as it is), and where the menu leaves the game's picture bare (hole: x0, y0, x1, y1 in the
+ * window's pixels; menu 0: no menu is shown). In use only with float pictures (section 184) */
+static float boost_k[4], boost_hole[4];
+static int boost_menu;
+void gpu_render_boost(float hud, float stage, float fighters, float menu)
+{
+    boost_k[0] = hud;
+    boost_k[1] = stage;
+    boost_k[2] = fighters;
+    boost_k[3] = menu;
+}
+
+void gpu_render_boost_menu(int shown, int x0, int y0, int x1, int y1)
+{
+    boost_menu = shown;
+    boost_hole[0] = (float)x0;
+    boost_hole[1] = (float)y0;
+    boost_hole[2] = (float)x1;
+    boost_hole[3] = (float)y1;
+}
+
+static int boost_on(void)
+{
+    return col_bright != 0.0f && (boost_k[0] > 1.0f || boost_k[1] > 1.0f || boost_k[2] > 1.0f || boost_k[3] > 1.0f);
+}
 
 typedef struct scene_bufs {
     SDL_GPUBuffer *vert, *state, *vol, *lit, *lights;
@@ -3320,6 +3353,12 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
     /* the scene's uniforms, its buffers, and the target pictures its states may name */
     scene_fu fu;
     scene_fu_set(&fu, f, ds);
+    if (boost_on()) {           /* section 186: the frame's own scene, not a pass into a texture */
+        fu.p2[0] = boost_k[0];
+        fu.p2[1] = boost_k[1];
+        fu.p2[2] = boost_k[2];
+        fu.p2[3] = 1.0f;
+    }
     scene_bufs sb_ = { b_vert, b_state, b_vol, b_lit, b_lights, { { NULL, NULL } }, ds, 0 };
     scene_pass_pictures(&sb_, -1, under);
 

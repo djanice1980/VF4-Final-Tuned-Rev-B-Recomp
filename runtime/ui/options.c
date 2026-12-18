@@ -148,6 +148,14 @@ const option_info options[OPT_COUNT] = {
                          "lit surface, sparks, glows), that light is shown brighter than white, up to what the "
                          "screen can do. Everything else stays at Paper white. Off: the same picture as without "
                          "HDR.", 0 },
+    [OPT_BOOST] = { "HDR boost",
+                    "With HDR highlights on: the bright parts of the picture (a sky, lamps, a sunlit floor) are "
+                    "shown brighter than white, full white at so many times Paper white. The dark and the middle "
+                    "of the picture stay as they are. The rows below say which parts of the picture take it.", 0 },
+    [OPT_BOOST_STAGE] = { "Boost the stage", "HDR boost for the stage: its floor, its scenery and its sky.", 0 },
+    [OPT_BOOST_FIGHTERS] = { "Boost the fighters", "HDR boost for the fighters. Skin and clothes can look chalky with it.", 0 },
+    [OPT_BOOST_DISPLAY] = { "Boost the display", "HDR boost for the life bars, the clock and the game's other texts and pictures.", 0 },
+    [OPT_BOOST_MENU] = { "Boost the menu", "HDR boost for this menu.", 0 },
     [OPT_PAPERWHITE] = { "Paper white",
                          "How bright full white is with HDR on, in nits. 200 is a common desktop level; "
                          "match what your system uses for SDR content, then set it to taste. Higher is "
@@ -504,6 +512,14 @@ const char *option_rests(const settings *s, int o)
         return !gpu ? soft : s->hdr ? NULL : "HDR is off: turn it on to set its paper white.";
     case OPT_HIGHLIGHTS:
         return !gpu ? soft : !s->hdr ? "HDR is off: turn it on to use its highlights." : NULL;
+    case OPT_BOOST:
+        return !gpu ? soft : !s->hdr ? "HDR is off: turn it on to use its boost."
+               : !s->highlights ? "HDR highlights is off: turn it on to use the boost." : NULL;
+    case OPT_BOOST_STAGE:
+    case OPT_BOOST_FIGHTERS:
+    case OPT_BOOST_DISPLAY:
+    case OPT_BOOST_MENU:
+        return !gpu ? soft : !s->hdr || !s->highlights || s->boost <= SETTINGS_BOOST_MIN ? "HDR boost is off." : NULL;
     case OPT_HANDOVER:
         return !gfx.handover_can ? "Not used here: only the Linux game on Wayland can do it."
                : !gpu ? soft
@@ -547,6 +563,16 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
     case OPT_HDR: row->kind = UI_ROW_TOGGLE; row->on = s->hdr; break;
     case OPT_HIGHLIGHTS: row->kind = UI_ROW_TOGGLE; row->on = s->highlights; break;
     case OPT_PAPERWHITE: SDL_snprintf(buf, n, "%d nits", s->paper_white); break;
+    case OPT_BOOST:
+        if (s->boost <= SETTINGS_BOOST_MIN)
+            SDL_strlcpy(buf, "Off", n);
+        else
+            SDL_snprintf(buf, n, "%d.%dx", s->boost / 10, s->boost % 10);
+        break;
+    case OPT_BOOST_STAGE: row->kind = UI_ROW_TOGGLE; row->on = s->boost_stage; break;
+    case OPT_BOOST_FIGHTERS: row->kind = UI_ROW_TOGGLE; row->on = s->boost_fighters; break;
+    case OPT_BOOST_DISPLAY: row->kind = UI_ROW_TOGGLE; row->on = s->boost_display; break;
+    case OPT_BOOST_MENU: row->kind = UI_ROW_TOGGLE; row->on = s->boost_menu; break;
     case OPT_LIGHTING: {
         static const char *const lt[LIGHTINGS] = { "CPU", "GPU" };
         SDL_strlcpy(buf, lt[s->lighting], n);
@@ -950,6 +976,13 @@ void option_change(settings *s, int o, int d)
     case OPT_VRR: s->vrr = !s->vrr; break;
     case OPT_HDR: s->hdr = !s->hdr; break;
     case OPT_HIGHLIGHTS: s->highlights = !s->highlights; break;
+    case OPT_BOOST:
+        s->boost = SDL_clamp(s->boost + SETTINGS_BOOST_STEP * d, SETTINGS_BOOST_MIN, SETTINGS_BOOST_MAX);
+        break;
+    case OPT_BOOST_STAGE: s->boost_stage = !s->boost_stage; break;
+    case OPT_BOOST_FIGHTERS: s->boost_fighters = !s->boost_fighters; break;
+    case OPT_BOOST_DISPLAY: s->boost_display = !s->boost_display; break;
+    case OPT_BOOST_MENU: s->boost_menu = !s->boost_menu; break;
     case OPT_PAPERWHITE:
         s->paper_white = SDL_clamp(s->paper_white + SETTINGS_WHITE_STEP * d, SETTINGS_WHITE_MIN, SETTINGS_WHITE_MAX);
         break;

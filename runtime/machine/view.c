@@ -285,6 +285,7 @@ typedef struct rstate {
     int textured;
     int wide_u;                         /* recomp: drawn with a wide picture: u is u / 2 + 1/4 (section 65) */
     int target, target_ox;              /* recomp (section 78): 1 + the host's target picture its texture is; 0: none */
+    int cls;                            /* recomp (section 186, HDR boost): 0 the 2D layer; 1 a model's strip */
 } rstate;
 
 typedef struct dtri {
@@ -2540,6 +2541,7 @@ static u32 model_strip(u32 addr, u32 end)
     /* textured with coordinates of its own, or with the ones the ELAN makes from the normals */
     st.textured = (h[0] >> 3 & 1) && (has_uv || (es.mat_flags >> 11 & 3));
     memcpy(st.clip, es.clip, sizeof st.clip);
+    st.cls = 1;                         /* recomp (section 186) */
     if (scensus_on)
         state_census(&st, k, 0, format, es.mat_flags);
     if ((st.isp >> 29) == 0)
@@ -5255,7 +5257,7 @@ static void gpu_export(scene *sc)
             const rstate *r = &sc->st[i];
             view_gpu_state *o = &gpu_st[i];
             memset(o, 0, sizeof *o);
-            o->pcw = r->pcw;
+            o->pcw = r->pcw | (u32)r->cls << 8;     /* recomp (section 186): bits 8 and 9, which the chip leaves free */
             o->isp = r->isp;
             o->tsp = r->tsp;
             o->tcw = r->tcw;

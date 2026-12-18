@@ -6,7 +6,9 @@
 Texture2D<float4> t_color : register(t0, space2);
 SamplerState s_color : register(s0, space2);
 cbuffer FU : register(b0, space3) {
-    float4 k;           // paper white in nits; 1 for HDR10; the peak, in whites (section 184)
+    float4 k;           // paper white in nits; 1 for HDR10; the peak, in whites (section 184); 1: the boost
+    float4 r;           // section 186: as hdr.frag
+    float4 m;
 };
 
 float4 main(float4 pos : SV_Position) : SV_Target0
@@ -17,7 +19,21 @@ float4 main(float4 pos : SV_Position) : SV_Target0
     // color is more than its own. That gain rises toward the peak and never passes it: from 1 on,
     // 1 + (P - 1)(1 - exp(-(g - 1) / (P - 1))), which leaves 1 with the slope 1
     float3 lin = pow(saturate(c), 2.2);
-    if (max(c.r, max(c.g, c.b)) > 1.0) {
+    float top = max(c.r, max(c.g, c.b));
+    if (k.w > 0.5) {
+        // Section 186: as hdr.frag
+        float pk = max(k.z, 1.001);
+        float2 p = pos.xy;
+        if (m.x > 1.0 && !(p.x >= r.x && p.x < r.z && p.y >= r.y && p.y < r.w)) {
+            float x = saturate((max(lin.r, max(lin.g, lin.b)) - 0.25) / 0.75);
+            c *= pow(1.0 + (m.x - 1.0) * x * x * x, 1.0 / 2.2);
+            top = max(c.r, max(c.g, c.b));
+        }
+        if (top > 1.0) {
+            float g = pow(top, 2.2);
+            lin = pow(max(c, 0.0) / top, 2.2) * (1.0 + (pk - 1.0) * (1.0 - exp(-(g - 1.0) / (pk - 1.0))));
+        }
+    } else if (top > 1.0) {
         const float3 lum = float3(0.2126, 0.7152, 0.0722);
         float held = dot(lum, lin);
         float g = held > 1e-6 ? dot(lum, pow(max(c, 0.0), 2.2)) / held : 1.0;

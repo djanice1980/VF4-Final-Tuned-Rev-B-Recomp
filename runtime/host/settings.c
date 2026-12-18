@@ -354,6 +354,11 @@ void settings_defaults(settings *s)
     s->hdr = 0;
     s->paper_white = 200;
     s->highlights = 1;
+    s->boost = SETTINGS_BOOST_DEFAULT;
+    s->boost_stage = 1;
+    s->boost_fighters = 0;
+    s->boost_display = 1;
+    s->boost_menu = 1;
     s->lighting = LIGHTING_GPU;
     s->skip = SKIP_OFF;
     s->detail = DETAIL_FULL;
@@ -782,6 +787,24 @@ int settings_load(settings *s, const char *path, void (*say)(const char *msg))
             } else if (!strcmp(name, "highlights")) {
                 if ((ok = choice(v, onoff_names, 2, &x)))
                     s->highlights = x;
+            } else if (!strcmp(name, "boost")) {
+                char *end;
+                double b = !SDL_strcasecmp(v, "off") ? 1.0 : strtod(v, &end);
+                int t = (int)(b * 10.0 + 0.5);
+                if ((ok = (!SDL_strcasecmp(v, "off") || (end != v && !*end)) && t >= SETTINGS_BOOST_MIN && t <= SETTINGS_BOOST_MAX))
+                    s->boost = t;
+            } else if (!strcmp(name, "booststage")) {
+                if ((ok = choice(v, onoff_names, 2, &x)))
+                    s->boost_stage = x;
+            } else if (!strcmp(name, "boostfighters")) {
+                if ((ok = choice(v, onoff_names, 2, &x)))
+                    s->boost_fighters = x;
+            } else if (!strcmp(name, "boostdisplay")) {
+                if ((ok = choice(v, onoff_names, 2, &x)))
+                    s->boost_display = x;
+            } else if (!strcmp(name, "boostmenu")) {
+                if ((ok = choice(v, onoff_names, 2, &x)))
+                    s->boost_menu = x;
             } else if (!strcmp(name, "paperwhite")) {
                 char *end;
                 long l = strtol(v, &end, 10);
@@ -950,6 +973,17 @@ int settings_save(const settings *s, const char *path)
     PUT("highlights = %s        # on | off: with hdr on, the light the game adds over full white is shown\n"
         "                       # brighter than white\n",
         onoff_names[s->highlights]);
+    if (s->boost <= SETTINGS_BOOST_MIN)
+        PUT("boost = off            # off | 1.5 to 4: with hdr and highlights on, the bright parts of the picture\n"
+            "                       # are shown brighter than white, full white at so many times paper white\n");
+    else
+        PUT("boost = %d.%d            # off | 1.5 to 4: with hdr and highlights on, the bright parts of the picture\n"
+            "                       # are shown brighter than white, full white at so many times paper white\n",
+            s->boost / 10, s->boost % 10);
+    PUT("booststage = %s        # on | off: the boost for the stage\n", onoff_names[s->boost_stage]);
+    PUT("boostfighters = %s    # on | off: for the fighters\n", onoff_names[s->boost_fighters]);
+    PUT("boostdisplay = %s      # on | off: for the life bars, the clock and the game's other 2D\n", onoff_names[s->boost_display]);
+    PUT("boostmenu = %s         # on | off: for this menu\n", onoff_names[s->boost_menu]);
     PUT("lighting =%s          # gpu | cpu: where the GPU renderer's lights are worked out. gpu: by the\n"
         "                       # graphics chip, which takes that work off the processor; cpu: by the\n"
         "                       # processor (the software renderer's are always the processor's)\n",

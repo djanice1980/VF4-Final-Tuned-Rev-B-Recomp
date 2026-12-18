@@ -75,6 +75,11 @@ void gpu_render_tween_step(float step);
 /* HDR (section 182): the finished 8-bit picture src (w x h) into the HDR swapchain texture target of format
  * fmt, full white at white nits; pq: HDR10, else scRGB; peak: the most a float picture's light over white comes
  * to, in whites. 0: not drawn */
+/* Section 186 (HDR boost): full white's light in whites for the game's 2D layer, the stage, the fighters and
+ * the menu (1 or less: as it is); and each picture, whether the menu is shown and the box it leaves bare for
+ * the game's picture (the window's pixels; x1 <= x0: none). Any thread's last word counts */
+void gpu_render_boost(float hud, float stage, float fighters, float menu);
+void gpu_render_boost_menu(int shown, int x0, int y0, int x1, int y1);
 int gpu_render_hdr(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *src, SDL_GPUTexture *target, SDL_GPUTextureFormat fmt,
                    Uint32 w, Uint32 h, float white, int pq, float peak);
 /* Section 184: before gpu_render_init: the scene's pictures as 16-bit floats, with what the game adds over full

@@ -50,6 +50,7 @@ cbuffer FU : register(b0, space3) {
     float4 fu_p0;           // render scale, alpha reference, fog density, list (0 opaque, 1 punch-through, 2 translucent)
     uint4 fu_p1;            // fog on, fog color (table), fog color (vertex), the layers' pass (section 166)
     uint4 fu_fog[33];       // the fog table, 129 steps of 0..255
+    float4 fu_p2;           // section 186 (HDR boost): as scene.frag
 };
 
 static const float PI = 3.14159265358979;
@@ -288,6 +289,25 @@ float4 main(PIn v) : SV_Target0
         float f = floor(ofs.a);
         f = f >= 255.0 ? 256.0 : f + floor(f / 128.0);
         c = c + (rgb_of(fu_p1.z) - c) * f / 256.0;
+    }
+    // Section 186 (HDR boost): as scene.frag
+    if (fu_p2.w != 0.0 && !(list == 2u && ((tsp >> 29 & 6u) == 2u || (tsp >> 26 & 6u) == 2u))) {
+        uint cls = s_w.x >> 8 & 3u;
+        float k = cls == 0u ? fu_p2.x : (s_w.x >> 7 & 1u) == 0u ? fu_p2.z : fu_p2.y;
+        const float3 lum = float3(0.2126, 0.7152, 0.0722);
+        float3 h = clamp(c, 0.0, 255.0) / 255.0;
+        float3 hl = pow(h, 2.2);
+        float g = 1.0;
+        if (max(c.r, max(c.g, c.b)) > 255.0) {
+            float held = dot(lum, hl);
+            if (held > 1e-6)
+                g = max(dot(lum, pow(max(c, 0.0) / 255.0, 2.2)) / held, 1.0);
+        }
+        if (k > 1.0) {
+            float x = saturate((max(hl.r, max(hl.g, hl.b)) - 0.25) / 0.75);
+            g *= 1.0 + (k - 1.0) * x * x * x;
+        }
+        c = h * (pow(g, 1.0 / 2.2) * 255.0);
     }
     return float4(c, ia) / 255.0;
 }

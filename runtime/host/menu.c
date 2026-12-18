@@ -37,7 +37,8 @@ static const int tab_rows[TABS_ALL][ROWS] = {
     [TAB_PIPE] = { OPT_PIPE_BACK, OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE, OPT_RENDERER, OPT_GPU, OPT_LIMITER,
                    OPT_HANDOVER, -1 },
     /* section 185: the page Adjust HDR opens: a fight on a stage of the player's choice above these rows */
-    [TAB_HDR] = { OPT_HDR, OPT_PAPERWHITE, OPT_HIGHLIGHTS, A_STAGE, -1 },
+    [TAB_HDR] = { OPT_HDR, OPT_PAPERWHITE, OPT_HIGHLIGHTS, A_STAGE, OPT_BOOST, OPT_BOOST_STAGE, OPT_BOOST_FIGHTERS,
+                  OPT_BOOST_DISPLAY, OPT_BOOST_MENU, -1 },
     [TAB_SOUND] = { OPT_VOLUME, OPT_MUSICVOLUME, OPT_SOUND, -1 },
 };
 static int shown_rows[TABS_ALL][ROWS], nshown[TABS_ALL];   /* tab_rows without Updates and the launcher outside a release folder */
@@ -326,6 +327,7 @@ static int change(int d)
                    id == OPT_SCREENMODE || id == OPT_STATS ||
                    id == OPT_DISPLAY || id == OPT_RENDERER || id == OPT_GPU || id == OPT_SCALE || id == OPT_PACING ||
                    id == OPT_LIMITER || id == OPT_VRR || id == OPT_HDR || id == OPT_PAPERWHITE || id == OPT_HIGHLIGHTS ||
+                   id == OPT_BOOST || id == OPT_BOOST_STAGE || id == OPT_BOOST_FIGHTERS || id == OPT_BOOST_DISPLAY || id == OPT_BOOST_MENU ||
                    id == OPT_LIGHTING || id == OPT_SKIP || id == OPT_DETAIL || id == OPT_OCCLUSION || id == OPT_RAYTRACING || id == OPT_RAYQUALITY ||
                    id == OPT_UPSCALER ||
                    id == OPT_PROFILE
