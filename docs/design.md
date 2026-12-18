@@ -16133,7 +16133,7 @@ is still tried last, as before.
 
 **A crash's own line** (`runtime/host/crashlog.c`, Windows only). An unhandled-exception filter writes two
 lines to `vf4ft.log`: the exception's code with the module and offset of the faulting address, and the
-modules and offsets of up to 12 calls that led there, unwound from the fault's own registers. File names
+modules and offsets of the calls (12 at first, see the end of this section) that led there, unwound from the fault's own registers. File names
 are written without their folders. The fault is not handled: it goes on to Windows, with the same exit
 code and the same Event Viewer entry. It is written with the log's ordinary writer, which is not made for
 a faulting thread: if the fault is inside the C library's own file writing, the lines may be missing.
@@ -16151,3 +16151,13 @@ there).
 known: the GPU renderer through Vulkan does not); a fault inside a graphics driver's own module; the menu's
 note after GPU (DirectX 12) is chosen in a run that started on Software. Whether the DirectX 12 fault is
 the driver's alone or is set off by the game's watch on SDL's device (section 173) is open.
+
+**After 0.5.60, the reporter's PC.** Software runs there at full speed, shown through Vulkan. The GPU
+renderer through Vulkan stops with an access violation at `amdvlk64.dll+0x4BD01C` (AMD's Vulkan driver of
+May 2018), 9 ms after `gpu_render_init` has its device. The crash lines were written, but the 12 callers
+they held were all the driver's own, so the game's call was not among them. The list now holds up to 64
+calls, and four or more calls in a row from one module are one entry (the first, the last and how many), so
+a driver's long way down leaves room for `SDL3.dll` and `vf4ft.exe`. `--crash-test` and
+`--crash-test-video` now fault 21 calls down, to show that. Checked under Proton (`s188.sh`):
+"vf4ft.exe+0xBBE8D .. +0x6892D (23 calls), SDL3.dll+0x180136, vf4ft.exe+0x119A85, ..."; the four other
+cases as before.
