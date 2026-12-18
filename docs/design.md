@@ -16033,7 +16033,7 @@ is made part by part, the fighters without it by default.
 
 **What.** A setting `boost` (off, 1.5 to 4: full white's light in whites of Paper white) and four
 switches: the stage (on), the fighters (off), the display (the game's 2D layer: on), the menu (on).
-Rows on the Adjust HDR page only, after Stage. It works with HDR highlights on (it needs that section's
+Rows on the HDR page, after Stage (section 187: the launcher has none of its own). It works with HDR highlights on (it needs that section's
 float pictures); the rows rest otherwise. 2.0 is the default (the owner's choice after seeing it, below),
 so the HDR picture of 0.5.58 changes for a player who had HDR and highlights on. With it off nothing is changed: of
 section 184's five attract pictures four are the same to the byte as before (the fifth, c, is not the
@@ -16073,8 +16073,39 @@ three start-up messages known before. The rows by keys on the page. Both games b
 was the strength liked best, and is the default.
 
 **Not checked.** The Windows game on an HDR screen. The menu's lift and its box by measure (a shot shows the SDR picture). DLSS.
-A wide picture. The launcher has no rows for it.
+A wide picture.
+
+(Rows in the launcher were made and checked the same day, and taken out again by section 187.)
 
 **Open.** The fighters with both HDR highlights and the boost on have the two multiplied (the robe
 close-up goes far over white). The roll-off toward the peak makes 3 whites less than 3 on a screen with
 little headroom.
+
+## 187. HDR is one page, and its rows show only with a stage (2026-12-18)
+
+**The owner's rule.** HDR is a menu of its own under Graphics, in the game and in the launcher, and the HDR
+rows are never shown without the stage they are set by. Before this the game's Graphics tab had HDR, Paper
+white and HDR highlights as rows and the Adjust HDR row besides, and the launcher had the three (and, for
+some hours, the five of section 186).
+
+**The game.** The Graphics tab has one row, HDR, where those four were: section 185's page, now named HDR,
+with every HDR row (HDR, Paper white, HDR highlights, Stage, and section 186's five). In a two-PC game the
+row rests and says why: that game cannot be set aside for a stage (section 185), so the settings are made
+before it.
+
+**The launcher** cannot show a stage: its HDR row starts the game on that page. The settings are saved,
+Settings is left, and Play's own code starts the game with the request `hdr` in `user/two-pc.txt` (the
+two-PC request's file and its two-minute rule, so the same through Steam). The game (`adjust_turn` in
+main.c; `--adjust-hdr` for a test) opens its menu on the page once it is up, and ends for the launcher
+(code 64, `GU_EXIT_LAUNCHER`) when the page is left by Back or with the menu. The launcher then opens
+Settings again on the Graphics tab's HDR row, with what the game saved. The game's Quit closes the launcher
+with it, as after any Play. With the software renderer saved the row rests, as the HDR row did.
+
+**Checked** (hidden screens, Radeon). The launcher with a stand-in for the game (`inner_187l.sh`): the
+request reads `hdr`, the game is started as Play starts it, Settings shows again on the HDR row after code
+64, and with the software renderer nothing starts. The game (`s187.sh`): the Graphics tab's HDR row opens
+the page with the stage; `--adjust-hdr` opens it by itself, a changed boost is saved, and Escape ends the
+run with "the HDR page closed"; the Windows game under Proton the same.
+
+**Not checked.** The launcher and the real game together, on a screen; through Steam; the Windows launcher
+(it builds); the row in a two-PC game; a mouse.

@@ -543,8 +543,11 @@ VRR), and for a PC whose pictures reach the screen slowly.
   the game itself adds more light than full white, that light is shown
   brighter than white, up to what the screen can do; the color stays the
   one the picture has without HDR.
-  The menu's Adjust HDR row shows a fight on a stage of your choice
-  with these settings beside it, to set them by eye. If your screen
+  All the HDR settings are on one page, opened by the HDR row of the
+  Graphics tab: it shows a fight on a stage of your choice with the
+  settings beside it, to set them by eye. The launcher's HDR row
+  starts the game on that page, and Back there returns to the
+  launcher. In a two-PC game the row rests. If your screen
   uses variable refresh rate, do this in fullscreen: some screens show
   a different picture while VRR is in use, and a desktop may turn it on
   only for a fullscreen window.

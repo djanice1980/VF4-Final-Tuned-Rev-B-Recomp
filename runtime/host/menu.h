@@ -165,6 +165,11 @@ int menu_capture(const SDL_Event *e);
 int menu_typing(void);
 void menu_text(const char *utf8);
 
+/* Section 187, the launcher's HDR row (main.c): the HDR page is opened (0: no menu is up), and whether it is
+ * the page shown */
+int menu_hdr_page(void);
+int menu_on_hdr(void);
+
 /* The launcher's Edit (main.c, --edit-card): with the menu open, the card editor on the card profile
  * name, whichever cards the units hold; 0 when that card cannot be edited. menu_editing: 1 while the
  * card editor is up. */

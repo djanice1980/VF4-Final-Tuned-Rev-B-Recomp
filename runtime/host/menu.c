@@ -31,8 +31,7 @@ static const int tab_rows[TABS_ALL][ROWS] = {
     [TAB_CARDS] = { OPT_CARD1, A_EDIT1, OPT_CARD2, A_EDIT2, OPT_CARDS, -1 },
     [TAB_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_PICTURE, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_FILTER,
                       OPT_RENDERER, OPT_PIPELINE, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY,
-                      OPT_LIGHTING, OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_HDR, OPT_PAPERWHITE, OPT_HIGHLIGHTS,
-                      A_HDRROOM, OPT_STATS, -1 },
+                      OPT_LIGHTING, OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, A_HDRROOM, OPT_STATS, -1 },
     /* section 162: the two cards and the screen, to read; then what chooses between them */
     [TAB_PIPE] = { OPT_PIPE_BACK, OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE, OPT_RENDERER, OPT_GPU, OPT_LIMITER,
                    OPT_HANDOVER, -1 },
@@ -116,8 +115,6 @@ void menu_open(settings *cfg, const menu_run *r)
                                 id == A_EDIT1 || id == A_EDIT2))
                 continue;
             if (id == A_CODE && !run.join_code)     /* the host of a two-PC game only */
-                continue;
-            if (id == A_HDRROOM && !run.scene)      /* not in a two-PC game */
                 continue;
             if (id == OPT_LATENCY && !run.session)  /* a two-PC game only (the launcher's Settings always) */
                 continue;
@@ -214,9 +211,23 @@ static void pipe_back(void)
 static void hdr_open(void)
 {
     tab = TAB_HDR;
-    row = 1;
+    row = 0;
     top = 0;
     run.scene(1, scene_stage);
+}
+
+/* section 187: the launcher's HDR row (main.c): the page from outside, and whether it is the one shown */
+int menu_hdr_page(void)
+{
+    if (!s || !run.scene)
+        return 0;
+    hdr_open();
+    return 1;
+}
+
+int menu_on_hdr(void)
+{
+    return s && tab == TAB_HDR;
 }
 
 static void hdr_back(void)
@@ -295,7 +306,7 @@ static int change(int d)
         return MENU_STAY;
     }
     if (id == A_HDRROOM) {
-        if (run.scene)
+        if (run.scene)          /* (the row rests in a two-PC game) */
             hdr_open();
         return MENU_STAY;
     }
@@ -1076,9 +1087,13 @@ static void about_of(int id, const char **title, const char **text, const char *
     const char *un;
     *note = NULL;
     if (id == A_HDRROOM) {      /* section 185 */
-        *title = "Adjust HDR";
-        *text = "Shows a fight on a stage of your choice with the HDR settings beside it, so you can set them by eye. "
+        *title = "HDR";
+        *text = "For an HDR screen with HDR turned on in the system. Opens the HDR page: a fight on a stage of your "
+                "choice with the HDR settings beside it, so you can set them by eye. "
                 "Your game is set aside meanwhile and goes on where it was when you come back.";
+        if (!run.scene)
+            *note = "Not in a two-PC game: the HDR settings are set with a stage in view, and this game "
+                    "cannot be set aside for one. Set them before the game, here or from the launcher.";
         return;
     }
     if ((id == OPT_CARD1 || id == OPT_CARD2) && s->card[id - OPT_CARD1][0]) {
@@ -1452,7 +1467,7 @@ static void draw_hdr_page(int pw, int ph)
         { "Back", { UI_IN_BACK, UI_IN_NONE } },
     };
     ui_hints(1180 - 40, 680 - 24, 26, hdr_hints, (int)SDL_arraysize(hdr_hints), 2);
-    ui_text(UI_BOLD, 15, 70, 680 - 24, UI_MUTED, "Adjust HDR");
+    ui_text(UI_BOLD, 15, 70, 680 - 24, UI_MUTED, "HDR");
 }
 
 void menu_draw(SDL_Renderer *r, int pw, int ph, SDL_Texture *backdrop)
@@ -1536,7 +1551,10 @@ void menu_draw(SDL_Renderer *r, int pw, int ph, SDL_Texture *backdrop)
             case A_RESTART: w->label = armed == A_RESTART ? "Restart the game? Choose it again" : "Restart the game"; break;
             case A_QUIT: w->label = armed == A_QUIT ? "Quit? Choose it again" : "Quit"; break;
             case A_KOFI: w->label = "Support on Ko-fi"; break;
-            case A_HDRROOM: w->label = "Adjust HDR"; break;
+            case A_HDRROOM:
+                w->label = "HDR";
+                w->off = !run.scene;
+                break;
             case A_CODE: {
                 static char code[16];
                 int st = run.join_code ? run.join_code(code, sizeof code) : MENU_CODE_NONE;

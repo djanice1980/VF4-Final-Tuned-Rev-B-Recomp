@@ -155,7 +155,7 @@ const option_info options[OPT_COUNT] = {
     [OPT_BOOST_STAGE] = { "Boost the stage", "HDR boost for the stage: its floor, its scenery and its sky.", 0 },
     [OPT_BOOST_FIGHTERS] = { "Boost the fighters", "HDR boost for the fighters. Skin and clothes can look chalky with it.", 0 },
     [OPT_BOOST_DISPLAY] = { "Boost the display", "HDR boost for the life bars, the clock and the game's other texts and pictures.", 0 },
-    [OPT_BOOST_MENU] = { "Boost the menu", "HDR boost for this menu.", 0 },
+    [OPT_BOOST_MENU] = { "Boost the menu", "HDR boost for the game's menu.", 0 },
     [OPT_PAPERWHITE] = { "Paper white",
                          "How bright full white is with HDR on, in nits. 200 is a common desktop level; "
                          "match what your system uses for SDR content, then set it to taste. Higher is "
@@ -236,6 +236,10 @@ const option_info options[OPT_COUNT] = {
                        "screen, what is recommended for the two, and holds the settings that choose between "
                        "them: Renderer, GPU, Frame limiter and Picture handed over.", 0 },
     [OPT_PIPE_BACK] = { "Back to Graphics", "Returns to the Graphics tab.", 0 },
+    [OPT_HDRPAGE] = { "HDR",
+                      "For an HDR screen with HDR turned on in the system. Starts the game on its HDR page: a "
+                      "fight on a stage of your choice with the HDR settings beside it, so you can set them by "
+                      "eye on the screen you play on. Back there returns here.", 0 },
 };
 
 static int wrap(int v, int d, int n)
@@ -507,6 +511,7 @@ const char *option_rests(const settings *s, int o)
     case OPT_VRR:
         return in_window(s) ? "Fullscreen only: a window does not use it." : NULL;
     case OPT_HDR:
+    case OPT_HDRPAGE:
         return gpu ? NULL : soft;
     case OPT_PAPERWHITE:
         return !gpu ? soft : s->hdr ? NULL : "HDR is off: turn it on to set its paper white.";
@@ -519,7 +524,9 @@ const char *option_rests(const settings *s, int o)
     case OPT_BOOST_FIGHTERS:
     case OPT_BOOST_DISPLAY:
     case OPT_BOOST_MENU:
-        return !gpu ? soft : !s->hdr || !s->highlights || s->boost <= SETTINGS_BOOST_MIN ? "HDR boost is off." : NULL;
+        return !gpu ? soft : !s->hdr ? "HDR is off: turn it on to use its boost."
+               : !s->highlights ? "HDR highlights is off: turn it on to use the boost."
+               : s->boost <= SETTINGS_BOOST_MIN ? "HDR boost is off." : NULL;
     case OPT_HANDOVER:
         return !gfx.handover_can ? "Not used here: only the Linux game on Wayland can do it."
                : !gpu ? soft
@@ -685,6 +692,7 @@ void option_row(const settings *s, int o, ui_row *row, char *buf, size_t n)
         break;
     case OPT_PIPELINE:
     case OPT_PIPE_BACK:
+    case OPT_HDRPAGE:
         row->kind = UI_ROW_ACTION;
         break;
     case OPT_HANDOVER: {

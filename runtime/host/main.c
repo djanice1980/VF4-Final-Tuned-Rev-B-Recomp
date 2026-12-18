@@ -335,6 +335,7 @@ static int net_first;                   /* a blank backup with the network wante
 static SDL_AtomicInt frame_now;         /* the machine's vertical blank */
 static SDL_AtomicInt booted_now;        /* 1 once the game's start-up is over */
 static const char *edit_card;           /* --edit-card (the launcher's Edit, below); NULL: an ordinary run */
+static int adjust_want;                 /* --adjust-hdr, or the launcher's request (section 187) */
 static SDL_AtomicInt perf_game_us;      /* what the machine took for its last frame, in microseconds (perf.h) */
 #define WATER_OVER_CAVE 25              /* the cave's traced mirror: percent of the angle's share (section 90) */
 static int water_over_test = -1;        /* --water-over: that percent on every stage */
@@ -4609,6 +4610,39 @@ static int edit_step;               /* 0 the game is starting up, 1 the editor i
 
 static void menu_hide(void);
 
+/* Section 187: the launcher's HDR row. The game was started for its HDR page alone (two-pc.txt's "hdr",
+ * or --adjust-hdr): the page opens as the game is up, and the run ends for the launcher as the page is
+ * left. 0 when the run is over */
+static int adjust_hdr, adjust_step;
+static int adjust_turn(int have_picture)
+{
+    if (!adjust_hdr || adjust_step == 2)
+        return 1;
+    if (adjust_step == 0) {
+        if (!have_picture || !SDL_GetAtomicInt(&booted_now))
+            return 1;
+        if (!menu_on)
+            menu_show();
+        if (!menu_hdr_page()) {
+            adjust_step = 2;
+            return 1;
+        }
+        logf_("HDR page: opened for the launcher at vertical blank %d", SDL_GetAtomicInt(&frame_now));
+        adjust_step = 1;
+        ov_dirty = 1;
+        return 1;
+    }
+    /* (the kept machine is back before the run ends, so that the run's end saves as an ordinary one does) */
+    if ((menu_on && menu_on_hdr()) || SDL_GetAtomicInt(&room_state) == 1 || SDL_GetAtomicInt(&room_req))
+        return 1;
+    adjust_step = 2;
+    if (menu_on)
+        menu_hide();
+    to_launcher = 1;
+    logf_("quit: the HDR page closed (the launcher's HDR row)");
+    return 0;
+}
+
 /* called every turn of the window's loop; 0 when the run is over */
 static int edit_turn(int have_picture)
 {
@@ -5583,6 +5617,7 @@ int main(int argc, char **argv)
             game_machine_room(1);
         }
         else if (!strcmp(a, "--edit-card") && v) edit_card = argv[++i];
+        else if (!strcmp(a, "--adjust-hdr")) adjust_want = 1;
         else if (!strcmp(a, "--room-serve") && v) {
             if (sscanf(argv[++i], "%dx%d", &serve_w, &serve_h) != 2 || serve_w < 64 || serve_h < 64 ||
                 serve_w > 1280 || serve_h > 1920) {
@@ -5879,6 +5914,10 @@ int main(int argc, char **argv)
                 *code_at++ = 0;
             if (age < 0 || age > 120)
                 logf_("two-pc.txt is %lld seconds old: not used (\"%s\")", age, what);
+            else if (!SDL_strcmp(what, "hdr")) {    /* section 187: the launcher's HDR row */
+                logf_("two-pc.txt (the launcher's HDR row): the game opens on its HDR page");
+                adjust_want = 1;
+            }
             else if (!host && !join)
                 logf_("two-pc.txt: \"%s\" is not \"host\", \"host 2\" or \"join ADDRESS CODE\"", what);
             else {
@@ -5905,6 +5944,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "vf4ft: --rollback and --synctest are not for a two-PC game\n");
         return 2;
     }
+    adjust_hdr = adjust_want && !in_session && !edit_card;
     if (edit_card && in_session) {
         logf_("edit card: not in a two-PC game; an ordinary run");
         edit_card = NULL;
@@ -6798,6 +6838,8 @@ int main(int argc, char **argv)
         kofi_turn(have_picture, now_ms);
         refresh_turn(have_picture, now_ms);
         if (!edit_turn(have_picture))
+            running = 0;
+        if (!adjust_turn(have_picture))
             running = 0;
         /* a two-PC game's note: waiting for the other player, or why it ended and what now (the
          * host's game going on alone: for 8 seconds) */

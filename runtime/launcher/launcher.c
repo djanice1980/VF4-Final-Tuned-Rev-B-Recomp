@@ -696,6 +696,7 @@ static void press(int b);
 static void two_unwrite(void);
 static void follow_fullscreen(const char *when);
 static void win_show(void);
+static void hdr_return(int code);
 
 /* a note over the Play page (Add to Steam's, and Play's under plain Wine): only its buttons answer */
 enum { POP_NONE, POP_FROM_STEAM, POP_CLOSE_STEAM, POP_ADDED, POP_WINE, POP_RENAME, POP_DELETE, POP_RINGNAME, POP_TWO,
@@ -1048,6 +1049,7 @@ static void watch_game(void)
         follow_renderer("the game ended");
         win_show();
         SDL_RaiseWindow(win);
+        hdr_return(code);
     }
 }
 
@@ -2125,7 +2127,7 @@ enum { T_GAME, T_CARDS, T_PICTURE, T_SOUND, T_PAD, T_KEYS, T_COUNT, T_PIPE = T_C
 static const char *const tab_names[T_COUNT] = { "Game", "Cards", "Graphics", "Sound", "Gamepad", "Keyboard" };
 /* the option tabs' rows (the Cards tab lists the card profiles, the
  * controls tabs the actions) */
-#define ST_ROWS 26      /* a tab's rows at most, with the -1 that ends them */
+#define ST_ROWS 32      /* a tab's rows at most, with the -1 that ends them */
 /* the Upscaler row (docs/design.md sections 122 and 127) */
 #define UPSCALER_ROW OPT_UPSCALER,
 static const int tab_rows[T_ALL][ST_ROWS] = {
@@ -2133,7 +2135,7 @@ static const int tab_rows[T_ALL][ST_ROWS] = {
     [T_CARDS] = { -1 },
     [T_PICTURE] = { OPT_PROFILE, OPT_FULLSCREEN, OPT_PICTURE, OPT_SCREENMODE, OPT_DISPLAY, OPT_WINDOW, OPT_FILTER,
                     OPT_RENDERER, OPT_PIPELINE, OPT_SCALE, UPSCALER_ROW OPT_OCCLUSION, OPT_RAYTRACING, OPT_RAYQUALITY,
-                    OPT_LIGHTING, OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_HDR, OPT_PAPERWHITE, OPT_HIGHLIGHTS,
+                    OPT_LIGHTING, OPT_DETAIL, OPT_SKIP, OPT_PACING, OPT_LIMITER, OPT_VRR, OPT_HDRPAGE,
                       OPT_STATS, -1 },
     /* section 162: the two cards and the screen, to read; then what chooses between them */
     [T_PIPE] = { OPT_PIPE_BACK, OPT_GFX_DRAWS, OPT_GFX_SHOWS, OPT_GFX_ADVICE, OPT_RENDERER, OPT_GPU, OPT_LIMITER,
@@ -3344,6 +3346,24 @@ static void pipe_open(void)
     st_top = 0;
 }
 
+/* section 187: the game that ran for its HDR page has ended: the Graphics tab again, on its HDR row, with
+ * the settings the game saved */
+static int hdr_run;
+static void hdr_return(int code)
+{
+    if (!hdr_run)
+        return;
+    hdr_run = 0;
+    if (code != GAME_EXIT_LAUNCHER)
+        return;
+    press(B_SETTINGS);
+    st_tab = T_PICTURE;
+    for (int i = 0; i < ST_ROWS && tab_rows[T_PICTURE][i] >= 0; i++)
+        if (tab_rows[T_PICTURE][i] == OPT_HDRPAGE)
+            st_row = i;
+    say("HDR: the game's HDR page closed; Settings again");
+}
+
 static void pipe_back(void)
 {
     st_tab = T_PICTURE;
@@ -3355,6 +3375,22 @@ static void pipe_back(void)
 
 static void st_change(int o, int d)
 {
+    /* section 187: the HDR settings are set with a fight in view, which only the game can show: the settings
+     * are saved, this page is left, and Play starts the game with the request "hdr" (two-pc.txt's way, so
+     * through Steam too). The game quits for the launcher as its page is left */
+    if (o == OPT_HDRPAGE) {
+        ui_row r;
+        char v[160];
+        option_row(&st, o, &r, v, sizeof v);
+        if (r.off || game_proc || proc)
+            return;
+        settings_close();
+        SDL_strlcpy(two_req, "hdr", sizeof two_req);
+        say("HDR: the game is started on its HDR page");
+        press(B_PLAY);
+        hdr_run = game_proc != NULL;    /* (through Steam the game is not the launcher's to wait for) */
+        return;
+    }
     if (o == OPT_PIPELINE || o == OPT_PIPE_BACK) {
         if (o == OPT_PIPE_BACK)
             pipe_back();    /* Left as well as Right and Enter */
@@ -5234,6 +5270,14 @@ static void shot_keys_run(const char *list)
                 SDL_Delay(20);
             }
             say("--shot-keys: the fetch %s", fproc ? "did not end in 30 s" : "has ended");
+        } else if (!SDL_strcmp(tok, "wait:game")) {
+            /* the game a key before this started, to its end (30 s at most) */
+            Uint64 t0 = SDL_GetTicks();
+            while (game_proc && SDL_GetTicks() - t0 < 30000) {
+                watch_game();
+                SDL_Delay(20);
+            }
+            say("--shot-keys: the game %s", game_proc ? "did not end in 30 s" : "has ended");
         } else if (!SDL_strcmp(tok, "press:edit")) {
             press(B_CP_EDIT);       /* the Cards tab's Edit on the chosen card */
         } else if (!SDL_strcmp(tok, "wait:room") || !SDL_strncmp(tok, "sleep:", 6)) {

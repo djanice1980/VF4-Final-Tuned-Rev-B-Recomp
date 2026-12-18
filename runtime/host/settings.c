@@ -983,7 +983,7 @@ int settings_save(const settings *s, const char *path)
     PUT("booststage = %s        # on | off: the boost for the stage\n", onoff_names[s->boost_stage]);
     PUT("boostfighters = %s    # on | off: for the fighters\n", onoff_names[s->boost_fighters]);
     PUT("boostdisplay = %s      # on | off: for the life bars, the clock and the game's other 2D\n", onoff_names[s->boost_display]);
-    PUT("boostmenu = %s         # on | off: for this menu\n", onoff_names[s->boost_menu]);
+    PUT("boostmenu = %s         # on | off: for the game's menu\n", onoff_names[s->boost_menu]);
     PUT("lighting =%s          # gpu | cpu: where the GPU renderer's lights are worked out. gpu: by the\n"
         "                       # graphics chip, which takes that work off the processor; cpu: by the\n"
         "                       # processor (the software renderer's are always the processor's)\n",
