@@ -15934,3 +15934,20 @@ Vulkan and the Windows game on DirectX 12): clean ends, 1886 and 1870 frames bro
 way, 0.75 ms a frame of its own work on Vulkan, the link up throughout; the pictures of the two are alike
 and sound at 1:1. (Its Vulkan views and its Direct3D resources
 get the float format.) Nothing of stage 2b seen on an HDR screen yet.
+
+**A fault of stage 2a, found on the RTX card and set right** (2026-12-17). The first run drawn by the RTX
+on the maintainer's screen (16:9, DLSS Quality, ray tracing Medium, highlights) lost the device at the
+first traced frame: NVIDIA's Xid 31, the copy engine reading where nothing is mapped. Cause: in
+`targets_make` the mirror's picture (`t_refl`) was made after `t_color2` with the same `ti.format`, which
+stage 2a had made the scene's: a float image, into which the tracer copies its 4 bytes a pixel as 8, twice
+its buffer's size. The Radeon read past the buffer without a word (and what it showed in a mirror was not
+the mirror's picture), and three hidden 4:3 runs on the RTX passed too; at 16:9 the read went far enough
+to fault. Found with Vulkan's validation layer on the Radeon (`VK_INSTANCE_LAYERS`, `s184y.sh`): 20 times
+`VUID-vkCmdCopyBufferToImage-pRegions-00171`, 3,279,360 bytes from a buffer of 2,097,152 into an
+`R16G16B16A16_SFLOAT` image; none with `t_refl` an 8-bit one again. The layer is the check for a change
+of a shared picture's format from here on. (It also names three things at the making of the instance, the
+device and the swapchain, in both runs alike: not looked into.)
+
+The same run again with the fault set right (RTX, 16:9, DLSS Quality 1139 x 640 to 1708 x 960, ray tracing
+Medium, highlights, scRGB on the maintainer's screen, 308 s of play): 16,674 frames traced at 3.45 ms,
+17,699 through DLSS at 0.57 ms and none the plain way, no device loss, no Xid, a clean exit.

@@ -1620,6 +1620,9 @@ static int targets(Uint32 w, Uint32 h, int ao, int rt, int mo, int dl, int ah, i
         ti.format = col_format;         /* (section 184: the traced light times the color may be over white) */
         ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
         t_color2 = DL_TEXTURE(DL_COLOR2);
+        /* (what a mirror shows is the tracer's own bytes whatever the scene's format: section 184, a float
+         * image there had the tracer copy 4 bytes a pixel into 8, past the end of its buffer) */
+        ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
         ti.width = (w + (Uint32)rt - 1) / (Uint32)rt;
         ti.height = (h + (Uint32)rt - 1) / (Uint32)rt;
