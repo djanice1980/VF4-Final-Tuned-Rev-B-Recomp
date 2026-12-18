@@ -61,9 +61,9 @@
  * after). SH(name): a shader both ways, for shader() */
 #ifdef _WIN32
 #include "dx_shaders.h"
-#define SH(n) spv_##n, sizeof spv_##n, dxil_##n##_hlsl, sizeof dxil_##n##_hlsl
+#define SH(n) #n, spv_##n, sizeof spv_##n, dxil_##n##_hlsl, sizeof dxil_##n##_hlsl
 #else
-#define SH(n) spv_##n, sizeof spv_##n, NULL, 0
+#define SH(n) #n, spv_##n, sizeof spv_##n, NULL, 0
 #endif
 #include "rt.h"
 #include "vkshare.h"
@@ -875,8 +875,28 @@ static void over_sort(const view_gpu_frame *f)
 
 static int shader_dxil;         /* the device takes no SPIR-V: Direct3D 12, and the shaders go to it as DXIL */
 
-static SDL_GPUShader *shader(const unsigned char *spv, size_t spv_n, const unsigned char *dxil, size_t dxil_n,
-                             SDL_GPUShaderStage stage, Uint32 storage, Uint32 uniforms, Uint32 samplers)
+/* Section 189: each shader's name is kept beside it, and each pipeline is named in the log before the driver
+ * builds it. A driver that stops inside that build (issue 9: a 2018 one, in its own code) leaves the name of the
+ * pipeline it stopped on as the log's last line of this kind. */
+static struct { SDL_GPUShader *sh; const char *name; } sh_names[40];
+static int sh_names_n, pipelines_made;
+
+static const char *shader_name(SDL_GPUShader *sh)
+{
+    for (int i = 0; i < sh_names_n; i++)
+        if (sh_names[i].sh == sh)
+            return sh_names[i].name;
+    return "?";
+}
+
+static void pipeline_say(SDL_GPUShader *vs, SDL_GPUShader *fs, int line)
+{
+    SDL_Log("gpu_render: pipeline %d (line %d): %s + %s", ++pipelines_made, line, shader_name(vs), shader_name(fs));
+}
+
+static SDL_GPUShader *shader(const char *name, const unsigned char *spv, size_t spv_n, const unsigned char *dxil,
+                             size_t dxil_n, SDL_GPUShaderStage stage, Uint32 storage, Uint32 uniforms,
+                             Uint32 samplers)
 {
     SDL_GPUShaderCreateInfo ci;
     SDL_zero(ci);
@@ -888,7 +908,19 @@ static SDL_GPUShader *shader(const unsigned char *spv, size_t spv_n, const unsig
     ci.num_samplers = samplers && shader_dxil ? FS_SAMPLERS : samplers;      /* section 170 (fs_bind) */
     ci.num_storage_buffers = storage;
     ci.num_uniform_buffers = uniforms;
-    return SDL_CreateGPUShader(gpu, &ci);
+    SDL_GPUShader *sh = SDL_CreateGPUShader(gpu, &ci);
+    if (sh) {
+        int i = 0;
+        while (i < sh_names_n && sh_names[i].sh != sh)
+            i++;
+        if (i < (int)SDL_arraysize(sh_names)) {
+            sh_names[i].sh = sh;
+            sh_names[i].name = name;
+            if (i == sh_names_n)
+                sh_names_n++;
+        }
+    }
+    return sh;
 }
 
 static SDL_GPUBlendFactor blend_of(Uint32 f, int src)
@@ -932,7 +964,7 @@ typedef struct pipe_desc {
     int motion_target;          /* the target is the motion vectors' own format */
 } pipe_desc;
 
-static SDL_GPUGraphicsPipeline *pipeline(const pipe_desc *p)
+static SDL_GPUGraphicsPipeline *pipeline_at(const pipe_desc *p, int line)
 {
     SDL_GPUGraphicsPipelineCreateInfo ci;
     SDL_zero(ci);
@@ -1030,8 +1062,10 @@ static SDL_GPUGraphicsPipeline *pipeline(const pipe_desc *p)
         ci.target_info.depth_stencil_format = ds_format;
         ci.target_info.has_depth_stencil_target = true;
     }
+    pipeline_say(p->vs, p->fs, line);
     return SDL_CreateGPUGraphicsPipeline(gpu, &ci);
 }
+#define pipeline(p) pipeline_at((p), __LINE__)
 
 /* Section 166: the translucent list by layers (scene.frag has the passes). */
 static SDL_AtomicInt px_asked = { GPU_RENDER_LAYERS };
@@ -1841,6 +1875,7 @@ int gpu_render_hdr(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *src, SDL_GPUTextur
         ci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
         ci.target_info.color_target_descriptions = &ct;
         ci.target_info.num_color_targets = 1;
+        pipeline_say(ci.vertex_shader, ci.fragment_shader, __LINE__);
         pl_hdr = SDL_CreateGPUGraphicsPipeline(gpu, &ci);
         pl_hdr_fmt = fmt;
         if (!pl_hdr)

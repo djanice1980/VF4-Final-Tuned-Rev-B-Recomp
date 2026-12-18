@@ -70,11 +70,13 @@ static LONG WINAPI fault(EXCEPTION_POINTERS *e)
         n++;
     }
     /* calls in a row from one module are one entry: the first and the last of them and how many, so a
-     * driver's long way down does not keep the game's own calls off the line */
+     * driver's long way down does not keep the game's own calls off the line. The game's own calls are
+     * never folded: they are what the line is for (issue 9, 0.5.61: the fold hid which pipeline it was) */
+    HMODULE game = GetModuleHandleW(NULL);
     size_t used = (size_t)snprintf(line, sizeof line, "crash: called from");
     for (int i = 0; i < n;) {
         int j = i;
-        while (j + 1 < n && mods[j + 1] == mods[i] && mods[i])
+        while (j + 1 < n && mods[j + 1] == mods[i] && mods[i] && mods[i] != game)
             j++;
         char one[MAX_PATH + 80];
         name_of(mods[i], w, sizeof w);

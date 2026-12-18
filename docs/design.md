@@ -16161,3 +16161,15 @@ a driver's long way down leaves room for `SDL3.dll` and `vf4ft.exe`. `--crash-te
 `--crash-test-video` now fault 21 calls down, to show that. Checked under Proton (`s188.sh`):
 "vf4ft.exe+0xBBE8D .. +0x6892D (23 calls), SDL3.dll+0x180136, vf4ft.exe+0x119A85, ..."; the four other
 cases as before.
+
+## 189. Each pipeline is named in the log, and the crash line keeps the game's own calls (2026-12-18)
+
+Issue 9, the log from 0.5.61: the crash line reached the game, `pipeline()` in `gpu_render.c` with `SDL_main`
+at the far end, but its fold of four or more calls from one module took the two calls between them, the ones
+that say which pipeline was being built. Two changes:
+
+- `crashlog.c` never folds the game's own calls. Other modules fold as before.
+- `gpu_render.c` keeps each shader's name beside it (`SH()` passes it) and writes one line before the driver
+  builds each graphics pipeline: its number, the source line that asked for it and its two shaders. A driver
+  that stops inside the build leaves the pipeline it stopped on as the last such line. 18 lines in a start
+  with the settings left alone; the HDR pass and the scene's blend variants add theirs when they are made.
