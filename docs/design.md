@@ -16235,3 +16235,33 @@ Windows game under Proton, plain: the same as the Linux game's. The driver test 
 Proton, with the settings left alone, with the DirectX 12 choice saved, and with Software and the DirectX
 12 choice saved (that PC's settings): Vulkan each time, the device made, 16 shaders and 19 pipelines made.
 Not checked: Windows itself; whether that driver takes the three shaders now.
+
+## 192. The driver's answers to the window's calls, in the log (2026-12-19)
+
+Issue 9's PC (Radeon HD 7850, AMD's 2018 Vulkan driver 2.0.20, Windows 11) starts on 0.5.64: its driver
+took all 16 shaders and 19 pipelines. Started fullscreen (borderless or exclusive) it shows no picture: the
+game runs, its sound plays, and the launcher's picture stays on the screen. Started in a window it shows,
+and Alt+Enter from there gives a fullscreen that shows. The log of the start without a picture has no
+error; what it has is 4635 presents a second, each with a picture of the swapchain's, where the game asks
+for presents that wait for the screen and nothing else (60 a second on that screen).
+
+The cause is not known. SDL's Vulkan code (3.4.20, read for this) has one way to that log with no error:
+it takes "out of date" and "suboptimal" as a present done, marks the swapchain to be made anew, and makes
+it anew at the next picture, telling nobody; a driver that answers so every time gives real pictures, no
+error, no wait and nothing on the screen. The other reading is a driver that takes each present and drops
+it. SDL hides which. Its code for going fullscreen on Windows is the same at the start and from a window.
+
+So the pass-through in front of the Vulkan loader (section 114) counts what goes by: the driver's answer
+to each present (vkQueuePresentKHR) and to each asking for the next picture (vkAcquireNextImageKHR), as
+done, suboptimal, out of date or other (with the last such answer); each swapchain made or not
+(vkCreateSwapchainKHR), with the last one's size, least count of pictures, present mode and whether it
+took an older one's place; and what the driver last said of the surface
+(vkGetPhysicalDeviceSurfaceCapabilitiesKHR): its size now and the sizes a swapchain may have. Each call is
+handed on untouched, to the loader's own entry point. The game writes a line "screen: Vulkan, ..." after
+its "screen:" line when a swapchain was made or an answer was not "done" since the last (and once at the
+start), and one for the whole run at the end. Nothing is drawn or presented differently.
+
+Checked (hidden screen, Radeon 8060S): the Linux game in a window, fullscreen, and with Software; the
+Windows game under Proton in a window and fullscreen: one swapchain made, every answer "done", the counts
+equal to the game's own count of presents; the attract sequence's two pictures the same files as 0.5.64's.
+Not checked: Windows itself; a run where an answer is not "done" (none came up).

@@ -354,11 +354,106 @@ static VkResult VKAPI_CALL shim_create_device(VkPhysicalDevice pd, const VkDevic
     return r;
 }
 
+/* ---- the window's calls, counted (docs/design.md section 192) ----
+ * Handed on untouched, each to the loader's own entry point (which finds the device by the handle it is
+ * given, as for vkCmdCopyImage above); only the answer is noted. */
+static void answer(vkshim_answers *a, VkResult r)
+{
+    LOCK();
+    if (r == VK_SUCCESS)
+        a->ok++;
+    else if (r == VK_SUBOPTIMAL_KHR)
+        a->suboptimal++;
+    else if (r == VK_ERROR_OUT_OF_DATE_KHR)
+        a->out_of_date++;
+    else {
+        a->other++;
+        a->other_last = (int)r;
+    }
+    UNLOCK();
+}
+
+static VkResult VKAPI_CALL shim_present(VkQueue queue, const VkPresentInfoKHR *info)
+{
+    static PFN_vkQueuePresentKHR real;
+    if (!real)
+        real = (PFN_vkQueuePresentKHR)os_sym(lib, "vkQueuePresentKHR");
+    VkResult r = real(queue, info);
+    answer(&s.window.present, r);
+    return r;
+}
+
+static VkResult VKAPI_CALL shim_acquire(VkDevice dev, VkSwapchainKHR swapchain, uint64_t timeout, VkSemaphore semaphore, VkFence fence,
+                                        uint32_t *index)
+{
+    static PFN_vkAcquireNextImageKHR real;
+    if (!real)
+        real = (PFN_vkAcquireNextImageKHR)os_sym(lib, "vkAcquireNextImageKHR");
+    VkResult r = real(dev, swapchain, timeout, semaphore, fence, index);
+    answer(&s.window.acquire, r);
+    return r;
+}
+
+static VkResult VKAPI_CALL shim_create_swapchain(VkDevice dev, const VkSwapchainCreateInfoKHR *ci, const VkAllocationCallbacks *a,
+                                                 VkSwapchainKHR *out)
+{
+    static PFN_vkCreateSwapchainKHR real;
+    if (!real)
+        real = (PFN_vkCreateSwapchainKHR)os_sym(lib, "vkCreateSwapchainKHR");
+    VkResult r = real(dev, ci, a, out);
+    LOCK();
+    s.window.w = ci->imageExtent.width;
+    s.window.h = ci->imageExtent.height;
+    s.window.images = ci->minImageCount;
+    s.window.mode = (uint32_t)ci->presentMode;
+    s.window.renewed = ci->oldSwapchain != VK_NULL_HANDLE;
+    if (r == VK_SUCCESS)
+        s.window.made++;
+    else {
+        s.window.refused++;
+        s.window.refused_last = (int)r;
+    }
+    UNLOCK();
+    return r;
+}
+
+static VkResult VKAPI_CALL shim_surface(VkPhysicalDevice pd, VkSurfaceKHR surface, VkSurfaceCapabilitiesKHR *caps)
+{
+    static PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR real;
+    if (!real)
+        real = (PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR)os_sym(lib, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+    VkResult r = real(pd, surface, caps);
+    if (r == VK_SUCCESS) {
+        LOCK();
+        s.window.asked++;
+        s.window.now_w = caps->currentExtent.width;
+        s.window.now_h = caps->currentExtent.height;
+        s.window.min_w = caps->minImageExtent.width;
+        s.window.min_h = caps->minImageExtent.height;
+        s.window.max_w = caps->maxImageExtent.width;
+        s.window.max_h = caps->maxImageExtent.height;
+        UNLOCK();
+    }
+    return r;
+}
+
+/* one of the three device calls above by its name, where the loader has its own entry point for it */
+static PFN_vkVoidFunction window_call(const char *name)
+{
+    if (!strcmp(name, "vkQueuePresentKHR") && os_sym(lib, name)) return (PFN_vkVoidFunction)shim_present;
+    if (!strcmp(name, "vkAcquireNextImageKHR") && os_sym(lib, name)) return (PFN_vkVoidFunction)shim_acquire;
+    if (!strcmp(name, "vkCreateSwapchainKHR") && os_sym(lib, name)) return (PFN_vkVoidFunction)shim_create_swapchain;
+    return NULL;
+}
+
 static PFN_vkVoidFunction VKAPI_CALL shim_gdpa(VkDevice dev, const char *name)
 {
     PFN_vkVoidFunction real = real_gdpa(dev, name);
     if (!real)
         return NULL;
+    PFN_vkVoidFunction counted = window_call(name);
+    if (counted)
+        return counted;
     if (!strcmp(name, "vkCreateImage")) return (PFN_vkVoidFunction)shim_create_image;
     if (!strcmp(name, "vkDestroyImage")) return (PFN_vkVoidFunction)shim_destroy_image;
     if (!strcmp(name, "vkCmdCopyImage")) return (PFN_vkVoidFunction)shim_copy_image;
@@ -409,6 +504,11 @@ EXPORT PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, 
     if (!strcmp(name, "vkCreateImage")) return (PFN_vkVoidFunction)shim_create_image;
     if (!strcmp(name, "vkDestroyImage")) return (PFN_vkVoidFunction)shim_destroy_image;
     if (!strcmp(name, "vkCmdCopyImage")) return (PFN_vkVoidFunction)shim_copy_image;
+    /* the window's calls (section 192), asked of the instance by SDL (the surface) or by anyone */
+    if (!strcmp(name, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR") && os_sym(lib, name)) return (PFN_vkVoidFunction)shim_surface;
+    PFN_vkVoidFunction counted = window_call(name);
+    if (counted)
+        return counted;
     return real;
 }
 

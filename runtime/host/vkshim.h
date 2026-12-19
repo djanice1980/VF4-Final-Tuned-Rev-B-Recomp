@@ -5,7 +5,7 @@
 
 #include <vulkan/vulkan_core.h>
 
-#define VKSHIM_VERSION 3
+#define VKSHIM_VERSION 4
 #define VKSHIM_DEVICES 8
 #define VKSHIM_WATCH 16
 
@@ -18,6 +18,24 @@ typedef struct vkshim_device {
     int rays;                       /* made with buffer device addresses, acceleration structures and ray queries on */
     int upscale;                    /* and with what NVIDIA's upscaler asks of a device (docs/design.md section 121) */
 } vkshim_device;
+
+/* a call's answers, counted: done, "suboptimal", "out of date", anything else (other_last: the last such) */
+typedef struct vkshim_answers {
+    unsigned ok, suboptimal, out_of_date, other;
+    int other_last;
+} vkshim_answers;
+
+typedef struct vkshim_window {
+    vkshim_answers present, acquire;    /* vkQueuePresentKHR, vkAcquireNextImageKHR */
+    unsigned made, refused;             /* vkCreateSwapchainKHR: swapchains made, and not made */
+    int refused_last;                   /* the last answer of one not made */
+    uint32_t w, h, images, mode;        /* the last one asked for: its size, its least count of pictures, its present mode */
+    int renewed;                        /* and whether it took an older one's place (oldSwapchain) */
+    /* the surface as the driver last told it (vkGetPhysicalDeviceSurfaceCapabilitiesKHR): its own size now
+     * (0xFFFFFFFF: the swapchain's to choose) and the least and most a swapchain may have */
+    unsigned asked;
+    uint32_t now_w, now_h, min_w, min_h, max_w, max_h;
+} vkshim_window;
 
 typedef struct vkshim_state {
     int version;                    /* VKSHIM_VERSION */
@@ -35,6 +53,10 @@ typedef struct vkshim_state {
     VkDevice image_device;
     VkImage watched[VKSHIM_WATCH];
     unsigned moved, gone;
+    /* What the driver answered to the window's calls (docs/design.md section 192): SDL takes "out of date"
+     * and "suboptimal" for a present as done and tells nobody, so the log could not say whether pictures
+     * that never reached the screen were refused or dropped. Counted here, as the calls go by. */
+    vkshim_window window;
 } vkshim_state;
 
 #endif

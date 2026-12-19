@@ -50,4 +50,11 @@ Uint64 vkshare_image(int slot);
 /* for the log: how often a watched texture was moved to a new image by SDL, and how many were let go */
 void vkshare_counts(unsigned *moved, unsigned *gone);
 
+/* For the log (docs/design.md section 192): what the Vulkan driver answered to the window's presents, to
+ * the asking for each next picture and to the making of swapchains, which SDL keeps to itself. whole 0:
+ * since the last call with 0, and only when a swapchain was made or an answer was not "done" (and once at
+ * the start); whole 1: the whole run. 1 with text filled; 0: nothing to tell (no pass-through, no window
+ * of Vulkan's, or a quiet stretch) */
+int vkshare_window_line(int whole, char *text, size_t n);
+
 #endif

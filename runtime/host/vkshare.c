@@ -81,6 +81,66 @@ void vkshare_counts(unsigned *moved, unsigned *gone)
     *gone = shim ? shim->gone : 0;
 }
 
+/* a - b, count by count */
+static vkshim_answers answers_since(vkshim_answers a, vkshim_answers b)
+{
+    a.ok -= b.ok;
+    a.suboptimal -= b.suboptimal;
+    a.out_of_date -= b.out_of_date;
+    a.other -= b.other;
+    return a;
+}
+
+static const char *mode_name(uint32_t mode)
+{
+    return mode == VK_PRESENT_MODE_FIFO_KHR ? "each waits for the screen"
+           : mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "none waits"
+           : mode == VK_PRESENT_MODE_MAILBOX_KHR ? "the newest at each refresh"
+           : mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR ? "each waits for the screen unless late" : "another present mode";
+}
+
+int vkshare_window_line(int whole, char *text, size_t n)
+{
+    static vkshim_window before;
+    static int told;
+    if (!shim)
+        return 0;
+    vkshim_window now = shim->window, d = now;
+    if (!whole) {
+        d.present = answers_since(now.present, before.present);
+        d.acquire = answers_since(now.acquire, before.acquire);
+        d.made -= before.made;
+        d.refused -= before.refused;
+        before = now;
+        /* nothing to tell: no swapchain made and every answer "done" */
+        if (told && !d.made && !d.refused && !d.present.suboptimal && !d.present.out_of_date && !d.present.other &&
+            !d.acquire.suboptimal && !d.acquire.out_of_date && !d.acquire.other)
+            return 0;
+    }
+    if (!now.made && !now.refused && !now.present.ok && !now.acquire.ok)
+        return 0;       /* no window of Vulkan's in this run */
+    told = 1;
+    char other_p[48] = "", other_a[48] = "", refused[64] = "", surface[160] = "the driver was not asked about the surface";
+    if (d.present.other)
+        SDL_snprintf(other_p, sizeof other_p, " (the last: %d)", now.present.other_last);
+    if (d.acquire.other)
+        SDL_snprintf(other_a, sizeof other_a, " (the last: %d)", now.acquire.other_last);
+    if (d.refused)
+        SDL_snprintf(refused, sizeof refused, ", %u not made (the last answer: %d)", d.refused, now.refused_last);
+    if (now.asked)
+        SDL_snprintf(surface, sizeof surface, "the driver says of the surface: %u x %u now, a swapchain from %u x %u to %u x %u",
+                     now.now_w, now.now_h, now.min_w, now.min_h, now.max_w, now.max_h);
+    SDL_snprintf(text, n,
+                 "%s: the driver's answers to presents: %u done, %u suboptimal, %u out of date, %u other%s; to the asking for "
+                 "the next picture: %u done, %u suboptimal, %u out of date, %u other%s; %u swapchain%s made%s (the last: "
+                 "%u x %u, %u pictures or more, %s, %s); %s",
+                 whole ? "in all" : "since the last such line", d.present.ok, d.present.suboptimal, d.present.out_of_date,
+                 d.present.other, other_p, d.acquire.ok, d.acquire.suboptimal, d.acquire.out_of_date, d.acquire.other, other_a,
+                 d.made, d.made == 1 ? "" : "s", refused, now.w, now.h, now.images, mode_name(now.mode),
+                 now.renewed ? "in an older one's place" : "a new one", surface);
+    return 1;
+}
+
 #define CHECK_W 32
 #define CHECK_H 32
 

@@ -1522,6 +1522,9 @@ static void screen_line(void)
         /* "waited": a millisecond or more, for the screen as a rule (HELD_NS; section 110 for what else) */
         logf_("screen: %u frames drawn, %u of them never shown; %u presents (%u of them waited); paced by %s%s",
               made - made0, lost - lost0, presents - presents0, held - held0, by, steps);
+        char win[900];
+        if (vkshare_window_line(0, win, sizeof win))    /* section 192 */
+            logf_("screen: Vulkan, %s", win);
     }
     made0 = made;
     lost0 = lost;
@@ -7413,6 +7416,11 @@ int main(int argc, char **argv)
         fclose(sync_log);
     logf_("%u pictures shown, %u presents in %.2f s (%.1f presents a second)", pictures, presents, secs,
           secs > 0 ? presents / secs : 0.0);
+    {
+        char win[900];
+        if (vkshare_window_line(1, win, sizeof win))    /* section 192 */
+            logf_("screen: Vulkan, %s", win);
+    }
     int failed = SDL_GetAtomicInt(&machine_state) == 2 ? 1 : SDL_GetAtomicInt(&machine_state) == 4 ? 4 : 0;
     if (failed == 4)
         logf_("the two-PC game did not start: see the session's lines above");
