@@ -16195,3 +16195,43 @@ shader past the plainest ones the log cannot say: the game ended there. Two chan
   held stays held: a later call may hang, and a thread ends the test after 30 seconds without an answer.
   For that reason the catch is the test's alone and never part of a run that is played. The test first
   catches a fault of its own making and says so, which shows the catch works on that PC.
+
+## 191. No switch in the shaders an old driver gets, and the driver test is Vulkan's (2026-12-19)
+
+Issue 9's two logs of 0.5.63 (Windows 11, Radeon HD 7850, AMD's driver of 2018):
+
+- **The start on GPU (Vulkan)** went past the ambient occlusion's pipelines, which were no longer made:
+  the driver built pipelines 5 to 7 (`copy_frag`, `rt_apply_frag`, `copy_frag`) and crashed on pipeline 8,
+  `rect_vert + rt_fill_frag`, at the address it crashed at on `ssao_frag` (`amdvlk64.dll+0x4BD01C`). So it
+  is not anything beyond the simplest shader: `rt_apply_frag` has a loop and eight texture reads.
+- **What the two it crashed on have that the four it built lack**, instruction by instruction in the
+  SPIR-V as shipped: `OpSwitch`, and two float comparisons (`OpFOrdEqual`, `OpFOrdLessThan`). No shader's
+  source has a switch. `glslc -O` makes one: its optimizer puts a called function in place of the call,
+  and where the function (or `main`) returns early it wraps the body in a switch with one case to leave
+  by. Of the renderer's 16 shaders for SDL_GPU three had one: `ssao.frag`, `rt_fill.frag` and
+  `scene.frag`, the one every 3D pixel is drawn with. That the switch is the cause is a guess the two
+  crashes fit and do not prove (the comparisons go with it in both); the driver test decides it.
+- **The driver test told nothing.** That PC's settings said Software with the DirectX 12 choice kept from
+  earlier tries. The test set the renderer to GPU before the game settled DirectX 12 or Vulkan, which
+  undid section 188's rule for a start on Software: the test made a DirectX 12 device, and that driver
+  crashed as it was made (`amdxc64.dll`), outside the catch. The catch itself worked on Windows: the
+  fault made on purpose was caught and told.
+
+What is changed:
+
+- **`tools/make_shaders.py`** compiles a vertex or fragment shader with `-O` as before and, where the
+  result has an `OpSwitch`, again with `-O0`: the compiler's first writing, with the functions called and
+  the early returns as plain returns, which is what a driver of 2018 was given by everything of its time.
+  The three named above are the ones; the other 13 are the bytes they were. The ray tracing's compute
+  shaders are for cards with ray queries and stay as they are. The Direct3D 12 shaders are made another
+  way and are not touched.
+- **The driver test is Vulkan's** whatever the settings say; `--gpu-driver direct3d12` on the command line
+  is the way to test DirectX 12. The making of the device goes through the catch too (`dev_create`): a
+  crash there is told as the test's, and the test ends, as there is no device to hand shaders to.
+
+Checked (hidden screen, Radeon 8060S): the attract sequence's pictures at two moments, 0.5.63's Linux game
+against this one, plain, with ambient occlusion and with ray tracing: the same files, byte for byte; the
+Windows game under Proton, plain: the same as the Linux game's. The driver test with the Windows game under
+Proton, with the settings left alone, with the DirectX 12 choice saved, and with Software and the DirectX
+12 choice saved (that PC's settings): Vulkan each time, the device made, 16 shaders and 19 pipelines made.
+Not checked: Windows itself; whether that driver takes the three shaders now.

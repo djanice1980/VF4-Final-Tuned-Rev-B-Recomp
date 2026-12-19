@@ -28,6 +28,7 @@ usage: [DXC=/path/to/bin/dxc] python3 tools/make_shaders.py
 """
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -45,6 +46,17 @@ def array(ident, data):
     return lines + ["};", ""]
 
 
+def has_switch(data):
+    """Whether a SPIR-V module has an OpSwitch (opcode 251)."""
+    words = struct.unpack("<%dI" % (len(data) // 4), data)
+    i = 5
+    while i < len(words):
+        if words[i] & 0xffff == 251:
+            return True
+        i += max(words[i] >> 16, 1)
+    return False
+
+
 def spirv():
     glslc = shutil.which("glslc")
     if not glslc:
@@ -53,17 +65,30 @@ def spirv():
     out = ["/* The GPU renderer's shaders as SPIR-V: written by tools/make_shaders.py from",
            " * runtime/host/shaders/. Do not edit; change the shader and run the tool. */",
            "#ifndef VF4FT_GPU_SHADERS_H", "#define VF4FT_GPU_SHADERS_H", ""]
+    plain = []
     with tempfile.TemporaryDirectory() as tmp:
         for n in names:
             spv = os.path.join(tmp, n + ".spv")
             # a compute shader is the ray tracing own (ray queries: Vulkan 1.2); the others are SDL_GPU's
             env = "vulkan1.2" if n.endswith(".comp") else "vulkan1.0"
             subprocess.run([glslc, "-O", "--target-env=" + env, "-o", spv, os.path.join(SRC, n)], check=True)
-            out += array("spv_" + n.replace(".", "_"), open(spv, "rb").read())
+            data = open(spv, "rb").read()
+            # docs/design.md section 191: the optimizer turns a function's early return into a switch with
+            # one case, and AMD's Vulkan driver of 2018 crashed on the two shaders that had one (issue 9).
+            # Such a shader goes to SDL_GPU's device as the compiler first wrote it: no switch, the
+            # functions called and not put in place. (The ray tracing's compute shaders are for cards
+            # with ray queries, which that driver's are not: left as they are.)
+            if env == "vulkan1.0" and has_switch(data):
+                subprocess.run([glslc, "-O0", "--target-env=" + env, "-o", spv, os.path.join(SRC, n)], check=True)
+                data = open(spv, "rb").read()
+                assert not has_switch(data), n
+                plain.append(n)
+            out += array("spv_" + n.replace(".", "_"), data)
     out.append("#endif")
     with open(OUT, "w") as f:
         f.write("\n".join(out) + "\n")
     print("%d shaders -> %s" % (len(names), os.path.relpath(OUT, ROOT)))
+    print("compiled without -O (its output had a switch): %s" % (", ".join(plain) or "none"))
 
 
 def dxil():

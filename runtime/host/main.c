@@ -2728,17 +2728,44 @@ static void d3d12_watch(void)
         logf_("Direct3D 12: the game's watch on SDL's device is not in place (%s): no upscaler there", why);
 }
 
+/* Section 191: in the driver test the making of the device goes through the catch too (a driver that
+ * crashes there is told, and the test ends: no shader can be handed to a device that is not there).
+ * Outside the test this is SDL_CreateGPUDeviceWithProperties and nothing else. */
+static int driver_test;
+static void driver_test_done(void);
+struct dev_try { SDL_PropertiesID p; SDL_GPUDevice *d; };
+static void dev_try_fn(void *arg)
+{
+    struct dev_try *t = arg;
+    t->d = SDL_CreateGPUDeviceWithProperties(t->p);
+}
+static SDL_GPUDevice *dev_create(SDL_PropertiesID p, const char *what)
+{
+    if (!driver_test)
+        return SDL_CreateGPUDeviceWithProperties(p);
+    struct dev_try t = { p, NULL };
+    char where[320];
+    unsigned code = crashlog_try(dev_try_fn, &t, where, sizeof where);
+    if (code) {
+        logf_("driver test: the %s device: THE DRIVER CRASHED as it was made (exception 0x%08X at %s)", what, code, where);
+        logf_("driver test: done: no shader or pipeline was handed to the driver, as there is no device to hand them to");
+        driver_test_done();
+    }
+    logf_("driver test: the %s device: %s", what, t.d ? "made" : SDL_GetError());
+    return t.d;
+}
+
 /* SDL_GPU's Vulkan device, with low power preferred or not */
 static SDL_GPUDevice *gpu_open(int lowpower)
 {
-    if (!lowpower)
+    if (!lowpower && !driver_test)
         return SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, false, "vulkan");     /* SDL's own choice */
     SDL_PropertiesID p = SDL_CreateProperties();
     SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
     SDL_SetStringProperty(p, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
-    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_PREFERLOWPOWER_BOOLEAN, true);
+    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_PREFERLOWPOWER_BOOLEAN, lowpower != 0);
     SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false);    /* as the other's (it defaults to on) */
-    SDL_GPUDevice *d = SDL_CreateGPUDeviceWithProperties(p);
+    SDL_GPUDevice *d = dev_create(p, "Vulkan");
     SDL_DestroyProperties(p);
     return d;
 }
@@ -2840,7 +2867,7 @@ static SDL_GPUDevice *d3d12_open(void)
     SDL_SetStringProperty(p, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "direct3d12");
     SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_PREFERLOWPOWER_BOOLEAN, dx_way == GPUS_DX_LOW);
     SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false);
-    SDL_GPUDevice *d = SDL_CreateGPUDeviceWithProperties(p);
+    SDL_GPUDevice *d = dev_create(p, "DirectX 12");
     SDL_DestroyProperties(p);
     return d;
 }
@@ -3326,6 +3353,15 @@ static int video_open(void)
     }
     if (run_d3d12 < 0) {
         run_d3d12 = !gpu_driver && start_cfg.graphics == GRAPHICS_DIRECTX;
+        /* section 191: the driver test is Vulkan's unless DirectX 12 is named on the command line
+         * (--gpu-driver direct3d12). In 0.5.63 the test set the renderer to GPU before this and so
+         * took the saved DirectX 12 choice on a PC whose settings said Software (issue 9) */
+        if (run_d3d12 && driver_test) {
+            logf_("driver test: the settings say DirectX 12: the test is Vulkan's all the same (the setting is "
+                  "kept; --gpu-driver direct3d12 tests DirectX 12)");
+            run_d3d12 = 0;
+            start_cfg.graphics = GRAPHICS_VULKAN;
+        }
         /* section 188: a game that starts with Renderer on Software starts through Vulkan's own order,
          * whatever the DirectX 12 choice says: Software is the way out where a graphics driver fails,
          * and a DirectX 12 driver that stops the program (issue 9) left none. The run is then a Vulkan
