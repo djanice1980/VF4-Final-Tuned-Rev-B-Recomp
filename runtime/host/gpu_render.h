@@ -42,6 +42,10 @@ SDL_GPUTexture *gpu_render_frame(SDL_GPUCommandBuffer *cmd, Uint32 *w, Uint32 *h
  * (the default), a frame is drawn as ever. A device that cannot draws as
  * with it off. */
 void gpu_render_occlusion(int on);
+/* Section 190, before gpu_render_init: that call is the driver test. Every shader and graphics pipeline is
+ * handed to the driver, a fault inside it caught and told (crashlog_try), the list written to the log, and
+ * then done() is called, which must end the program. */
+void gpu_render_driver_test(void (*done)(void));
 /* Section 132, any thread: flat water. On: a stage's reflection pass is not drawn (nor worked out by the
  * machine's view), and its water is one plain color. With ray tracing the water is a mirror all the same */
 void gpu_render_flat_water(int on);

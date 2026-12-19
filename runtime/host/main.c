@@ -2798,6 +2798,17 @@ static void crash_say(const char *line)
     logf_("%s", line);
 }
 
+/* --driver-test (section 190): the GPU renderer's shaders and pipelines tried on this PC's driver one by
+ * one, the result in the log, and the game ends without showing anything */
+static int driver_test;
+static void driver_test_done(void)
+{
+    logf_("driver test: the game ends here (a test's run: nothing is played)");
+    if (log_file)
+        fflush(log_file);
+    _Exit(0);
+}
+
 /* Section 180: the Direct3D 12 device of the player's choice, on the card the GPU setting named as the game
  * started where DirectX can be given it (gpus_directx_for: as its high-performance card, its low-power
  * one, or under Proton the only one listed), else on the system's choice, as with Auto. It is the run's:
@@ -3286,6 +3297,10 @@ static int video_open(void)
     /* recomp (section 103): the GPU renderer runs on a Vulkan device and, when asked for by name,
      * on a Direct3D 12 one */
     int by_d3d12 = gpu_driver && !SDL_strcasecmp(gpu_driver, "direct3d12");
+    if (driver_test && cfg_.renderer != RENDERER_GPU) {
+        logf_("driver test: Renderer is Software in the settings: GPU for this test's run (the setting is kept)");
+        cfg_.renderer = start_cfg.renderer = RENDERER_GPU;
+    }
     int want_gpu = cfg_.renderer == RENDERER_GPU && (!gpu_driver || !SDL_strcasecmp(gpu_driver, "vulkan") || by_d3d12);
     /* the player's own choice of DirectX 12 (settings: graphics = directx), taken as the game
      * starts and kept for the whole run: a window that has shown one of the two is not handed to
@@ -3296,6 +3311,19 @@ static int video_open(void)
     static int run_d3d12 = -1;      /* this run's way: -1 not settled yet, 1 Direct3D 12, 0 Vulkan's own order */
     if (crash_test == 2)
         crashlog_test();
+    if (driver_test) {
+        static int told;
+        if (!told++) {
+            char where[320];
+            unsigned code = crashlog_try_test(where, sizeof where);
+            if (code)
+                logf_("driver test: the catch works: a fault made on purpose (0x%08X at %s) was told above and the "
+                      "game went on", code, where);
+            else
+                logf_("driver test: no catch on this system: a fault inside the driver ends the test where it is");
+            gpu_render_driver_test(driver_test_done);
+        }
+    }
     if (run_d3d12 < 0) {
         run_d3d12 = !gpu_driver && start_cfg.graphics == GRAPHICS_DIRECTX;
         /* section 188: a game that starts with Renderer on Software starts through Vulkan's own order,
@@ -5652,6 +5680,7 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(a, "--no-direct3d12")) no_direct3d12 = 1;
         else if (!strcmp(a, "--crash-test")) crash_test = 1;            /* section 188: a fault as the log opens */
+        else if (!strcmp(a, "--driver-test")) driver_test = 1;          /* section 190 */
         else if (!strcmp(a, "--crash-test-video")) crash_test = 2;      /* and one as the graphics device is made */
         else if (!strcmp(a, "--log") && v) log_path = argv[++i];
         else if (!strcmp(a, "--user") && v) user_arg = argv[++i];

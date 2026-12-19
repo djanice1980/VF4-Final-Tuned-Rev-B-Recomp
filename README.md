@@ -1168,7 +1168,12 @@ DIR, as Add to Steam makes them; [design.md s36](docs/design.md#36-steams-pictur
 `--shot N FILE` (the picture at vertical blank N to a BMP file) and
 `--keys LIST` (keys and virtual gamepad buttons one after another from a
 vertical blank on, as `6400:Insert,Down,shot=menu.bmp,pad:back+start=40`, with
-`shot=FILE` saving the window, menu included). Every 600
+`shot=FILE` saving the window, menu included). `--driver-test` shows no
+game: it hands the graphics driver every shader and pipeline the renderer
+has, writes in `vf4ft.log` which ones the driver made, refused or crashed
+on, and ends
+([design.md s190](docs/design.md#190-the-driver-test-and-ambient-occlusion-made-when-it-is-asked-for-2026-12-19)).
+Every 600
 frames `vf4ft.log` (beside the program) records how long the machine took
 per frame, on average and at most, how much audio is queued, how many
 frames the game drew and how many of them were never shown, how many of

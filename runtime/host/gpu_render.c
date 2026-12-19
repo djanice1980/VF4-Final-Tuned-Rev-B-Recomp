@@ -70,6 +70,7 @@
 #include "dxshare.h"
 #include "dlss.h"
 #include "fsr.h"
+#include "crashlog.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -894,6 +895,83 @@ static void pipeline_say(SDL_GPUShader *vs, SDL_GPUShader *fs, int line)
     SDL_Log("gpu_render: pipeline %d (line %d): %s + %s", ++pipelines_made, line, shader_name(vs), shader_name(fs));
 }
 
+/* Section 190, the driver test (--driver-test): every shader and every graphics pipeline the renderer has
+ * is handed to the driver as the renderer starts, whatever the settings ask for, each through crashlog_try,
+ * so a driver that faults on one is told and the next is tried. Then the list is written and the game
+ * ends: after a fault caught that way the driver is not one to draw with. */
+static void (*drv_done)(void);
+static int drv_test, drv_shaders, drv_pipelines, drv_crashed, drv_refused, drv_skipped;
+static char drv_list[700];
+static SDL_AtomicInt drv_step;
+static char drv_now[160];
+
+void gpu_render_driver_test(void (*done)(void))
+{
+    drv_done = done;
+    drv_test = done != NULL;
+}
+
+static int SDLCALL drv_watch(void *arg)
+{
+    (void)arg;
+    int last = -1, still = 0;
+    for (;;) {
+        SDL_Delay(1000);
+        int s = SDL_GetAtomicInt(&drv_step);
+        still = s == last ? still + 1 : 0;
+        last = s;
+        if (still >= 30) {
+            SDL_Log("driver test: no answer for 30 seconds at %s: the test ends here", drv_now);
+            if (drv_done)
+                drv_done();
+        }
+    }
+    return 0;
+}
+
+typedef struct { int pipeline; const void *ci; void *out; } drv_call;
+
+static void drv_fn(void *arg)
+{
+    drv_call *c = arg;
+    c->out = c->pipeline ? (void *)SDL_CreateGPUGraphicsPipeline(gpu, c->ci) : (void *)SDL_CreateGPUShader(gpu, c->ci);
+}
+
+/* a shader (pipeline 0) or a graphics pipeline made; in the driver test, through the catch */
+static void *drv_make(int pipeline, const void *ci, const char *what)
+{
+    if (!drv_test)
+        return pipeline ? (void *)SDL_CreateGPUGraphicsPipeline(gpu, ci) : (void *)SDL_CreateGPUShader(gpu, ci);
+    static int watched;
+    if (!watched) {
+        watched = 1;
+        SDL_Thread *t = SDL_CreateThread(drv_watch, "driver test", NULL);
+        if (t)
+            SDL_DetachThread(t);
+    }
+    drv_call c = { pipeline, ci, NULL };
+    char where[320];
+    SDL_strlcpy(drv_now, what, sizeof drv_now);
+    SDL_AddAtomicInt(&drv_step, 1);
+    *(pipeline ? &drv_pipelines : &drv_shaders) += 1;
+    unsigned code = crashlog_try(drv_fn, &c, where, sizeof where);
+    SDL_AddAtomicInt(&drv_step, 1);
+    if (code) {
+        drv_crashed++;
+        SDL_Log("driver test: %s: THE DRIVER CRASHED (exception 0x%08X at %s)", what, code, where);
+        size_t n = SDL_strlen(drv_list);
+        SDL_snprintf(drv_list + n, sizeof drv_list - n, "%s%s", n ? "; " : "", what);
+        return NULL;
+    }
+    if (!c.out) {
+        drv_refused++;
+        SDL_Log("driver test: %s: refused: %s", what, SDL_GetError());
+    } else {
+        SDL_Log("driver test: %s: made", what);
+    }
+    return c.out;
+}
+
 static SDL_GPUShader *shader(const char *name, const unsigned char *spv, size_t spv_n, const unsigned char *dxil,
                              size_t dxil_n, SDL_GPUShaderStage stage, Uint32 storage, Uint32 uniforms,
                              Uint32 samplers)
@@ -908,7 +986,9 @@ static SDL_GPUShader *shader(const char *name, const unsigned char *spv, size_t 
     ci.num_samplers = samplers && shader_dxil ? FS_SAMPLERS : samplers;      /* section 170 (fs_bind) */
     ci.num_storage_buffers = storage;
     ci.num_uniform_buffers = uniforms;
-    SDL_GPUShader *sh = SDL_CreateGPUShader(gpu, &ci);
+    char what[96];
+    SDL_snprintf(what, sizeof what, "shader %s", name);
+    SDL_GPUShader *sh = drv_make(0, &ci, what);
     if (sh) {
         int i = 0;
         while (i < sh_names_n && sh_names[i].sh != sh)
@@ -1062,8 +1142,15 @@ static SDL_GPUGraphicsPipeline *pipeline_at(const pipe_desc *p, int line)
         ci.target_info.depth_stencil_format = ds_format;
         ci.target_info.has_depth_stencil_target = true;
     }
+    if (drv_test && (!p->vs || !p->fs)) {
+        drv_skipped++;
+        SDL_Log("driver test: a pipeline (line %d) not tried: a shader of it was not made", line);
+        return NULL;
+    }
     pipeline_say(p->vs, p->fs, line);
-    return SDL_CreateGPUGraphicsPipeline(gpu, &ci);
+    char what[160];
+    SDL_snprintf(what, sizeof what, "pipeline %d (%s + %s)", pipelines_made, shader_name(p->vs), shader_name(p->fs));
+    return drv_make(1, &ci, what);
 }
 #define pipeline(p) pipeline_at((p), __LINE__)
 
@@ -1156,6 +1243,44 @@ int gpu_render_bright_now(void)
     return col_bright != 0.0f;
 }
 
+/* Section 190: the ambient occlusion's three shaders and pipelines, made when the setting first asks for
+ * them and not as the renderer starts: a start hands the driver nothing the settings do not use. (Issue 9:
+ * a driver from 2018 faults on ssao_frag, with the setting off.) Without them: as with the setting off. */
+static void ao_make(void)
+{
+    pipe_desc p;
+    sh_ao_f = shader(SH(ssao_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1, 1);
+    sh_ao_blur_f = shader(SH(ssao_blur_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 2);
+    sh_ao_apply_f = shader(SH(ssao_apply_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 1);
+    if (sh_ao_f && sh_ao_blur_f && sh_ao_apply_f && smp_texel) {
+        SDL_zero(p);
+        p.vs = sh_rect_v;
+        p.fs = sh_ao_f;
+        p.occlusion_target = 1;
+        pl_ao = pipeline(&p);
+        p.fs = sh_ao_blur_f;
+        pl_ao_blur = pipeline(&p);
+        /* where bit 3 is set: the color times the occlusion */
+        SDL_zero(p);
+        p.vs = sh_rect_v;
+        p.fs = sh_ao_apply_f;
+        p.blend = 1;
+        p.src = SDL_GPU_BLENDFACTOR_ZERO;
+        p.dst = SDL_GPU_BLENDFACTOR_SRC_COLOR;
+        p.stencil = 1;
+        p.st_op = SDL_GPU_COMPAREOP_EQUAL;
+        p.st_pass = SDL_GPU_STENCILOP_KEEP;
+        p.st_depth_fail = SDL_GPU_STENCILOP_KEEP;
+        p.st_cmask = 8;
+        p.st_wmask = 0;
+        pl_ao_apply = pipeline(&p);
+    }
+    if (!pl_ao || !pl_ao_blur || !pl_ao_apply) {
+        SDL_Log("gpu_render: no ambient occlusion on this device: %s", SDL_GetError());
+        ao_can = 0;
+    }
+}
+
 int gpu_render_init(SDL_GPUDevice *dev, int scale_)
 {
     gpu = dev;
@@ -1224,7 +1349,7 @@ int gpu_render_init(SDL_GPUDevice *dev, int scale_)
     sh_rect_v = shader(SH(rect_vert), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 0);
     sh_bg_f = shader(SH(background_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1, 0);
     sh_const_f = shader(SH(constant_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1, 0);
-    if (!sh_scene_v || !sh_scene_f || !sh_vol_v || !sh_rect_v || !sh_bg_f || !sh_const_f)
+    if (!drv_test && (!sh_scene_v || !sh_scene_f || !sh_vol_v || !sh_rect_v || !sh_bg_f || !sh_const_f))
         return -1;
     pipe_desc p;
     SDL_zero(p);
@@ -1271,7 +1396,7 @@ int gpu_render_init(SDL_GPUDevice *dev, int scale_)
     p.st_cmask = 5;
     p.st_wmask = 0;
     pl_shadow = pipeline(&p);
-    if (!pl_bg || !pl_vol || !pl_resolve || !pl_shadow)
+    if (!drv_test && (!pl_bg || !pl_vol || !pl_resolve || !pl_shadow))
         return -1;
     /* Ambient occlusion: the depth buffer must be one a shader can read, and there must be a
      * target of one channel. A device without them draws as with the setting off. */
@@ -1280,46 +1405,8 @@ int gpu_render_init(SDL_GPUDevice *dev, int scale_)
     ao_can = ds_sampled &&
              SDL_GPUTextureSupportsFormat(gpu, SDL_GPU_TEXTUREFORMAT_R8_UNORM, SDL_GPU_TEXTURETYPE_2D,
                                           SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    if (ao_can) {
-        sh_ao_f = shader(SH(ssao_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1, 1);
-        sh_ao_blur_f = shader(SH(ssao_blur_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 2);
-        sh_ao_apply_f = shader(SH(ssao_apply_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 1);
-        SDL_GPUSamplerCreateInfo si;
-        SDL_zero(si);
-        si.min_filter = si.mag_filter = SDL_GPU_FILTER_NEAREST;
-        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
-        si.address_mode_u = si.address_mode_v = si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-        smp_texel = SDL_CreateGPUSampler(gpu, &si);
-        if (sh_ao_f && sh_ao_blur_f && sh_ao_apply_f && smp_texel) {
-            SDL_zero(p);
-            p.vs = sh_rect_v;
-            p.fs = sh_ao_f;
-            p.occlusion_target = 1;
-            pl_ao = pipeline(&p);
-            p.fs = sh_ao_blur_f;
-            pl_ao_blur = pipeline(&p);
-            /* where bit 3 is set: the color times the occlusion */
-            SDL_zero(p);
-            p.vs = sh_rect_v;
-            p.fs = sh_ao_apply_f;
-            p.blend = 1;
-            p.src = SDL_GPU_BLENDFACTOR_ZERO;
-            p.dst = SDL_GPU_BLENDFACTOR_SRC_COLOR;
-            p.stencil = 1;
-            p.st_op = SDL_GPU_COMPAREOP_EQUAL;
-            p.st_pass = SDL_GPU_STENCILOP_KEEP;
-            p.st_depth_fail = SDL_GPU_STENCILOP_KEEP;
-            p.st_cmask = 8;
-            p.st_wmask = 0;
-            pl_ao_apply = pipeline(&p);
-        }
-        if (!pl_ao || !pl_ao_blur || !pl_ao_apply) {
-            SDL_Log("gpu_render: no ambient occlusion on this device: %s", SDL_GetError());
-            ao_can = 0;
-        }
-    }
     /* ray tracing's two passes over the picture: the copy into the second color target, and the
-     * traced light where bit 3 is set (they need the sampler too) */
+     * traced light where bit 3 is set (they need the sampler, as the ambient occlusion does) */
     if (!smp_texel) {
         SDL_GPUSamplerCreateInfo si;
         SDL_zero(si);
@@ -1403,6 +1490,55 @@ int gpu_render_init(SDL_GPUDevice *dev, int scale_)
         up_can = pl_up != NULL;
         if (!up_can)
             SDL_Log("gpu_render: no picture drawn smaller than shown on this device: %s", SDL_GetError());
+    }
+    /* the ambient occlusion's own are made when it is asked for (ao_make, section 190) */
+    if (ao_want && ao_can)
+        ao_make();
+    if (drv_test) {
+        /* what a run makes later: the ambient occlusion's, the scene's own (an opaque draw, a blended one,
+         * a layer's first pass) and the HDR pass */
+        if (ao_can && !pl_ao)
+            ao_make();
+        SDL_zero(p);
+        p.vs = sh_scene_v;
+        p.fs = sh_scene_f;
+        p.scene_input = 1;
+        p.depth_test = 1;
+        p.depth_op = SDL_GPU_COMPAREOP_GREATER;
+        p.depth_write = 1;
+        p.stencil = 1;
+        p.st_op = SDL_GPU_COMPAREOP_ALWAYS;
+        p.st_pass = SDL_GPU_STENCILOP_REPLACE;
+        p.st_depth_fail = SDL_GPU_STENCILOP_KEEP;
+        p.st_wmask = 9;
+        (void)pipeline(&p);
+        p.stencil = 0;
+        p.st_wmask = 0;
+        p.depth_write = 0;
+        p.blend = 1;
+        p.src = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+        p.dst = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        (void)pipeline(&p);
+        p.blend = 0;
+        p.depth_op = SDL_GPU_COMPAREOP_LESS;
+        p.depth_write = 1;
+        p.color_off = 1;
+        (void)pipeline(&p);
+        SDL_GPUShader *sh_test_hdr = shader(SH(hdr_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1, 1);
+        SDL_zero(p);
+        p.vs = sh_rect_v;
+        p.fs = sh_test_hdr;
+        p.no_depth = 1;
+        (void)pipeline(&p);
+        SDL_Log("driver test: done: %d shaders and %d pipelines handed to the driver; it crashed on %d, refused %d; "
+                "%d pipelines not tried for a shader that was not made",
+                drv_shaders, drv_pipelines, drv_crashed, drv_refused, drv_skipped);
+        if (drv_crashed)
+            SDL_Log("driver test: the driver crashed on: %s", drv_list);
+        else
+            SDL_Log("driver test: the driver took everything it was handed");
+        drv_done();
+        return -1;
     }
     SDL_GPUBufferCreateInfo bi;
     SDL_zero(bi);
@@ -3138,6 +3274,8 @@ static void draw(SDL_GPUCommandBuffer *cmd, SDL_GPUCommandBuffer *late, const pa
         pass_done |= draw_pass(cmd, &pkt->pass[i], pass_done);
 
     /* ambient occlusion: asked for, the device can, and the frame has a 3D scene whose projection is known */
+    if (ao_want && ao_can && !pl_ao)
+        ao_make();
     int ao = ao_want && ao_can && f->proj[0] != 0 && f->proj[2] != 0;
     Uint32 tw = (Uint32)f->w * (Uint32)scale, th = (Uint32)f->h * (Uint32)scale;
     /* Section 119: the picture drawn at a size of its own (tw, th from here on), brought to the shown

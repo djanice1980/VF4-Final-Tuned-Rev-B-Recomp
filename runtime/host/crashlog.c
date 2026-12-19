@@ -9,6 +9,20 @@
 static void (*say_)(const char *line);
 static LONG told;
 
+/* 20 calls down in one module before the fault, as a driver's are */
+static volatile int test_depth;
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static void test_down(int n)
+{
+    if (n > 0)
+        test_down(n - 1);
+    else
+        RaiseException(0x80000003u, 0, 0, NULL);    /* a breakpoint no debugger takes, as a driver's own check raises it */
+    test_depth++;       /* (work after the call: no jump in place of it) */
+}
+
 #define CALLS_MAX 64        /* a graphics driver's own calls go 12 deep and more before the game's show (issue 9) */
 
 /* the module an address is in (NULL: none) and the address's offset in it (the address itself with none) */
@@ -35,10 +49,9 @@ static void name_of(HMODULE m, char *buf, size_t n)
     }
 }
 
-static LONG WINAPI fault(EXCEPTION_POINTERS *e)
+/* the fault's two lines: its code and place, and the calls that led there */
+static void tell(EXCEPTION_POINTERS *e)
 {
-    if (!say_ || !e || !e->ExceptionRecord || InterlockedExchange(&told, 1))
-        return EXCEPTION_CONTINUE_SEARCH;
     char line[900], w[MAX_PATH];
     unsigned long long off;
     name_of(module_of(e->ExceptionRecord->ExceptionAddress, &off), w, sizeof w);
@@ -93,27 +106,90 @@ static LONG WINAPI fault(EXCEPTION_POINTERS *e)
     }
     say_(line);
 #endif
+}
+
+static LONG WINAPI fault(EXCEPTION_POINTERS *e)
+{
+    if (!say_ || !e || !e->ExceptionRecord || InterlockedExchange(&told, 1))
+        return EXCEPTION_CONTINUE_SEARCH;
+    tell(e);
     return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/* crashlog_try (section 190): the registers as they are before the call are kept; a fault of this thread
+ * while the call runs is told as any other, and then the thread goes on from the kept registers, in
+ * crashlog_try's own frame, which is still there under the fault's. Nothing is unwound: what the faulting
+ * code held (memory, a lock) stays as it was, which is why this is for a test's run alone. */
+static CONTEXT try_ctx;
+static volatile LONG try_armed;
+static volatile DWORD try_thread, try_code;
+static char try_where[MAX_PATH + 40];
+static PVOID try_handler;
+
+static LONG WINAPI try_fault(EXCEPTION_POINTERS *e)
+{
+    if (!try_armed || !e || !e->ExceptionRecord || !e->ContextRecord || GetCurrentThreadId() != try_thread)
+        return EXCEPTION_CONTINUE_SEARCH;
+    DWORD code = e->ExceptionRecord->ExceptionCode;
+    /* a fault that ends a program; not a C++ exception, a debugger's message or a name given to a thread */
+    if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_BREAKPOINT &&
+        code != EXCEPTION_INT_DIVIDE_BY_ZERO && code != EXCEPTION_PRIV_INSTRUCTION && code != EXCEPTION_IN_PAGE_ERROR &&
+        code != EXCEPTION_ARRAY_BOUNDS_EXCEEDED && code != EXCEPTION_DATATYPE_MISALIGNMENT)
+        return EXCEPTION_CONTINUE_SEARCH;
+    try_armed = 0;
+    try_code = code;
+    char w[MAX_PATH];
+    unsigned long long off;
+    name_of(module_of(e->ExceptionRecord->ExceptionAddress, &off), w, sizeof w);
+    snprintf(try_where, sizeof try_where, "%s+0x%llX", w, off);
+    if (say_)
+        tell(e);
+    *e->ContextRecord = try_ctx;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+unsigned crashlog_try(void (*fn)(void *arg), void *arg, char *where, size_t where_n)
+{
+    volatile int tried = 0;
+    if (!try_handler)
+        try_handler = AddVectoredExceptionHandler(1, try_fault);
+    if (where && where_n)
+        where[0] = 0;
+    try_code = 0;
+    RtlCaptureContext(&try_ctx);
+    /* (twice here: after the capture, and again from try_fault with the registers as they were) */
+    if (!tried) {
+        tried = 1;
+        try_thread = GetCurrentThreadId();
+        try_armed = 1;
+        fn(arg);
+        try_armed = 0;
+        return 0;
+    }
+    try_armed = 0;
+    if (where && where_n)
+        snprintf(where, where_n, "%s", try_where);
+    return try_code ? try_code : 1;
+}
+
+static void try_test_fn(void *arg)
+{
+    (void)arg;
+    test_down(20);
+}
+
+unsigned crashlog_try_test(char *where, size_t where_n)
+{
+    return crashlog_try(try_test_fn, NULL, where, where_n);
 }
 
 void crashlog_start(void (*say)(const char *line))
 {
     say_ = say;
     SetUnhandledExceptionFilter(fault);
-}
-
-/* 20 calls down in one module before the fault, as a driver's are */
-static volatile int test_depth;
-#if defined(__GNUC__)
-__attribute__((noinline))
-#endif
-static void test_down(int n)
-{
-    if (n > 0)
-        test_down(n - 1);
-    else
-        RaiseException(0x80000003u, 0, 0, NULL);    /* a breakpoint no debugger takes, as a driver's own check raises it */
-    test_depth++;       /* (work after the call: no jump in place of it) */
 }
 
 void crashlog_test(void)
@@ -125,5 +201,20 @@ void crashlog_test(void)
 
 void crashlog_start(void (*say)(const char *line)) { (void)say; }
 void crashlog_test(void) {}
+
+unsigned crashlog_try(void (*fn)(void *arg), void *arg, char *where, size_t where_n)
+{
+    if (where && where_n)
+        where[0] = 0;
+    fn(arg);
+    return 0;
+}
+
+unsigned crashlog_try_test(char *where, size_t where_n)
+{
+    if (where && where_n)
+        where[0] = 0;
+    return 0;
+}
 
 #endif

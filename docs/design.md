@@ -16173,3 +16173,25 @@ that say which pipeline was being built. Two changes:
   builds each graphics pipeline: its number, the source line that asked for it and its two shaders. A driver
   that stops inside the build leaves the pipeline it stopped on as the last such line. 18 lines in a start
   with the settings left alone; the HDR pass and the scene's blend variants add theirs when they are made.
+
+## 190. The driver test, and ambient occlusion made when it is asked for (2026-12-19)
+
+Issue 9, the log from 0.5.62: the 2018 driver took pipelines 1 to 4 and faulted on pipeline 5,
+`rect_vert + ssao_frag`, with ambient occlusion off in the settings. Whether it is that shader alone or every
+shader past the plainest ones the log cannot say: the game ended there. Two changes:
+
+- **Ambient occlusion's three shaders and pipelines are made when the setting first asks for them**
+  (`ao_make`: as the renderer starts when the setting is on, else in the first frame that wants them). A
+  start hands the driver nothing the settings do not use. `ao_can` is what the device's formats allow until
+  the making fails. This is a way around the fault for a PC with the setting off, not a cure: turning the
+  setting on there hands the driver the same shader. The other passes' pipelines (ray tracing's, motion
+  vectors, the upscale) are still made at the start.
+- **`--driver-test`** hands the driver every shader and every graphics pipeline the renderer has, whatever
+  the settings ask for (the scene's own in three kinds and the HDR pass too), each through `crashlog_try`,
+  writes a line for each (made, refused, or THE DRIVER CRASHED with the fault's code and place) and a list
+  at the end, and ends the game. Renderer is taken as GPU for that run. `crashlog_try` (Windows) keeps the
+  registers before the call; a vectored handler tells a fault of that thread as any crash and puts the kept
+  registers back, so the thread goes on in `crashlog_try`. Nothing is unwound, so what the faulting code
+  held stays held: a later call may hang, and a thread ends the test after 30 seconds without an answer.
+  For that reason the catch is the test's alone and never part of a run that is played. The test first
+  catches a fault of its own making and says so, which shows the catch works on that PC.
