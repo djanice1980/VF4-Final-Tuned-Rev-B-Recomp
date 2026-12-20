@@ -16265,3 +16265,45 @@ Checked (hidden screen, Radeon 8060S): the Linux game in a window, fullscreen, a
 Windows game under Proton in a window and fullscreen: one swapchain made, every answer "done", the counts
 equal to the game's own count of presents; the attract sequence's two pictures the same files as 0.5.64's.
 Not checked: Windows itself; a run where an answer is not "done" (none came up).
+
+## 193. The share check runs when it is first needed, not at every start (2026-12-20)
+
+Issue 9's PC on 0.5.65, four runs, all with its GPU on Vulkan unless said:
+
+| start | the pass-through | presents a second | picture |
+|---|---|---|---|
+| fullscreen | in place | 4806 | none |
+| fullscreen, Software | in place | 59.3 | yes |
+| a window, then Alt+Enter | in place | 59.6 | yes |
+| fullscreen, `--no-share` | left out | 59.4 | yes |
+
+In all of them the driver's answer to every present and every asking for the next picture is "done"
+(section 192's counts), with one swapchain made at the start: the driver takes each picture and does not
+show it, and SDL's silent making-anew is not it. The window, its size, the swapchain, the 12 pipelines made
+before the first present and the time before it are the same with and without the pass-through. So the
+window alone is not the cause, and neither are the pipelines or the delay: the cause is something the
+pass-through does at the GPU renderer's start that the Software start does not.
+
+What that is: vkshare_open's check (section 114). It makes a small texture through SDL, writes a pattern
+into it with commands of our own (a command pool, one submit on SDL's queue with no fence, then
+vkQueueWaitIdle), and reads it back through SDL. It ran at every start of the GPU renderer on Vulkan,
+after the window's swapchain was made and before the first present, whoever was going to use its answer.
+
+Its answer has two users: the ray tracing, on a chip with ray queries, and the upscalers. With both off
+nothing reads it. So the check is now run by share_look() the first time one of them is to start
+(rt_follow, dl_settle), once for a device, and not in gpu_render_init. A start with neither on sends the
+driver no command of ours, which is what `--no-share` gave on that PC. The log says at the start that the
+device is looked at later, and the line the check writes says for which of the two it ran.
+
+This takes the check away where it is not needed. It is not the cause found: why that driver stops showing
+pictures after the check, and only in a window made fullscreen at the start, is not known (the submit with
+no fence and vkQueueWaitIdle are guesses with nothing behind them). On that PC the fault can come back with
+FSR on and a fullscreen start, since the check then runs.
+
+Checked (hidden screen, Radeon 8060S, both games built without warnings): plain and fullscreen, the Linux
+game and the Windows one under Proton: no check is run (no "write of our own" line), every answer "done",
+120 presents a second, the attract sequence's two pictures the same files as 0.5.65's. Ray tracing on, both
+games: the check runs for the ray tracing, the tracer starts on the renderer's own device, the pictures the
+same files as before the change. FSR on (the Windows game): the check runs for the upscaler and FSR brought
+1924 frames to the shown size. The driver test: 16 shaders and 19 pipelines made. Not checked: Windows
+itself; issue 9's PC, where alone the fault shows; DLSS (the RTX card was not used).

@@ -614,7 +614,7 @@ static int dx_ok;
 static void *dx_dev, *dx_queue;
 static SDL_GPUTexture *us_texture(SDL_GPUDevice *g, const SDL_GPUTextureCreateInfo *ti, int *slot);
 static Uint64 us_image(int slot);
-static int share_ok, rt_on_share, t_shared_made, t_remake;
+static int share_ok, share_tried, rt_on_share, t_shared_made, t_remake;
 static int t_slot[3] = { -1, -1, -1 };  /* the light's, the reflections', the reach's */
 
 /* Section 121: NVIDIA's upscaler (dlss.h) in the place section 119 left for one. Wanted with a folder for
@@ -1329,15 +1329,13 @@ int gpu_render_init(SDL_GPUDevice *dev, int scale_)
         else
             SDL_Log("gpu_render: SDL's Direct3D 12 device is not known to the game (%s): no upscaler", dwhy);
         SDL_snprintf(why, sizeof why, "SDL's Direct3D 12 device is not known to the game");
-    } else
-        share_ok = vkshare_open(gpu, &share, why, sizeof why);
-    if (dx_ok)
-        ;       /* (section 177: said above; whether the device traces, the tracer asks as it starts) */
-    else if (share_ok)
-        SDL_Log("gpu_render: this device can be the ray tracing's too: the pass-through found it and a write of our own "
-                "reached a texture of SDL's (%s)", share.rays ? "made with ray queries" : "this graphics chip has no ray queries");
-    else
-        SDL_Log("gpu_render: the ray tracing gets a device of its own (%s)", why);
+    } else {
+        /* section 193: the Vulkan device is looked at when the ray tracing or an upscaler first asks for
+         * it (share_look), not here: a start with neither sends the driver no command of our own */
+        SDL_Log("gpu_render: whether this device can be the ray tracing's or an upscaler's too is looked at when "
+                "one of them is first asked for");
+    }
+    share_tried = 0;
     rt_on_share = t_shared_made = t_remake = 0;
     t_slot[0] = t_slot[1] = t_slot[2] = -1;
     ds_format = SDL_GPUTextureSupportsFormat(gpu, SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT, SDL_GPU_TEXTURETYPE_2D,
@@ -1883,6 +1881,25 @@ void gpu_render_rt_times(char *buf, size_t n)
                  call, all, all - call, t[0] ? "; " : "", t);
 }
 
+/* Section 193: the renderer's Vulkan device looked at once, the first time the ray tracing or an
+ * upscaler is to start (vkshare.h's check: commands of our own on SDL's queue). Not at the renderer's
+ * start: an old driver (AMD's 2.0.20 of 2018, issue 9) showed no picture in a window made fullscreen
+ * once the check had run, and with neither of the two on nothing uses its answer. */
+static void share_look(const char *who)
+{
+    if (share_tried || shader_dxil)
+        return;
+    share_tried = 1;
+    char why[200];
+    share_ok = vkshare_open(gpu, &share, why, sizeof why);
+    if (share_ok)
+        SDL_Log("gpu_render: this device can be the ray tracing's too: the pass-through found it and a write of our own "
+                "reached a texture of SDL's (%s; looked at for %s)",
+                share.rays ? "made with ray queries" : "this graphics chip has no ray queries", who);
+    else
+        SDL_Log("gpu_render: the ray tracing gets a device of its own (%s; looked at for %s)", why, who);
+}
+
 /* the ray tracing's device follows the wish: started on the renderer's GPU, stopped when it is no
  * longer wanted. Started, it first waits for the whole texel arena (asked for here). */
 static void rt_follow(void)
@@ -1905,7 +1922,9 @@ static void rt_follow(void)
     dxs.device = dx_dev;
     dxs.queue = dx_queue;
     dxs.rays = 1;
-    const vkshare_dev *on = shader_dxil ? (dx_ok ? &dxs : NULL) : share_ok && share.rays ? &share : NULL;
+    if (can && !rt_own_test && rt_want->start_on && rt_want->trace_into)
+        share_look("the ray tracing");
+    const vkshare_dev *on =shader_dxil ? (dx_ok ? &dxs : NULL) : share_ok && share.rays ? &share : NULL;
     if (rt_own_test)
         on = NULL;
     if (can && on && rt_want->start_on && rt_want->trace_into) {
@@ -3886,6 +3905,7 @@ static void dl_settle(const view_gpu_frame *f)
             dl_on = dx_ok && (us_kind ? fsr_start_dx(dx_dev, dx_queue, dl_models, why, sizeof why)
                                        : dlss_start_dx(dx_dev, dx_queue, dl_models, dl_data, why, sizeof why));
         } else {
+            share_look("the upscaler");
             if (!share_ok)
                 SDL_snprintf(why, sizeof why, "the renderer's device is not shared: the pass-through is not in place");
             dl_on = share_ok && us_start(&share, dl_models, dl_data, why, sizeof why);
@@ -4203,7 +4223,7 @@ void gpu_render_quit(void)
             SDL_ReleaseGPUTexture(gpu, more[i]);
     t_color2 = t_light = t_refl = t_reach = t_final = t_enc = NULL;
     t_slot[0] = t_slot[1] = t_slot[2] = -1;
-    share_ok = rt_on_share = t_shared_made = t_remake = 0;
+    share_ok = share_tried = rt_on_share = t_shared_made = t_remake = 0;
     if (xfer_rt)
         SDL_ReleaseGPUTransferBuffer(gpu, xfer_rt);
     xfer_rt = NULL;
