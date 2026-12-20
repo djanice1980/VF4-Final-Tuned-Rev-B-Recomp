@@ -186,7 +186,7 @@ Nintendo pad has them); the game's controls go by where the buttons sit.
 
 Playable, with sound, built on your PC from your own set by the launcher
 or from the command line. The latest
-release is 0.5.65, on the Releases page: a Windows package (Windows, and
+release is 0.5.66, on the Releases page: a Windows package (Windows, and
 Linux or the Steam Deck through Proton) and a Linux package whose launcher
 builds the native game.
 
