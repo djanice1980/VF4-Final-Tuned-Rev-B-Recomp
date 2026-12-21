@@ -696,6 +696,8 @@ static void press(int b);
 static void two_unwrite(void);
 static void follow_fullscreen(const char *when);
 static void win_show(void);
+static void renderer_free(void);
+static void renderer_back(const char *when);    /* section 194 */
 static void hdr_return(int code);
 
 /* a note over the Play page (Add to Steam's, and Play's under plain Wine): only its buttons answer */
@@ -737,11 +739,22 @@ static int start(int kind, const char **args, int capture)
         env = SDL_CreateEnvironment(true);
         if (env && SDL_SetEnvironmentVariable(env, "VF4FT_LAUNCHER", "1", true))
             SDL_SetPointerProperty(pr, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
+        /* section 194: the launcher's renderer, and with it its swapchain, is let go of before the
+         * game is started, and made again only if the game hands back to the launcher. Nothing is
+         * drawn while the game runs. On an AMD driver of 2018 (issue 9) the game's fullscreen
+         * pictures were all dropped while the hidden launcher still held a fullscreen Vulkan
+         * swapchain of its own; with the launcher drawing in software they showed */
+        if (ren) {
+            say("renderer: let go of while the game runs");
+            renderer_free();
+        }
     }
     SDL_Process *p = SDL_CreateProcessWithProperties(pr);
     SDL_DestroyProperties(pr);
     if (env)
         SDL_DestroyEnvironment(env);
+    if (!p && !capture)
+        renderer_back("the game did not start");
     if (!p) {
         snprintf(error_line, sizeof error_line, "cannot start %s: %s", args[0], SDL_GetError());
         say("%s", error_line);
@@ -1036,8 +1049,11 @@ static void watch_game(void)
             /* the game's Quit (or its window closed): the launcher goes too.
              * Its menu's Open the launcher is the way back here (code 64) */
             game_close = 1;
+            if (shot_mode)
+                renderer_back("the game ended, for the picture");
             return;
         }
+        renderer_back("the game ended");    /* section 194: before anything that draws or asks it */
         direct_run = 0;
         if (code != 0 && code != GAME_EXIT_LAUNCHER) {
             status_kind = ST_BAD;
@@ -3249,6 +3265,7 @@ static int renderer_make(const settings *s, int sdl_choice)
 static void renderer_free(void)
 {
     ui_quit();
+    room_tex = NULL;            /* the renderer's own: it goes with it, and is made again when next drawn */
     if (ren)
         SDL_DestroyRenderer(ren);
     ren = NULL;
@@ -3288,6 +3305,23 @@ static void follow_renderer(const char *when)
     static settings s;
     game_settings(&s);
     renderer_follow(&s, when);
+}
+
+/* section 194: ren made again after start() let go of it for the game's run, for the settings as
+ * they are now (the game's menu changes them too) */
+static void renderer_back(const char *when)
+{
+    if (ren || !win)
+        return;
+    static settings s;
+    game_settings(&s);
+    if (renderer_make(&s, shot_mode) || ui_init(ren)) {
+        say("renderer: none can start (%s): the launcher closes", SDL_GetError());
+        SDL_Quit();
+        exit(1);
+    }
+    SDL_SetRenderVSync(ren, 1);
+    say("renderer: made again (%s)", when);
 }
 
 /* the Settings tab's note for Renderer and GPU: what the launcher draws
@@ -5028,6 +5062,8 @@ static int draw_unshown;
 
 static void draw(void)
 {
+    if (!ren)
+        return;             /* section 194: none while the game runs */
     compositor_busy(1);     /* for the compositor's watch */
     draw_t0 = SDL_GetTicksNS();
     wake_due = 0;       /* what moves on the page asks for its next frame while it is drawn */
@@ -5744,7 +5780,7 @@ int main(int argc, char **argv)
                 running = 0;
             else if (e.type == SDL_EVENT_GAMEPAD_ADDED)
                 SDL_OpenGamepad(e.gdevice.which);
-            else
+            else if (ren)               /* (none while the game runs, section 194: the window is hidden) */
                 route_event(&e);
         }
         if (quit_asked)

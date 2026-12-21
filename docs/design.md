@@ -16307,3 +16307,54 @@ games: the check runs for the ray tracing, the tracer starts on the renderer's o
 same files as before the change. FSR on (the Windows game): the check runs for the upscaler and FSR brought
 1924 frames to the shown size. The driver test: 16 shaders and 19 pipelines made. Not checked: Windows
 itself; issue 9's PC, where alone the fault shows; DLSS (the RTX card was not used).
+
+## 194. The launcher lets go of its renderer before it starts the game (2026-12-21)
+
+Issue 9 again (an AMD Radeon HD 7800 on AMD's Vulkan driver 2.0.20 of 2018, a 640 x 480 screen): the GPU
+renderer started in fullscreen showed no picture, while the driver answered "done" to every present and
+waited for none (about 4400 a second). Section 193 named the share check as what set it off. That was
+wrong: 0.5.66, which no longer runs the check at a start, showed no picture either. The run that had
+pointed at the check (`--no-share`, started by hand) differed from the failing ones in two things, and
+only one of them was looked at. Section 193's change itself stands; its reading of the cause does not.
+
+The reporter's runs on 0.5.66, all with Renderer GPU (Vulkan) and Fullscreen borderless:
+
+| The launcher | The game started by | Pass-through | Presents a second | Picture |
+|---|---|---|---|---|
+| Vulkan, fullscreen, hides at Play | the launcher | in place | 4383 | none |
+| not running | hand | in place | 59.2 | yes |
+| not running | hand | left out | 59.3 | yes |
+| Vulkan, fullscreen, left open | hand | in place | 59.5 | yes |
+| software (`SDL_RENDER_DRIVER`), fullscreen, hides at Play | the launcher | in place | 59.6 | yes |
+
+So neither the pass-through nor being the launcher's child takes the picture away, and an open launcher
+alone does not either. What does is the launcher at Play: it draws its own window with SDL's Vulkan
+renderer on the same card (section 53), fullscreen when the game's window is (`follow_fullscreen`), and
+on Play it hid that window and waited, its swapchain still alive, while the game made its own fullscreen
+swapchain a moment later. This also explains the earlier runs: with Renderer Software the launcher
+draws in software, and with Fullscreen off its window is not fullscreen.
+
+**The change.** `start()` frees the launcher's renderer (`renderer_free`: the renderer, its swapchain
+and our Vulkan instance for the window) before it starts the game, whatever the renderer and the
+platform, so that there is one path. The launcher draws nothing while the game runs. `renderer_back`
+makes the renderer again, for the settings as they then are, when the game hands back to the launcher
+(its menu's Open the launcher, or an error), and when the game could not be started. When the game quits
+the launcher goes with it and makes none. `draw` and the pages' events do nothing while there is no
+renderer. `renderer_free` now also forgets the dressing room's texture, which went with the renderer
+and was kept as a pointer before (so too when the Renderer setting changed).
+
+**What this is not.** Why that driver drops the game's pictures while a hidden window of another
+program holds a fullscreen swapchain is not known; that is the driver's. And the run that showed a
+picture had a launcher that never made a Vulkan swapchain on its window, where this change makes one and
+frees it before the game starts. Those are near but not the same, so only issue 9's PC can confirm it.
+
+**Checked** (hidden screens, the Radeon 8060S alone). The Linux launcher under gamescope with a stand-in
+for the game that looks at what its parent holds open: on SDL's Vulkan renderer 0.5.66's launcher held 1
+GPU device file while the game ran, this one 0; the log says "let go of while the game runs", then
+"made again (the game ended)" with Vulkan on the same card. With `--shot` (SDL's own renderer): the
+game ending with 64 gives the Play page's picture the same file as 0.5.66's launcher gives; ending with
+0 closes the launcher with 0; a game that cannot be started brings the renderer back and the page shows
+its note. The Windows launcher under Proton (a nested KWin, no network) with a stand-in vf4ft.exe: let
+go of, started, the game ended, Vulkan made again, exit 0. Not checked: Windows itself; issue 9's PC;
+the game through Steam on Linux (the launcher does not wait for it there, and keeps its renderer); the
+HDR row's start and return; the dressing room after a return.
